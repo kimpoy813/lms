@@ -769,7 +769,10 @@ describe('Module book-like reader & outline CTA', () => {
     unmount();
   });
 
-  it('keeps two-page book tables readable without advertising a disabled horizontal scroller', async () => {
+  // Whether a table scrolls is decided per table from real layout, which a test DOM has none of, so
+  // it is not asserted here: `module-reader.spec.js` checks it in a browser. What is asserted is that
+  // the two-page reader does not force every table into a non-scrolling, crushed layout.
+  it('leaves two-page book tables able to scroll when they are too wide for the page', async () => {
     setViewportWidth(1024);
     window.localStorage.setItem('discenda.readerPrefs', JSON.stringify({ font: 'serif', size: 'md', focus: false, layout: 'two' }));
     const { container, unmount } = renderAt('/classes/cls-1/modules/mod-1?view=book');
@@ -780,10 +783,12 @@ describe('Module book-like reader & outline CTA', () => {
     const tableRegion = container.querySelector('.rich-table-scroll');
     expect(container.querySelector('[data-book-reader]').dataset.readerLayout).toBe('two');
     expect(tableRegion).not.toBeNull();
-    expect(tableRegion.hasAttribute('role')).toBe(false);
-    expect(tableRegion.hasAttribute('tabindex')).toBe(false);
-    expect(tableRegion.hasAttribute('aria-label')).toBe(false);
     expect(tableRegion.querySelector('table')).not.toBeNull();
+    // The wrapper carries the table's caption, so a wide table is announced with the right name, and
+    // it is a scroll region until the reader has measured the table and found that it fits.
+    expect(tableRegion.getAttribute('data-table-label')).toBe('Key terms');
+    expect(tableRegion.getAttribute('aria-label')).toBe('Scrollable table: Key terms');
+    expect(tableRegion.getAttribute('tabindex')).toBe('0');
     unmount();
   });
 
@@ -1164,11 +1169,13 @@ describe('Module book-like reader & outline CTA', () => {
     expect(scaledReaderContent).not.toBeNull();
     expect(scaledReaderContent.getAttribute('data-reader-size')).toBe('md');
     expect(rich.className).toContain('rich-book-serif');
-    const scrollableTable = rich.querySelector('.rich-table-scroll[role="region"]');
-    expect(scrollableTable).not.toBeNull();
-    expect(scrollableTable.getAttribute('tabindex')).toBe('0');
-    expect(scrollableTable.getAttribute('aria-label')).toBe('Scrollable table: Key terms');
-    expect(scrollableTable.querySelector('table').textContent).toContain('Cohesion');
+    // The wrapper is always there and already knows the table's name; it becomes a scrollable region
+    // only once the browser has measured the table and found it too wide for the page column (see
+    // fitBookTables). A test DOM has no layout, so here it is the plumbing that is asserted.
+    const tableWrapper = rich.querySelector('.rich-table-scroll');
+    expect(tableWrapper).not.toBeNull();
+    expect(tableWrapper.getAttribute('data-table-label')).toBe('Key terms');
+    expect(tableWrapper.querySelector('table').textContent).toContain('Cohesion');
 
     // Chapter 2 is locked behind Chapter 1
     expect(container.textContent).toContain('Chapter 2 of 2 · Locked');

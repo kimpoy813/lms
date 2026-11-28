@@ -31,7 +31,12 @@ export const sanitizeHtml = (html) =>
     FORBID_ATTR: ['style', 'id', 'name'],
   });
 
-function makeTablesScrollable(html, scrollableTables = true) {
+// Every table gets a wrapper, and the wrapper is a scrollable region by default: in a flowing page
+// that is what it is. In the paginated book the wrapper can be a fitted table with nothing to scroll,
+// and `fitBookTables` (in ModuleView) takes the region away once it has measured the table — a
+// screen reader must not be offered "scroll horizontally" for a table that fits. It also names the
+// wrapper from the table's caption.
+function makeTablesScrollable(html) {
   if (!/<table\b/i.test(html ?? '') || typeof document === 'undefined') return html;
   const template = document.createElement('template');
   template.innerHTML = html;
@@ -45,18 +50,14 @@ function makeTablesScrollable(html, scrollableTables = true) {
     } else {
       wrapper.classList.add('rich-table-scroll');
     }
-    if (scrollableTables) {
-      wrapper.setAttribute('role', 'region');
-      wrapper.setAttribute('tabindex', '0');
-      const caption = table.querySelector('caption')?.textContent?.trim();
-      wrapper.setAttribute('aria-label', caption
-        ? `Scrollable table: ${caption}`
-        : 'Scrollable table. Scroll horizontally to view all columns.');
-    } else {
-      wrapper.removeAttribute('role');
-      wrapper.removeAttribute('tabindex');
-      wrapper.removeAttribute('aria-label');
-    }
+    const caption = table.querySelector('caption')?.textContent?.trim();
+    if (caption) wrapper.dataset.tableLabel = caption;
+    wrapper.dataset.scrollable = 'true';
+    wrapper.setAttribute('role', 'region');
+    wrapper.setAttribute('tabindex', '0');
+    wrapper.setAttribute('aria-label', caption
+      ? `Scrollable table: ${caption}`
+      : 'Scrollable table. Scroll horizontally to view all columns.');
   }
   return template.innerHTML;
 }
@@ -66,8 +67,8 @@ export const isEmptyHtml = (html) => !html || html.replace(/<(?!img|iframe)[^>]*
 
 // `ref` is the element the rich text is drawn in, so a caller can mark up the words it holds (the
 // reader's highlights). It adds nothing to the page: the reader's own layout must not change.
-export default function RichText({ html, className, empty = null, scrollableTables = true, ref, ...rest }) {
-  const clean = useMemo(() => makeTablesScrollable(sanitizeHtml(html), scrollableTables), [html, scrollableTables]);
+export default function RichText({ html, className, empty = null, ref, ...rest }) {
+  const clean = useMemo(() => makeTablesScrollable(sanitizeHtml(html)), [html]);
   if (isEmptyHtml(clean)) return empty;
   return <div ref={ref} className={cn('rich', className)} dangerouslySetInnerHTML={{ __html: clean }} {...rest} />;
 }

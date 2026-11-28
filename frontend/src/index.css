@@ -162,6 +162,13 @@
     background: var(--surface);
     scrollbar-width: thin;
   }
+  /* A table that fits its column is not a scroller: no scrollbar, no scroll region. */
+  .rich .rich-table-scroll.book-table-fits, .rich .tableWrapper.book-table-fits {
+    overflow-x: hidden;
+  }
+  .rich .rich-table-scroll.book-table-wide, .rich .tableWrapper.book-table-wide {
+    overflow-x: auto;
+  }
   .rich .rich-table-scroll:focus-visible, .rich .tableWrapper:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
   .rich table { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.93em; }
   .rich th, .rich td {
@@ -337,24 +344,33 @@
   .book-page-flow .rich-book h2,
   .book-page-flow .rich-book h3,
   .book-page-flow .rich-book h4 { break-after: avoid-column; }
-  .book-page-spread[data-layout="two"] .book-page-flow .rich-book .rich-table-scroll,
-  .book-page-spread[data-layout="two"] .book-page-flow .rich-book .tableWrapper {
-    max-width: 100%;
-    overflow: visible;
+  /* A table in a two-page spread used to be crushed to the page width, with overflow hidden, so a
+     wide table squashed its columns and could not be scrolled on a laptop. Now only a table that
+     really fits is fitted; one that cannot fit keeps its natural width and scrolls inside its
+     wrapper (see fitBookTables). */
+  .book-page-spread[data-layout="two"] .book-page-flow .rich-book .rich-table-scroll.book-table-fits,
+  .book-page-spread[data-layout="two"] .book-page-flow .rich-book .tableWrapper.book-table-fits {
+    overflow-x: hidden;
   }
-  .book-page-spread[data-layout="two"] .book-page-flow .rich-book .rich-table-scroll > table,
-  .book-page-spread[data-layout="two"] .book-page-flow .rich-book .tableWrapper > table {
+  .book-page-spread[data-layout="two"] .book-page-flow .rich-book .rich-table-scroll.book-table-fits > table,
+  .book-page-spread[data-layout="two"] .book-page-flow .rich-book .tableWrapper.book-table-fits > table {
     width: 100%;
     min-width: 100%;
     table-layout: fixed;
   }
-  .book-page-spread[data-layout="two"] .book-page-flow .rich-book .rich-table-scroll th,
-  .book-page-spread[data-layout="two"] .book-page-flow .rich-book .rich-table-scroll td,
-  .book-page-spread[data-layout="two"] .book-page-flow .rich-book .tableWrapper th,
-  .book-page-spread[data-layout="two"] .book-page-flow .rich-book .tableWrapper td {
+  .book-page-spread[data-layout="two"] .book-page-flow .rich-book .rich-table-scroll.book-table-fits th,
+  .book-page-spread[data-layout="two"] .book-page-flow .rich-book .rich-table-scroll.book-table-fits td,
+  .book-page-spread[data-layout="two"] .book-page-flow .rich-book .tableWrapper.book-table-fits th,
+  .book-page-spread[data-layout="two"] .book-page-flow .rich-book .tableWrapper.book-table-fits td {
     min-width: 0;
     max-width: none;
     overflow-wrap: anywhere;
+  }
+  /* A wide table keeps its own scroll area, so a first or last column never sits under the fold
+     shadow: pad the rows instead of relying on the wrapper's border. */
+  .book-page-spread[data-layout="two"] .book-page-flow .rich-book .rich-table-scroll.book-table-wide,
+  .book-page-spread[data-layout="two"] .book-page-flow .rich-book .tableWrapper.book-table-wide {
+    overflow-x: auto;
   }
   .book-page-spread[data-layout="two"]::after {
     content: "";
