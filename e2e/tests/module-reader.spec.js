@@ -585,10 +585,9 @@ test('keeps both pages of a spread filled at a fractional reader width', async (
 
 // Two thin columns are hard to read on a tablet held upright, so the spread is offered on landscape
 // screens only: a laptop, or a tablet turned sideways.
-// A laptop turns pages with the keyboard or a two-finger trackpad gesture, and both used to look
-// broken: the sheet was an opaque card hiding the text, and the gesture scrolled the page out from
-// under the flip because the wheel listener could not refuse it.
-test('turns the page with a sheet that never hides the words or scrolls the page', async ({ page }) => {
+// Turning a page must look like a page turning: the page itself moves, over several frames, and the
+// trackpad gesture that triggers it must not scroll the window underneath.
+test('turns the page with real movement and never scrolls the page underneath', async ({ page }) => {
   test.setTimeout(120_000);
   await signIn(page, 'student');
 
@@ -609,64 +608,105 @@ test('turns the page with a sheet that never hides the words or scrolls the page
     const spread = page.getByTestId('book-page-spread');
     await expect(reader).toBeVisible();
     await expect(spread).toHaveAttribute('data-page-count', '2');
+    await expect(spread).not.toHaveAttribute('data-turn', /.*/);
 
-    // Keyboard turn: a sheet appears, is translucent, and is gone when the turn is over.
     const scrollBefore = await page.evaluate(() => window.scrollY);
-    await reader.press('ArrowRight');
-    const sheet = page.getByTestId('book-turn-sheet');
-    const duringTurn = await sheet.evaluate((element) => {
-      const style = getComputedStyle(element);
-      return {
-        animation: style.animationName,
-        blend: style.mixBlendMode,
-        // Layout size, not the projected rectangle: the sheet is already turning, so its on-screen
-        // box shrinks with the rotation and would make this assertion a race.
-        width: element.offsetWidth,
-        height: element.offsetHeight,
-      };
-    });
-    expect(duringTurn.animation).toContain('book-sheet-flip');
-    // The sheet must not be an opaque card over the text.
-    expect(duringTurn.blend).toBe('multiply');
-    // It is one page of the spread, not the whole spread, and it has real size.
-    const spreadBox = await spread.boundingBox();
-    expect(duringTurn.width).toBeGreaterThan(spreadBox.width * 0.4);
-    expect(duringTurn.width).toBeLessThan(spreadBox.width * 0.6);
-    expect(duringTurn.height).toBeGreaterThan(spreadBox.height * 0.5);
+    const landing = await page.evaluate(() => document.querySelector('[data-testid="book-page-flow"]').scrollLeft);
 
-    // The words the reader is on stay in the document, and visible, while the sheet passes over.
-    const textUnderSheet = await page.evaluate(() => {
-      const flow = document.querySelector('[data-testid="book-page-flow"]');
-      const visible = [...flow.querySelectorAll('.book-page[aria-hidden="false"]')];
-      return visible.map((element) => element.textContent.trim().length);
+    // The turn must be a scroll of the flow that takes time and passes through the spread between:
+    // the page travels, rather than being swapped into place in a single frame. Sample the flow's
+    // own scroll position while the turn runs.
+    const turn = await page.evaluate(async () => {
+      const element = document.querySelector('[data-testid="book-page-flow"]');
+      const container = document.querySelector('[data-testid="book-page-spread"]');
+      const samples = [];
+      const started = performance.now();
+      document.querySelector('[data-book-reader]').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+      await new Promise((resolve) => {
+        const tick = () => {
+          samples.push({
+            ms: performance.now() - started,
+            left: element.scrollLeft,
+            turn: container.dataset.turn ?? null,
+            opacity: Number(getComputedStyle(element).opacity),
+            // The transformed position is what the eye follows; the flow's own box is untouched.
+            transform: getComputedStyle(element).transform,
+          });
+          if (performance.now() - started < 2500) requestAnimationFrame(tick);
+          else resolve();
+        };
+        requestAnimationFrame(tick);
+      });
+      return samples;
     });
-    expect(textUnderSheet.every((length) => length > 40)).toBe(true);
 
-    // When the turn ends the sheet is gone, so no invisible layer sits over the pages.
-    await expect(sheet).toHaveCount(0, { timeout: 3000 });
-    // The page did not scroll under the turn.
+    const settled = turn[turn.length - 1];
+    // It really turned: the spread scrolled by one stride, and the turn state is cleared afterwards.
+    expect(settled.left).toBeGreaterThan(landing);
+    expect(settled.turn).toBeNull();
+    // It took time: the page was still travelling well after the key press.
+    const moving = turn.filter((sample) => sample.left > landing && sample.left < settled.left);
+    expect(
+      moving.length,
+      `the page should be seen part-way between two spreads, saw ${turn.map((sample) => Math.round(sample.left)).join(' ')}`,
+    ).toBeGreaterThan(0);
+    // The first step was not the whole journey: no single frame jumped to the destination.
+    const firstMoved = turn.find((sample) => sample.left > landing);
+    expect(firstMoved.left, 'the turn should not be a single jump').toBeLessThan(settled.left);
+    // And it never went backwards. The page used to jump forward, snap back toward the page it came
+    // from and jump forward again — a twitch — because the reader followed a URL that had not caught
+    // up with the page it had just turned to.
+    const backwards = turn.filter((sample, index) => index > 0 && sample.left < turn[index - 1].left - 2);
+    expect(
+      backwards.map((sample) => sample.left),
+      `the turn should never jump backwards, saw ${turn.map((sample) => Math.round(sample.left)).join(' ')}`,
+    ).toEqual([]);
+    // The page is painted the whole way; it never blanks while it turns.
+    expect(turn.every((sample) => sample.opacity > 0.3)).toBe(true);
+    expect(settled.opacity).toBe(1);
+
+    // Nothing is left lying over the pages: the pages themselves moved.
+    await expect(page.getByTestId('book-turn-sheet')).toHaveCount(0);
+    // The window did not scroll under the turn.
     expect(Math.abs((await page.evaluate(() => window.scrollY)) - scrollBefore)).toBeLessThan(4);
 
     // Trackpad gesture: refused at the source, so the window cannot scroll while the page turns.
-    const before = await page.getByRole('navigation', { name: 'Book page navigation' }).first().textContent();
-    const refused = await reader.evaluate((element) => {
+    const nav = page.getByRole('navigation', { name: 'Book page navigation' }).first();
+    const label = () => nav.textContent();
+    // Read the label only once it has stopped changing, so a comparison cannot be made against a
+    // label the page has already moved on from.
+    const settledLabel = async () => {
+      let previous = await label();
+      await expect
+        .poll(async () => {
+          await page.waitForTimeout(120);
+          const current = await label();
+          const stable = current === previous;
+          previous = current;
+          return stable;
+        }, { timeout: 5000 })
+        .toBe(true);
+      return previous;
+    };
+
+    const before = await settledLabel();
+    const refused = await page.locator('[data-book-reader]').evaluate((element) => {
       const event = new WheelEvent('wheel', { deltaX: 140, deltaY: 0, bubbles: true, cancelable: true });
       element.dispatchEvent(event);
       return event.defaultPrevented;
     });
     expect(refused).toBe(true);
-    await expect.poll(async () => page.getByRole('navigation', { name: 'Book page navigation' }).first().textContent()).not.toBe(before);
+    await expect.poll(label, { timeout: 5000 }).not.toBe(before);
 
     // A vertical gesture is still a scroll, not a page turn.
-    const afterTurns = await page.getByRole('navigation', { name: 'Book page navigation' }).first().textContent();
-    const verticalLeftAlone = await reader.evaluate((element) => {
+    const afterTurns = await settledLabel();
+    const verticalLeftAlone = await page.locator('[data-book-reader]').evaluate((element) => {
       const event = new WheelEvent('wheel', { deltaX: 0, deltaY: 180, bubbles: true, cancelable: true });
       element.dispatchEvent(event);
       return event.defaultPrevented;
     });
     expect(verticalLeftAlone).toBe(false);
-    await page.waitForTimeout(700);
-    expect(await page.getByRole('navigation', { name: 'Book page navigation' }).first().textContent()).toBe(afterTurns);
+    expect(await settledLabel()).toBe(afterTurns);
   } finally {
     await api.dispose();
   }

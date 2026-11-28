@@ -381,88 +381,57 @@
   }
   .book-page-spread[data-layout="two"][data-page-count="1"]::before,
   .book-page-spread[data-layout="two"][data-page-count="1"]::after { display: none; }
-  /* A page turning. What the reader actually sees is the page they are leaving folding away over the
-     page underneath: a shadow and a paper edge, drawn over the words rather than instead of them.
-     The faces blend with multiply, so the text stays readable while the light changes — an opaque
-     card would hide the words for the length of the animation, which reads as a flash, not a turn. */
-  .book-turn-sheet {
-    position: absolute;
-    z-index: 5;
-    inset: 0;
-    pointer-events: none;
-    transform-style: preserve-3d;
-    /* Own, gentle perspective: the sheet's origin is the spine, so the spread's perspective would
-       project its far edge away and clip it, which is what looked like distortion and tearing. */
-    perspective: 3200px;
-    mix-blend-mode: multiply;
-    will-change: transform;
+  /* Turning a page. The pages themselves travel: the flow scrolls from the spread being left to the
+     spread being read, eased over ~420ms by ModuleView, and the new spread brightens as it settles.
+     The travel is that scroll and nothing else. The flow is a horizontally scrolling column box, and
+     the pagination is measured from it: transforming this element makes the reader measure a page
+     mid-turn and re-lay the whole book out, and an overlay large enough to cover a page cannot show
+     the page being left, because React has already swapped the content by the time it paints. */
+  @media (prefers-reduced-motion: no-preference) {
+    .book-page-spread[data-turn] .book-page-flow {
+      animation: book-turn-in-next 420ms cubic-bezier(0.22, 0.66, 0.2, 1) both;
+    }
+    .book-page-spread[data-turn="previous"] .book-page-flow {
+      animation-name: book-turn-in-previous;
+    }
   }
-  .book-turn-sheet::before,
-  .book-turn-sheet::after {
+  /* The incoming spread starts a little dim, as if it were still coming out of the fold, and reaches
+     full brightness as it lands. Only opacity and a small filter animate: no layout, no crash of
+     compositing layers on a laptop. */
+  @keyframes book-turn-in-next {
+    0% { opacity: 0.45; filter: brightness(0.94); }
+    100% { opacity: 1; filter: none; }
+  }
+  @keyframes book-turn-in-previous {
+    0% { opacity: 0.45; filter: brightness(0.94); }
+    100% { opacity: 1; filter: none; }
+  }
+  /* A soft shadow at the fold, on its own layer so the measured flow is untouched. */
+  .book-page-spread[data-turn]::after {
     content: "";
     position: absolute;
-    inset: 0;
-    border-radius: 1rem;
-    backface-visibility: hidden;
-    opacity: 0;
-    /* The shade lives only near the fold (this edge is the spine) and is fully transparent over the
-       outer half of the page. That is where a lifted page's shadow actually falls, and it means the
-       sheet's outer edge — which perspective compresses into a hard line — carries no tone at all. */
-    background: linear-gradient(90deg,
-      rgb(90 98 120 / 0.12) 0%,
-      rgb(90 98 120 / 0.07) 18%,
-      rgb(90 98 120 / 0.025) 36%,
-      rgb(90 98 120 / 0) 52%);
+    z-index: 4;
+    inset-block: 0;
+    width: 26%;
+    pointer-events: none;
+    background: linear-gradient(90deg, rgb(60 68 92 / 0.18), rgb(60 68 92 / 0));
+    animation: book-turn-shadow 420ms cubic-bezier(0.22, 0.66, 0.2, 1) both;
   }
-  .book-turn-sheet::after {
-    transform: rotateY(180deg);
-    /* The back of the turning page: the same fold shade, mirrored, since the page has turned over. */
-    background: linear-gradient(270deg,
-      rgb(74 82 104 / 0.16) 0%,
-      rgb(90 98 120 / 0.09) 18%,
-      rgb(90 98 120 / 0.03) 36%,
-      rgb(90 98 120 / 0) 52%);
+  .book-page-spread[data-turn="previous"]::after {
+    right: 0;
+    background: linear-gradient(270deg, rgb(60 68 92 / 0.18), rgb(60 68 92 / 0));
   }
-  .book-turn-sheet-next {
-    transform-origin: left center;
-    animation: book-sheet-flip-next 520ms cubic-bezier(0.32, 0.72, 0.24, 1) both;
+  .book-page-spread[data-turn="next"]::after {
+    left: 0;
   }
-  .book-turn-sheet-previous {
-    transform-origin: right center;
-    animation: book-sheet-flip-previous 520ms cubic-bezier(0.32, 0.72, 0.24, 1) both;
-  }
-  .book-page-spread[data-layout="two"] .book-turn-sheet-next { left: 50%; }
-  .book-page-spread[data-layout="two"] .book-turn-sheet-previous { right: 50%; }
-  .book-page-spread[data-layout="two"] .book-turn-sheet-next::before,
-  .book-page-spread[data-layout="two"] .book-turn-sheet-next::after { border-radius: 0 1rem 1rem 0; }
-  .book-page-spread[data-layout="two"] .book-turn-sheet-previous::before,
-  .book-page-spread[data-layout="two"] .book-turn-sheet-previous::after { border-radius: 1rem 0 0 1rem; }
-  /* The page starts already slightly lifted: a plane exactly at 0deg projects as a hard-edged
-     rectangle for the first frames, which is the "tear" a reader notices, while a plane a few
-     degrees off shows a curved fold from the very first frame. */
-  @keyframes book-sheet-flip-next {
-    0% { transform: rotateY(-8deg); }
-    100% { transform: rotateY(-176deg); }
-  }
-  @keyframes book-sheet-flip-previous {
-    0% { transform: rotateY(8deg); }
-    100% { transform: rotateY(176deg); }
-  }
-  .book-turn-sheet-next::before, .book-turn-sheet-next::after,
-  .book-turn-sheet-previous::before, .book-turn-sheet-previous::after {
-    animation: book-sheet-face 520ms cubic-bezier(0.32, 0.72, 0.24, 1) both;
-  }
-  /* The shadow appears as the page lifts and has gone by the time it settles. This animates the faces
-     rather than their parent, because an opaque parent is needed for the turn's 3D to stay real. */
-  @keyframes book-sheet-face {
+  @keyframes book-turn-shadow {
     0% { opacity: 0; }
-    16% { opacity: 1; }
-    88% { opacity: 0.85; }
+    20% { opacity: 1; }
     100% { opacity: 0; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .book-turn-sheet, .book-turn-sheet::before, .book-turn-sheet::after { animation: none !important; }
-    .book-turn-sheet::before, .book-turn-sheet::after { opacity: 0 !important; }
+    .book-page-spread[data-turn] .book-page-flow { animation: none !important; }
+    .book-page-spread[data-turn]::after { animation: none !important; opacity: 0 !important; }
   }
 }
 
@@ -891,7 +860,7 @@ html.quiz-guard, html.quiz-guard body { overscroll-behavior-y: contain; }
   .reader-scaled-content { zoom: 1 !important; }
   body { background: #fff; }
   .book-page-spread { display: block !important; height: auto !important; overflow: visible !important; perspective: none; }
-  .book-page-spread::before, .book-turn-sheet { display: none !important; }
+  .book-page-spread::before, .book-page-spread::after { display: none !important; }
   .book-page-flow {
     width: auto !important;
     height: auto !important;

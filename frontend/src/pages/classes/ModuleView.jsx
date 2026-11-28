@@ -213,6 +213,45 @@ function bookColumnMetrics(flow, layout, rootFontSize) {
   return { gap, columnWidth };
 }
 
+// A page turn is a scroll of the flow, eased over a fixed time. Driving it here rather than asking
+// for `behavior: 'smooth'` keeps the journey the same on a fast laptop and a slow one: the page moves
+// through the spread between, and lands at the same moment, whatever the frame rate.
+const BOOK_TURN_MS = 420;
+
+function easeOutBookTurn(progress) {
+  return 1 - (1 - progress) ** 3;
+}
+
+function scrollBookFlowWithTurn(flow, target) {
+  const from = flow.scrollLeft;
+  const distance = target - from;
+  if (Math.abs(distance) < 1) {
+    flow.scrollLeft = target;
+    return () => {};
+  }
+  const now = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
+  const started = now();
+  const frame = typeof window.requestAnimationFrame === 'function'
+    ? window.requestAnimationFrame.bind(window)
+    : (callback) => window.setTimeout(() => callback(now()), 16);
+  const cancel = typeof window.cancelAnimationFrame === 'function'
+    ? window.cancelAnimationFrame.bind(window)
+    : window.clearTimeout.bind(window);
+  let handle = null;
+  let stopped = false;
+  const step = () => {
+    if (stopped) return;
+    const progress = Math.min(1, (now() - started) / BOOK_TURN_MS);
+    flow.scrollLeft = from + distance * easeOutBookTurn(progress);
+    if (progress < 1) handle = frame(step);
+  };
+  handle = frame(step);
+  return () => {
+    stopped = true;
+    if (handle !== null) cancel(handle);
+  };
+}
+
 function applyBookColumnWidth(flow, columnWidth) {
   flow.style.columnWidth = `${columnWidth}px`;
   flow.style.webkitColumnWidth = `${columnWidth}px`;
@@ -1021,7 +1060,6 @@ function BookReader({ modSummary, prefs, immersive = false, canShowSpread: sprea
   const [resumePosition, setResumePosition] = useState(() => readBookPosition(user?.id, modSummary.id));
   const [resumePage, setResumePage] = useState(() => readBookPositionPage(user?.id, modSummary.id));
   const [turnDirection, setTurnDirection] = useState(null);
-  const [turnId, setTurnId] = useState(0);
   const [measuredPagination, setMeasuredPagination] = useState(null);
   const layout = prefs.layout === 'two' && spreadAllowed ? 'two' : 'single';
   const pageStep = layout === 'two' ? 2 : 1;
@@ -1064,6 +1102,11 @@ function BookReader({ modSummary, prefs, immersive = false, canShowSpread: sprea
   const canPreviousPage = navigationPageIndex > 0;
   const canNextPage = navigationPageIndex + pageStep <= lastPage;
 
+  // The search string this reader last wrote. The router applies it a render later, so until it
+  // does, `params` still describes the page the reader has just left: acting on it would drag the
+  // reader back to that page for a frame and then forward again, which reads as a twitch.
+  const pendingSearchRef = useRef(null);
+
   const updateUrlForLocation = useCallback((nextLocation) => {
     const nextParams = { view: 'book' };
     if (nextLocation.type === 'end') nextParams.end = '1';
@@ -1073,6 +1116,7 @@ function BookReader({ modSummary, prefs, immersive = false, canShowSpread: sprea
     } else if (nextLocation.page > 0) {
       nextParams.page = String(nextLocation.page + 1);
     }
+    pendingSearchRef.current = new URLSearchParams(nextParams).toString();
     setParams(nextParams, { replace: true });
   }, [setParams]);
 
@@ -1090,28 +1134,48 @@ function BookReader({ modSummary, prefs, immersive = false, canShowSpread: sprea
     updateUrlForLocation(nextLocation);
   };
 
-  const goToPage = (nextPage) => {
+  // Whether the next move of the spread should be seen turning. A reader's gesture is a turn; a jump
+  // from a menu, a chapter link or the book's own resume button is not — those should simply arrive.
+  const turnOnMoveRef = useRef(false);
+
+  const goToPage = (nextPage, { turn = false } = {}) => {
     if (nextPage < 0 || nextPage > lastPage || nextPage === pageIndex) return;
     const nextLocation = bookLocationForPage(pageMap[nextPage]);
     const nextNavigationPageIndex = layout === 'two' ? Math.floor(nextPage / pageStep) * pageStep : nextPage;
     if (nextNavigationPageIndex !== navigationPageIndex) {
-      setTurnDirection(nextNavigationPageIndex > navigationPageIndex ? 'next' : 'previous');
-      setTurnId((current) => current + 1);
+      if (turn) {
+        // Re-setting the same direction restarts the turn (two pages forward in a row is two turns).
+        turnOnMoveRef.current = true;
+        setTurnDirection(nextNavigationPageIndex > navigationPageIndex ? 'next' : 'previous');
+      } else {
+        turnOnMoveRef.current = false;
+        setTurnDirection(null);
+      }
     }
     setLocation(nextLocation);
     persistLocation(nextLocation);
   };
 
+  /** A visible page turn: the pages travel, instead of being swapped into place. */
+  const flipPage = (nextPage) => goToPage(nextPage, { turn: true });
+
   const pageNavigation = useBookNavigation({
     canPrevious: canPreviousPage,
     canNext: canNextPage,
-    onPrevious: () => goToPage(Math.max(0, navigationPageIndex - pageStep)),
-    onNext: () => goToPage(Math.min(lastPage, navigationPageIndex + pageStep)),
+    onPrevious: () => flipPage(Math.max(0, navigationPageIndex - pageStep)),
+    onNext: () => flipPage(Math.min(lastPage, navigationPageIndex + pageStep)),
   });
   const bookSurfaceRef = pageNavigation.surfaceRef;
   const pageNavigationHandlers = navigationHandlers(pageNavigation);
 
   useEffect(() => {
+    const search = params.toString();
+    // Wait for our own write to land before trusting the URL again. Once it matches, the URL is the
+    // reader's position once more (a back button or a pasted link still moves them).
+    if (pendingSearchRef.current !== null) {
+      if (search !== pendingSearchRef.current) return;
+      pendingSearchRef.current = null;
+    }
     const urlLocation = initialBookLocation(params, modSummary.lessons);
     if (!sameBookLocation(location, urlLocation)) setLocation(urlLocation);
   }, [location, modSummary.lessons, params]);
@@ -1260,8 +1324,28 @@ function BookReader({ modSummary, prefs, immersive = false, canShowSpread: sprea
   useLayoutEffect(() => {
     const flow = flowRef.current;
     if (!flow || !pageMapReady || !measuredPagination?.stride) return;
-    flow.scrollLeft = navigationPageIndex * measuredPagination.stride;
-  }, [layout, measuredPagination, navigationPageIndex, pageMapReady]);
+    const target = navigationPageIndex * measuredPagination.stride;
+    // A turn the reader can see: the new spread travels in over the old one, instead of being
+    // swapped into place in a single frame. Scrolling the flow is what turns the page, so the flow's
+    // geometry is untouched and the pagination measurement stays valid while it turns.
+    const reduced = typeof window === 'undefined' || window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+    if (!turnOnMoveRef.current || !turnDirection || reduced) {
+      flow.scrollLeft = target;
+      return undefined;
+    }
+    // A second turn supersedes the first rather than fighting it for the scroll position.
+    const stop = scrollBookFlowWithTurn(flow, target);
+    // An environment that never runs animation frames (a test DOM, a hidden tab) still ends the
+    // turn on the page: the reader is never left parked between two spreads.
+    const settle = typeof window.setTimeout === 'function'
+      ? window.setTimeout(() => { if (Math.abs(flow.scrollLeft - target) > 1) flow.scrollLeft = target; }, BOOK_TURN_MS + 80)
+      : null;
+    return () => {
+      stop();
+      if (settle !== null) window.clearTimeout(settle);
+      if (Math.abs(flow.scrollLeft - target) > 1) flow.scrollLeft = target;
+    };
+  }, [layout, measuredPagination, navigationPageIndex, pageMapReady, turnDirection]);
 
   useEffect(() => {
     const flow = flowRef.current;
@@ -1499,8 +1583,8 @@ function BookReader({ modSummary, prefs, immersive = false, canShowSpread: sprea
                   total={pageTotal}
                   canPrevious={canPreviousPage}
                   canNext={canNextPage}
-                  onPrevious={() => goToPage(Math.max(0, navigationPageIndex - pageStep))}
-                  onNext={() => goToPage(Math.min(lastPage, navigationPageIndex + pageStep))}
+                  onPrevious={() => flipPage(Math.max(0, navigationPageIndex - pageStep))}
+                  onNext={() => flipPage(Math.min(lastPage, navigationPageIndex + pageStep))}
                   showHint
                   position="top"
                 />
@@ -1511,6 +1595,13 @@ function BookReader({ modSummary, prefs, immersive = false, canShowSpread: sprea
                 data-page-count={visiblePageIndices.length}
                 data-total-pages={pageTotal}
                 data-testid="book-page-spread"
+                data-turn={turnDirection ?? undefined}
+                onAnimationEnd={(event) => {
+                  // Only the turn itself clears the state; an animation ending on a child bubbles up
+                  // here and must not cancel a turn that is still running.
+                  if (event.target !== event.currentTarget) return;
+                  setTurnDirection(null);
+                }}
               >
                 <div className="book-page-flow" ref={flowRef} data-testid="book-page-flow">
                   {/* The cover and every chapter stay in one flowing book stream so columns never
@@ -1837,20 +1928,6 @@ function BookReader({ modSummary, prefs, immersive = false, canShowSpread: sprea
               </Card>
               </article>
                 </div>
-              {turnId > 0 && turnDirection && (
-                <div
-                  key={turnId}
-                  className={cn('book-turn-sheet', `book-turn-sheet-${turnDirection}`)}
-                  aria-hidden="true"
-                  data-testid="book-turn-sheet"
-                  onAnimationEnd={(event) => {
-                    // A finished sheet is invisible but still a full-size layer over the pages; drop it.
-                    if (event.target !== event.currentTarget) return;
-                    if (typeof event.animationName === 'string' && event.animationName && !event.animationName.startsWith('book-sheet-flip')) return;
-                    setTurnDirection(null);
-                  }}
-                />
-              )}
               </div>
               <BookPageNavigation
                 label={pageLabel}
@@ -1859,8 +1936,8 @@ function BookReader({ modSummary, prefs, immersive = false, canShowSpread: sprea
                 total={pageTotal}
                 canPrevious={canPreviousPage}
                 canNext={canNextPage}
-                onPrevious={() => goToPage(Math.max(0, navigationPageIndex - pageStep))}
-                onNext={() => goToPage(Math.min(lastPage, navigationPageIndex + pageStep))}
+                onPrevious={() => flipPage(Math.max(0, navigationPageIndex - pageStep))}
+                onNext={() => flipPage(Math.min(lastPage, navigationPageIndex + pageStep))}
                 position="bottom"
               />
               <ModuleNoteDialog cls={cls} onOpen={registerNoteOpener} />

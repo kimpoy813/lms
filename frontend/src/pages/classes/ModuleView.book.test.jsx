@@ -248,6 +248,9 @@ describe('Module book-like reader & outline CTA', () => {
   beforeEach(() => {
     window.localStorage.clear();
     setViewport(1024, 768);
+    // jsdom has no matchMedia and never animates a scroll; the turn asks for reduced motion and for a
+    // smooth scroll, so both are stubbed here to describe an ordinary reader.
+    window.matchMedia = window.matchMedia ?? (() => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
     mockClassContext.canManage = false;
     mockClassContext.user = { id: 'stu-1', role: 'STUDENT' };
     mockGet.mockImplementation(async (url) => {
@@ -742,14 +745,15 @@ describe('Module book-like reader & outline CTA', () => {
     expect(pageNavigation.querySelector('[aria-label="Next page"]').disabled).toBe(true);
     expect(pageNavigation.querySelector('[aria-label="Previous page"]').disabled).toBe(false);
     expect(container.querySelector('[data-current-search]').textContent).toContain('chapter=les-2');
-    expect(container.querySelector('[data-testid="book-turn-sheet"]').className).toContain('book-turn-sheet-next');
+    // The spread itself plays the turn: the page arrives from the direction of travel.
+    expect(spread.dataset.turn).toBe('next');
     visiblePages = [...spread.querySelectorAll('.book-page[aria-hidden="false"]')];
     expect(visiblePages.map((page) => page.dataset.bookPage)).toEqual(['2', '3']);
 
     act(() => pageNavigation.querySelector('[aria-label="Previous page"]').click());
     await flush();
     expect(pageNavigation.textContent).toContain('Pages 1–2 of 4');
-    expect(container.querySelector('[data-testid="book-turn-sheet"]').className).toContain('book-turn-sheet-previous');
+    expect(spread.dataset.turn).toBe('previous');
 
     const singlePage = [...pageLayout.querySelectorAll('[role="radio"]')].find((button) => button.textContent.trim() === 'Single page');
     act(() => singlePage.click());
@@ -959,7 +963,51 @@ describe('Module book-like reader & outline CTA', () => {
     unmount();
   });
 
-  it('sweeps a translucent sheet over the page it leaves, never blanking the text', async () => {
+  it('turns the page by scrolling the flow, so the pages travel, and keeps no overlay over the text', async () => {
+    // The measured layout is mocked on Element.prototype, so it must always be put back: a test that
+    // throws before restoring would leave the mock in place for every test after it.
+    const restoreLayout = mockBookFlowLayout({ chapterStarts: { 'les-1': 1, 'les-2': 2 }, endStart: 3, layout: 'single' });
+    let unmount = () => {};
+    try {
+      const view = renderAt('/classes/cls-1/modules/mod-1?view=book');
+      unmount = view.unmount;
+      const { container } = view;
+      await act(async () => {
+        await vi.waitFor(() => expect(container.querySelector('[data-book-reader]')).not.toBeNull());
+      });
+
+      const reader = container.querySelector('[data-book-reader]');
+      const spread = container.querySelector('[data-testid="book-page-spread"]');
+      expect(spread.dataset.turn).toBeUndefined();
+
+      act(() => reader.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })));
+      expect(spread.dataset.turn).toBe('next');
+      // The turn is a property of the spread, so the pages themselves move. An empty overlay sheet
+      // used to sit on top of them, which could only ever flash grey over an instant swap.
+      expect(container.querySelector('[data-testid="book-turn-sheet"]')).toBeNull();
+      expect(spread.querySelector('.book-turn-sheet')).toBeNull();
+      expect(spread.querySelector('.book-page-flow')).not.toBeNull();
+      expect(container.querySelector('#chapter-les-1')).not.toBeNull();
+
+      // The turn is a scroll of the flow: it is a column box that scrolls sideways anyway, so the
+      // pages travel without transforming the element the pagination is measured from.
+      const flowElement = container.querySelector('[data-testid="book-page-flow"]');
+      const stride = 824;
+      // Nothing has jumped: immediately after the key the flow is still on the spread it was reading,
+      // because the turn only advances on its next animation frame. That is the difference between a
+      // turn and the old instant swap, and it holds whatever the machine is doing.
+      expect(flowElement.scrollLeft).toBeLessThan(stride);
+      // It then reaches the next spread. Polled rather than slept on, so a slow runner is not a fail.
+      await act(async () => {
+        await vi.waitFor(() => expect(flowElement.scrollLeft).toBe(stride), { timeout: 5000 });
+      });
+    } finally {
+      unmount();
+      restoreLayout();
+    }
+  });
+
+  it('clears the turn when it finishes, and ignores animations ending on its children', async () => {
     const { container, unmount } = renderAt('/classes/cls-1/modules/mod-1?view=book');
     await act(async () => {
       await vi.waitFor(() => expect(container.querySelector('[data-book-reader]')).not.toBeNull());
@@ -967,50 +1015,40 @@ describe('Module book-like reader & outline CTA', () => {
 
     const reader = container.querySelector('[data-book-reader]');
     const spread = container.querySelector('[data-testid="book-page-spread"]');
-    act(() => reader.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })));
+    const propsOf = (element) => element[Object.keys(element).find((key) => key.startsWith('__reactProps'))];
 
-    const sheet = container.querySelector('[data-testid="book-turn-sheet"]');
-    expect(sheet).not.toBeNull();
-    expect(sheet.className).toContain('book-turn-sheet-next');
-    // The sheet is a sibling of the flowing pages, so the words stay in the DOM and in view: the
-    // animation is a shadow passing over them, not an opaque card hiding them.
-    expect(sheet.parentElement).toBe(spread);
-    expect(sheet.contains(container.querySelector('.book-page-flow'))).toBe(false);
-    expect(container.querySelector('#chapter-les-1')).not.toBeNull();
-    // It takes no pointer events, so a mark or a link underneath can still be clicked mid-turn.
-    expect(sheet.getAttribute('aria-hidden')).toBe('true');
+    act(() => reader.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })));
+    expect(spread.dataset.turn).toBe('next');
+
+    // A child's animation ending must not cancel a turn that is still running.
+    const flow = container.querySelector('.book-page-flow');
+    act(() => propsOf(spread).onAnimationEnd({ target: flow, currentTarget: spread }));
+    expect(spread.dataset.turn).toBe('next');
+
+    // The turn's own animation ending does.
+    act(() => propsOf(spread).onAnimationEnd({ target: spread, currentTarget: spread }));
+    expect(spread.dataset.turn).toBeUndefined();
     unmount();
   });
 
-  it('starts each page turn from the beginning instead of replaying a finished animation', async () => {
+  it('turns the page again when the reader goes two pages in the same direction', async () => {
     const { container, unmount } = renderAt('/classes/cls-1/modules/mod-1?view=book');
     await act(async () => {
       await vi.waitFor(() => expect(container.querySelector('[data-book-reader]')).not.toBeNull());
     });
 
     const reader = container.querySelector('[data-book-reader]');
+    const spread = container.querySelector('[data-testid="book-page-spread"]');
+    const propsOf = (element) => element[Object.keys(element).find((key) => key.startsWith('__reactProps'))];
     const key = (name) => act(() => reader.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true })));
-    key('ArrowRight');
-    const first = container.querySelector('[data-testid="book-turn-sheet"]');
-    key('ArrowRight');
-    const second = container.querySelector('[data-testid="book-turn-sheet"]');
-    // A fresh element per turn: reusing one would only restart the CSS animation on some browsers.
-    expect(second).not.toBe(first);
-    expect(container.querySelectorAll('[data-testid="book-turn-sheet"]')).toHaveLength(1);
 
-    // When the turn animation finishes the sheet is removed. Left mounted it would be an invisible
-    // full-size layer over the pages, composited on every frame for the rest of the session.
-    const sheetProps = second[Object.keys(second).find((key) => key.startsWith('__reactProps'))];
-    act(() => sheetProps.onAnimationEnd({ target: second, currentTarget: second, animationName: 'book-sheet-flip-next' }));
-    expect(container.querySelector('[data-testid="book-turn-sheet"]')).toBeNull();
-
-    // A different animation ending on the sheet (a pulse inside it, say) must not cut the turn short.
     key('ArrowRight');
-    const third = container.querySelector('[data-testid="book-turn-sheet"]');
-    const thirdProps = third[Object.keys(third).find((key) => key.startsWith('__reactProps'))];
-    act(() => thirdProps.onAnimationEnd({ target: third, currentTarget: third, animationName: 'pulse' }));
-    expect(container.querySelector('[data-testid="book-turn-sheet"]')).toBe(third);
+    act(() => propsOf(spread).onAnimationEnd({ target: spread, currentTarget: spread }));
+    expect(spread.dataset.turn).toBeUndefined();
 
+    // The same direction again must play the turn again, not sit still because nothing "changed".
+    key('ArrowRight');
+    expect(spread.dataset.turn).toBe('next');
     unmount();
   });
 
