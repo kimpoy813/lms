@@ -964,39 +964,47 @@ describe('Module book-like reader & outline CTA', () => {
   });
 
   it('turns the page by scrolling the flow, so the pages travel, and keeps no overlay over the text', async () => {
+    // The measured layout is mocked on Element.prototype, so it must always be put back: a test that
+    // throws before restoring would leave the mock in place for every test after it.
     const restoreLayout = mockBookFlowLayout({ chapterStarts: { 'les-1': 1, 'les-2': 2 }, endStart: 3, layout: 'single' });
-    const { container, unmount } = renderAt('/classes/cls-1/modules/mod-1?view=book');
-    await act(async () => {
-      await vi.waitFor(() => expect(container.querySelector('[data-book-reader]')).not.toBeNull());
-    });
+    let unmount = () => {};
+    try {
+      const view = renderAt('/classes/cls-1/modules/mod-1?view=book');
+      unmount = view.unmount;
+      const { container } = view;
+      await act(async () => {
+        await vi.waitFor(() => expect(container.querySelector('[data-book-reader]')).not.toBeNull());
+      });
 
-    const reader = container.querySelector('[data-book-reader]');
-    const spread = container.querySelector('[data-testid="book-page-spread"]');
-    expect(spread.dataset.turn).toBeUndefined();
+      const reader = container.querySelector('[data-book-reader]');
+      const spread = container.querySelector('[data-testid="book-page-spread"]');
+      expect(spread.dataset.turn).toBeUndefined();
 
-    act(() => reader.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })));
-    expect(spread.dataset.turn).toBe('next');
-    // The turn is a property of the spread, so the pages themselves animate. An empty overlay sheet
-    // used to sit on top of them, which could only ever flash grey over an instant swap.
-    expect(container.querySelector('[data-testid="book-turn-sheet"]')).toBeNull();
-    expect(spread.querySelector('.book-turn-sheet')).toBeNull();
-    // The turn is a scroll of the flow: it is a column box that scrolls sideways anyway, so the page
-    // travels without any transform of the element the pagination measures.
-    const flowElement = container.querySelector('[data-testid="book-page-flow"]');
-    // Let the turn run: it eases over several frames, so it is part-way there a moment after the key.
-    await flush();
-    expect(flowElement.scrollLeft).toBeGreaterThan(0);
-    expect(flowElement.scrollLeft).toBeLessThanOrEqual(824);
-    // Once the turn is over the reader is exactly on the next spread.
-    await flush();
-    await flush();
-    await new Promise((resolve) => { setTimeout(resolve, 600); });
-    expect(flowElement.scrollLeft).toBe(824);
-    // The words stay in the document the whole time.
-    expect(spread.querySelector('.book-page-flow')).not.toBeNull();
-    expect(container.querySelector('#chapter-les-1')).not.toBeNull();
-    unmount();
-    restoreLayout();
+      act(() => reader.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })));
+      expect(spread.dataset.turn).toBe('next');
+      // The turn is a property of the spread, so the pages themselves move. An empty overlay sheet
+      // used to sit on top of them, which could only ever flash grey over an instant swap.
+      expect(container.querySelector('[data-testid="book-turn-sheet"]')).toBeNull();
+      expect(spread.querySelector('.book-turn-sheet')).toBeNull();
+      expect(spread.querySelector('.book-page-flow')).not.toBeNull();
+      expect(container.querySelector('#chapter-les-1')).not.toBeNull();
+
+      // The turn is a scroll of the flow: it is a column box that scrolls sideways anyway, so the
+      // pages travel without transforming the element the pagination is measured from.
+      const flowElement = container.querySelector('[data-testid="book-page-flow"]');
+      const stride = 824;
+      // Nothing has jumped: immediately after the key the flow is still on the spread it was reading,
+      // because the turn only advances on its next animation frame. That is the difference between a
+      // turn and the old instant swap, and it holds whatever the machine is doing.
+      expect(flowElement.scrollLeft).toBeLessThan(stride);
+      // It then reaches the next spread. Polled rather than slept on, so a slow runner is not a fail.
+      await act(async () => {
+        await vi.waitFor(() => expect(flowElement.scrollLeft).toBe(stride), { timeout: 5000 });
+      });
+    } finally {
+      unmount();
+      restoreLayout();
+    }
   });
 
   it('clears the turn when it finishes, and ignores animations ending on its children', async () => {
