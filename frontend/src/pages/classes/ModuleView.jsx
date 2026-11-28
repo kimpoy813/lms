@@ -252,6 +252,67 @@ function scrollBookFlowWithTurn(flow, target) {
   };
 }
 
+/**
+ * Decide, per table, whether its wrapper is a scroller.
+ *
+ * A table is fitted to its page column when its columns can still be the readable minimum width the
+ * stylesheet gives them; it is squeezed to the column rather than allowed to overflow. A table with
+ * more columns than the column can hold at that width keeps its own width and scrolls inside its
+ * wrapper. The wrapper only claims to be a scrollable region when it really has something to scroll,
+ * so a screen reader is never offered "scroll horizontally" for a table that already fits.
+ *
+ * Returns true when anything changed, so the caller can measure the page again.
+ */
+function fitBookTables(flow) {
+  let changed = false;
+  for (const wrapper of flow.querySelectorAll('.rich-table-scroll, .tableWrapper')) {
+    const table = wrapper.querySelector('table');
+    if (!table) continue;
+    // A table fits when each of its columns can still have the readable minimum width the stylesheet
+    // gives a cell (`.rich th, .rich td { min-width: 7.5rem }`). Squeezing a table down to that floor
+    // is the point; past it the columns would be unreadable, so the table keeps its width and scrolls.
+    // The floor is read from the stylesheet rather than assumed, so this follows the design. It is
+    // measured with the fitting rules off: those rules set `min-width: 0` on the cells, which would
+    // make every table look as if it fitted.
+    const wasFitted = wrapper.classList.contains('book-table-fits');
+    wrapper.classList.remove('book-table-fits', 'book-table-wide');
+    const firstRow = table.querySelector('tr');
+    const rowCells = firstRow ? [...firstRow.children] : [];
+    const columns = Math.max(1, rowCells.length);
+    const floor = rowCells.reduce((widest, cell) => Math.max(widest, Number.parseFloat(getComputedStyle(cell).minWidth) || 0), 0);
+    const required = floor > 0 ? floor * columns : table.getBoundingClientRect().width;
+
+    const available = wrapper.clientWidth;
+    if (!(available > 0) || !(required > 0)) {
+      // Nothing to decide on: put back what was there rather than leave the wrapper unclassed.
+      if (wasFitted) wrapper.classList.add('book-table-fits');
+      continue;
+    }
+    const fits = required <= available + 1;
+    const scrollable = !fits;
+    const wasScrollable = wrapper.dataset.scrollable === 'true';
+    const wasClassed = wrapper.classList.contains('book-table-fits') || wrapper.classList.contains('book-table-wide');
+    wrapper.classList.toggle('book-table-wide', scrollable);
+    wrapper.classList.toggle('book-table-fits', fits);
+    // Already decided, and decided the same way: nothing to say.
+    if (wasScrollable === scrollable && wasClassed) continue;
+    wrapper.dataset.scrollable = scrollable ? 'true' : 'false';
+    if (scrollable) {
+      wrapper.setAttribute('role', 'region');
+      wrapper.setAttribute('tabindex', '0');
+      wrapper.setAttribute('aria-label', wrapper.dataset.tableLabel
+        ? `Scrollable table: ${wrapper.dataset.tableLabel}`
+        : 'Scrollable table. Scroll horizontally to view all columns.');
+    } else {
+      wrapper.removeAttribute('role');
+      wrapper.removeAttribute('tabindex');
+      wrapper.removeAttribute('aria-label');
+    }
+    changed = true;
+  }
+  return changed;
+}
+
 function applyBookColumnWidth(flow, columnWidth) {
   flow.style.columnWidth = `${columnWidth}px`;
   flow.style.webkitColumnWidth = `${columnWidth}px`;
@@ -442,7 +503,7 @@ function ModuleNoteDialog({ cls, onOpen }) {
  * Lesson text with its highlights painted in, and a "Highlight" action when the reader selects words.
  * The marks live inside the rendered text, so printing and the book's page columns see them too.
  */
-function HighlightableText({ html, className, highlights, colour, canHighlight = true, onHighlight, onNote, onRemove, empty, scrollableTables = true, lessonTitle }) {
+function HighlightableText({ html, className, highlights, colour, canHighlight = true, onHighlight, onNote, onRemove, empty, lessonTitle }) {
   // A state ref, not a plain one: the marks are drawn only once the lesson text is really in the page.
   const [rootEl, setRootEl] = useState(null);
   const [painted, setPainted] = useState([]);
@@ -461,7 +522,6 @@ function HighlightableText({ html, className, highlights, colour, canHighlight =
         html={html}
         className={className}
         empty={empty}
-        scrollableTables={scrollableTables}
         data-lesson-text={lessonTitle ?? ''}
       />
       {rootEl && (
@@ -1206,6 +1266,7 @@ function BookReader({ modSummary, prefs, immersive = false, canShowSpread: sprea
 
     let disposed = false;
     let frame = 0;
+    let remeasured = false;
     const requestFrame = window.requestAnimationFrame?.bind(window) ?? ((callback) => window.setTimeout(callback, 0));
     const cancelFrame = window.cancelAnimationFrame?.bind(window) ?? window.clearTimeout.bind(window);
     const measure = () => {
@@ -1226,6 +1287,10 @@ function BookReader({ modSummary, prefs, immersive = false, canShowSpread: sprea
       const { gap, columnWidth } = bookColumnMetrics(flow, layout, rootFontSize);
       applyBookColumnWidth(flow, columnWidth);
       flow.style.setProperty('--book-page-width', `${columnWidth}px`);
+      // Tables decide their own width before the pages are mapped: a table that fits stays fitted to
+      // its column, and one that cannot fit keeps its natural width and scrolls. Deciding here means
+      // the pagination below is measured with the tables already at their final width.
+      const tablesChanged = fitBookTables(flow);
       const flowRect = flow.getBoundingClientRect();
       const stride = columnWidth + gap;
       const chapterElements = chapters.map((chapter) => chapterStartRefs.current.get(chapter.id));
@@ -1293,6 +1358,17 @@ function BookReader({ modSummary, prefs, immersive = false, canShowSpread: sprea
       const endStart = pageForElement(endPageRef.current, chapters.length + 1);
       const pageMap = makeBookPageMap(chapters, chapterStarts, endStart);
       setMeasuredPagination({ chapters, pageMap, columnWidth, gap, stride });
+      // Giving a table its natural width can make the chapter it sits in one page longer, so the map
+      // just made may be out of date. Measure once more, with the tables already final.
+      if (tablesChanged && !remeasured) {
+        remeasured = true;
+        if (frame) cancelFrame(frame);
+        frame = requestFrame(() => {
+          if (!disposed) measure();
+        });
+        return;
+      }
+      remeasured = false;
     };
     const scheduleMeasure = () => {
       if (disposed) return;
@@ -1823,7 +1899,6 @@ function BookReader({ modSummary, prefs, immersive = false, canShowSpread: sprea
                               onHighlight={onHighlight}
                               onNote={onNote}
                               onRemove={onRemove}
-                              scrollableTables={layout !== 'two'}
                               lessonTitle={ch.title}
                               empty={<p className="text-sm text-faint">{canManage ? 'This chapter has no content yet. Choose Edit to write it.' : 'This chapter has no content yet.'}</p>}
                             />
