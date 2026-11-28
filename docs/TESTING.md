@@ -3,7 +3,7 @@
 | Suite | Command | Size | Needs |
 |---|---|---|---|
 | API and unit tests | `npm run test:backend` | 903 tests in 47 files, about three minutes | Nothing: starts its own PostgreSQL. Five of them run only on request (below) |
-| Web-app unit tests | `npm run test:frontend` | 422 tests in 41 files, about a minute | Nothing |
+| Web-app unit tests | `npm run test:frontend` | 423 tests in 41 files, about a minute | Nothing |
 | Both of the above | `npm test` | | |
 | Browser tests | `npm run test:e2e` | 86 tests in 17 files, about ten minutes | A Chromium browser and the demo data |
 | Lint | `npm run lint` | | |
