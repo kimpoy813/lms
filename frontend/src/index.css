@@ -153,6 +153,7 @@
   .rich iframe { width: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: 0.75rem; }
   .rich hr { border: 0; border-top: 1px solid var(--line); margin: 1.5em 0; }
   .rich .rich-table-scroll, .rich .tableWrapper {
+    position: relative;
     max-width: 100%;
     overflow-x: auto;
     overscroll-behavior-inline: contain;
@@ -162,9 +163,39 @@
     background: var(--surface);
     scrollbar-width: thin;
   }
-  /* A table that fits its column is not a scroller: no scrollbar, no scroll region. */
+  /* A table with more columns than fit is a deliberate scroll region, so it says so: a soft shade at
+     whichever edge still has table beyond it, which fades as the reader reaches that edge. A phone
+     shows no scrollbar, and without this a student cannot tell there is more to see. It is pure CSS:
+     each shade follows the wrapper's own inline scroll progress, so there is nothing to keep in step
+     in JavaScript. The shades only ever sit beside the text, never over it, and are a hint rather than
+     a veil. The sizes in the shorthand are the "more to the right" state, which is what a browser
+     without scroll timelines (or with reduced motion) shows, since that is always true at the start. */
+  .rich .rich-table-scroll.book-table-wide {
+    background:
+      linear-gradient(to left, color-mix(in srgb, var(--ink) 8%, transparent), color-mix(in srgb, var(--ink) 3%, transparent) 55%, transparent) right / 1.75rem 100% no-repeat local,
+      linear-gradient(to right, color-mix(in srgb, var(--ink) 8%, transparent), color-mix(in srgb, var(--ink) 3%, transparent) 55%, transparent) left / 0 100% no-repeat local;
+    animation: rich-table-edges linear;
+    animation-timeline: scroll(self inline);
+  }
+  /* The first shade belongs to the right edge and the second to the left: each is on only at its own
+     end of the scroll, and closes quickly, so a table that is halfway through does not wear a smudge
+     down the middle of its columns. */
+  @keyframes rich-table-edges {
+    0% { background-size: 1.75rem 100%, 0 100%; }
+    25% { background-size: 0 100%, 0 100%; }
+    75% { background-size: 0 100%, 0 100%; }
+    100% { background-size: 0 100%, 1.75rem 100%; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .rich .rich-table-scroll.book-table-wide { animation: none; }
+  }
+  /* A table that fits its column is not a scroller: no scrollbar, no scroll region. It clips, which
+     is what makes its columns give up their surplus instead of overflowing the page — so the class is
+     only ever put on a table that was measured to really fit (see fitBookTables). It is marked
+     !important because clipping a table that is still wider than its column would hide columns the
+     reader has no way to reach: if anything ever gets that wrong, scrolling is the safe failure. */
   .rich .rich-table-scroll.book-table-fits, .rich .tableWrapper.book-table-fits {
-    overflow-x: hidden;
+    overflow-x: hidden !important;
   }
   .rich .rich-table-scroll.book-table-wide, .rich .tableWrapper.book-table-wide {
     overflow-x: auto;
@@ -346,32 +377,32 @@
   .book-page-flow .rich-book h2,
   .book-page-flow .rich-book h3,
   .book-page-flow .rich-book h4 { break-after: avoid-column; }
-  /* A table in a two-page spread used to be crushed to the page width, with overflow hidden, so a
-     wide table squashed its columns and could not be scrolled on a laptop. Now only a table that
-     really fits is fitted; one that cannot fit keeps its natural width and scrolls inside its
-     wrapper (see fitBookTables). */
-  .book-page-spread[data-layout="two"] .book-page-flow .rich-book .rich-table-scroll.book-table-fits,
-  .book-page-spread[data-layout="two"] .book-page-flow .rich-book .tableWrapper.book-table-fits {
+  /* A table fits its page column — in a spread or a single page — only when it was measured to fit
+     (see fitBookTables): then it is laid out to the column and its columns give up their surplus. A
+     wide table keeps its natural width and scrolls in its own wrapper. The fitting rules used to
+     apply to the two-page spread only, which left a fitted table in single-page reading clipping
+     columns that could not be scrolled to on a phone. */
+  .book-page-flow .rich-book .rich-table-scroll.book-table-fits,
+  .book-page-flow .rich-book .tableWrapper.book-table-fits {
     overflow-x: hidden;
   }
-  .book-page-spread[data-layout="two"] .book-page-flow .rich-book .rich-table-scroll.book-table-fits > table,
-  .book-page-spread[data-layout="two"] .book-page-flow .rich-book .tableWrapper.book-table-fits > table {
+  .book-page-flow .rich-book .rich-table-scroll.book-table-fits > table,
+  .book-page-flow .rich-book .tableWrapper.book-table-fits > table {
     width: 100%;
     min-width: 100%;
     table-layout: fixed;
   }
-  .book-page-spread[data-layout="two"] .book-page-flow .rich-book .rich-table-scroll.book-table-fits th,
-  .book-page-spread[data-layout="two"] .book-page-flow .rich-book .rich-table-scroll.book-table-fits td,
-  .book-page-spread[data-layout="two"] .book-page-flow .rich-book .tableWrapper.book-table-fits th,
-  .book-page-spread[data-layout="two"] .book-page-flow .rich-book .tableWrapper.book-table-fits td {
+  .book-page-flow .rich-book .rich-table-scroll.book-table-fits th,
+  .book-page-flow .rich-book .rich-table-scroll.book-table-fits td,
+  .book-page-flow .rich-book .tableWrapper.book-table-fits th,
+  .book-page-flow .rich-book .tableWrapper.book-table-fits td {
     min-width: 0;
     max-width: none;
     overflow-wrap: anywhere;
   }
-  /* A wide table keeps its own scroll area, so a first or last column never sits under the fold
-     shadow: pad the rows instead of relying on the wrapper's border. */
-  .book-page-spread[data-layout="two"] .book-page-flow .rich-book .rich-table-scroll.book-table-wide,
-  .book-page-spread[data-layout="two"] .book-page-flow .rich-book .tableWrapper.book-table-wide {
+  /* A wide table keeps its own scroll area inside the page, so a reader can reach its last column. */
+  .book-page-flow .rich-book .rich-table-scroll.book-table-wide,
+  .book-page-flow .rich-book .tableWrapper.book-table-wide {
     overflow-x: auto;
   }
   .book-page-spread[data-layout="two"]::after {
