@@ -294,7 +294,12 @@
   /* Each CSS column is a device-sized book page. Measured chapter breaks are applied only when
      visible reading text already occupies the natural start column, so off-page overflow cannot
      create a blank page in a spread. */
-  .book-reader-surface { overscroll-behavior-x: contain; }
+  .book-reader-surface {
+    overscroll-behavior-x: contain;
+    /* The class header and its tab bar are sticky, so a lesson scrolled to `block: 'start'` lands with
+       its first line underneath them. Stop short of the header plus the tab bar (4rem + 2.5rem). */
+    scroll-margin-top: 6.5rem;
+  }
   .book-page-spread {
     position: relative;
     isolation: isolate;

@@ -1,7 +1,7 @@
 // Lessons tab: the class's modules, each with its lessons and resources.
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, BookOpen, CheckCircle2, ChevronDown, Circle, Copy, Download, FilePlus2, FolderPlus, Lock, MoreHorizontal, Pencil, Plus, Share2, Sparkles, Trash2, Users, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useAuth } from '../../auth/AuthContext.jsx';
 import { AlsoPostToClasses, PostToClassesModal } from '../../components/ClassTargets.jsx';
@@ -13,6 +13,7 @@ import { isLessonSavedOffline } from '../../lib/offlineLessons.js';
 import { useAction } from '../../lib/query.js';
 import { ResourceDialog, ResourceItem } from './ResourceParts.jsx';
 import { useClass } from './useClass.js';
+import { canReadAsBook } from './ModuleView.jsx';
 
 export const LESSON_KINDS = { LESSON: 'Lesson', ACTIVITY: 'Activity', ASSESSMENT: 'Assessment', SUMMARY: 'Summary', REFERENCE: 'Reference' };
 
@@ -63,6 +64,22 @@ export default function Modules() {
   );
 }
 
+/** Whether this screen is offered the paginated book at all (see canReadAsBook in ModuleView). */
+function useBookOffered() {
+  const measure = () => (typeof window === 'undefined' ? false : canReadAsBook(window.innerWidth, window.innerHeight));
+  const [offered, setOffered] = useState(measure);
+  useEffect(() => {
+    const update = () => setOffered(measure());
+    window.addEventListener('resize', update);
+    window.addEventListener('orientationchange', update);
+    return () => {
+      window.removeEventListener('resize', update);
+      window.removeEventListener('orientationchange', update);
+    };
+  }, []);
+  return offered;
+}
+
 function ModuleCard({ module: m, modules, index, onMove, onEdit, onAddResource, readOnly }) {
   const { user } = useAuth();
   const { cls, canManage, base } = useClass();
@@ -83,7 +100,10 @@ function ModuleCard({ module: m, modules, index, onMove, onEdit, onAddResource, 
   };
   const locked = !canManage && m.locked;
   const totalMinutes = m.totalEstimatedMinutes ?? m.lessons.reduce((sum, l) => sum + (Number(l.estimatedMinutes) || 0), 0);
-  const canOpenBook = !locked && m.lessonCount > 0;
+  // The book is only offered where the reader will actually paint one: a phone reads chapters, so a
+  // "Read as book" button there would promise a view the reader does not have.
+  const bookOffered = useBookOffered();
+  const canOpenBook = !locked && m.lessonCount > 0 && bookOffered;
 
   return (
     <Card padded={false} className={cn(locked && 'opacity-80')}>

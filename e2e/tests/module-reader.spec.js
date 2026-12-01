@@ -772,10 +772,15 @@ test('offers a two-page spread on landscape screens only', async ({ page }) => {
     await expect(reader).toHaveAttribute('data-reader-layout', 'two');
     await expect(spread).toHaveAttribute('data-page-count', '2');
 
-    // A phone-sized screen stays on one page.
+    // A phone has no room for a measured page, so it stops being a book at all rather than painting
+    // four-line pages: the same link reads as chapters, scrolled normally.
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(reader).toHaveAttribute('data-reader-layout', 'single');
-    await expect(spread).toHaveAttribute('data-page-count', '1');
+    await expect(reader).toHaveCount(0);
+    await expect(page.locator('[data-lesson-reader]')).toBeVisible();
+    // Widening the window does not yank the reader back into the book they just left.
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await expect(page.locator('[data-lesson-reader]')).toBeVisible();
+    await expect(reader).toHaveCount(0);
   } finally {
     await api.dispose();
   }
@@ -807,7 +812,9 @@ test('fills the reading settings panel at every width, in both readers', async (
       await toggle.click();
       await expect(page.getByTestId('book-reader-settings-panel')).toBeVisible();
 
-      for (const width of [1568, 1366, 1024, 820, 390]) {
+      // Every width the book is offered at. A phone has the same settings, but it reads chapters, so
+      // its panel is measured below in the Chapter view rather than being asked of a book it has not got.
+      for (const width of [1568, 1366, 1024, 820, 768]) {
         await page.setViewportSize({ width, height: 900 });
         const measured = await page.evaluate(() => {
           const panel = document.querySelector('[data-testid="book-reader-settings-panel"]');
@@ -859,6 +866,34 @@ test('fills the reading settings panel at every width, in both readers', async (
         for (const tops of measured.lineLabelTops) expect(tops, `field names, ${where}`).toHaveLength(1);
       }
     }
+
+    // The same settings on a phone, where the reader shows them above the chapter it is reading. The
+    // panel must be just as complete there, even though the book itself is not offered.
+    const book = await api.get(`/modules/${demoModule.id}/book`);
+    const firstChapter = book.chapters[0];
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/classes/${cls.id}/modules/${demoModule.id}?lesson=${firstChapter.id}`);
+    await expect(page.locator('[data-lesson-reader]')).toBeVisible();
+    await toggle.click();
+    await expect(page.getByTestId('book-reader-settings-panel')).toBeVisible();
+    const phonePanel = await page.evaluate(() => {
+      const panel = document.querySelector('[data-testid="book-reader-settings-panel"]');
+      const p = panel.getBoundingClientRect();
+      const shown = (el) => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0; };
+      return {
+        overflow: [...panel.querySelectorAll('*')].filter(shown)
+          .filter((el) => { const b = el.getBoundingClientRect(); return b.right > p.right + 2 || b.left < p.left - 2; })
+          .map((el) => el.className),
+        clipped: [...panel.querySelectorAll('.reading-field-label, .reading-field-note')].filter(shown)
+          .filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent.trim()),
+        scrolls: panel.scrollHeight > panel.clientHeight + 1,
+        side: Math.round(p.left) >= 0 && Math.round(p.right) <= window.innerWidth,
+      };
+    });
+    expect(phonePanel.overflow, 'content outside the phone panel').toEqual([]);
+    expect(phonePanel.clipped, 'clipped text in the phone panel').toEqual([]);
+    expect(phonePanel.scrolls, 'the phone panel scrolls').toBe(false);
+    expect(phonePanel.side, 'the phone panel stays on the screen').toBe(true);
   } finally {
     await api.dispose();
   }

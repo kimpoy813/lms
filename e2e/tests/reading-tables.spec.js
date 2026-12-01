@@ -1,8 +1,10 @@
 // Reading a lesson on a phone: a table that does not fit must be reachable.
 //
-// The reader squeezes a table into its page column when it can do so and still keep every column
-// readable, and otherwise leaves the table at its natural width in a scroll region. Either way the
-// student must be able to see every column: a table that is clipped is not "fitted", it is broken.
+// A phone reads a module in the Chapter view (see canReadAsBook in ModuleView: the paginated book
+// needs room for a page, which a phone does not have once the app's header, tab bar and bottom
+// navigation are on screen). So the table here lives in a lesson that scrolls normally, and the
+// rule is the same one the book follows: a table the reader cannot see the end of must be a scroll
+// region, with nothing stranded off the edge and no way to be mistaken for a page turn.
 //
 //   npm run db:seed
 //   npm run test:e2e -- reading-tables
@@ -42,10 +44,10 @@ async function swipe(page, { x, y, dx, steps = 12 }) {
 async function openReading(page, cls, module, chapter, prefs) {
   await page.addInitScript((value) => localStorage.setItem('discenda.readerPrefs', JSON.stringify(value)), prefs);
   await signIn(page, 'teacher');
-  await page.goto(`/classes/${cls.id}/modules/${module.id}?view=book&chapter=${chapter.id}`);
-  await expect(page.locator('[data-book-reader]')).toBeVisible();
+  await page.goto(`/classes/${cls.id}/modules/${module.id}?lesson=${chapter.id}`);
+  await expect(page.locator('[data-lesson-reader]')).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('.rich-table-scroll').first()).toBeAttached();
-  await page.waitForTimeout(900); // the book measures its pages (and their tables) on the next frames
+  await page.waitForTimeout(600);
 }
 
 /** Every table's state, measured the way the reader experiences it. */
@@ -53,12 +55,7 @@ function tableReport(page) {
   return page.evaluate(() => [...document.querySelectorAll('.rich-table-scroll')].map((wrapper) => {
     const table = wrapper.querySelector('table');
     const box = wrapper.getBoundingClientRect();
-    const wide = wrapper.classList.contains('book-table-wide');
-    const fitted = wrapper.classList.contains('book-table-fits');
     return {
-      wide,
-      fitted,
-      overflowX: getComputedStyle(wrapper).overflowX,
       // How much table the reader cannot see without scrolling.
       hiddenBy: Math.round(Math.max(0, table.getBoundingClientRect().right - box.right)),
       canScroll: wrapper.scrollWidth > wrapper.clientWidth + 1,
@@ -74,63 +71,56 @@ function tableReport(page) {
 test.describe('reading tables on a phone', () => {
   test.use({ viewport: { width: 393, height: 727 }, hasTouch: true, isMobile: true });
 
-  for (const focus of [false, true]) {
-    test(`a wide table in single-page ${focus ? 'immersive ' : ''}reading can be swiped to its last column`, async ({ page }) => {
-      const { api, cls, module, chapter } = await readingWithATable();
-      try {
-        await openReading(page, cls, module, chapter, { font: 'serif', size: 'md', focus, layout: 'single' });
-        const [report] = await tableReport(page);
-        // Whatever the reader decided, it must not leave columns it cannot show or scroll to.
-        if (report.canScroll) {
-          expect(report.overflowX, 'a table with more columns than fit is a scroll region').toBe('auto');
-          expect(report.role).toBe('region');
-          expect(report.tabIndex).toBe('0');
-          expect(report.label).toMatch(/^Scrollable table/);
-        } else {
-          expect(report.hiddenBy, 'a table that is not scrollable must show all of its columns').toBeLessThanOrEqual(1);
-        }
-
-        if (!report.canScroll) return;
-        const wrapper = page.locator('.rich-table-scroll').first();
-        await wrapper.scrollIntoViewIfNeeded();
-        await page.waitForTimeout(300);
-        const box = await wrapper.boundingBox();
-        const before = await wrapper.evaluate((el) => ({ left: el.scrollLeft, pageY: window.scrollY }));
-        // A thumb drags from the right of the table towards its left, drifting slightly, as thumbs do.
-        await swipe(page, { x: box.x + box.width - 30, y: box.y + Math.min(box.height / 2, 40), dx: -(box.width - 60) });
-        const after = await wrapper.evaluate((el) => ({ left: el.scrollLeft, pageY: window.scrollY }));
-
-        expect(after.left, 'the table scrolled sideways under the finger').toBeGreaterThan(before.left + 20);
-        expect(Math.abs(after.pageY - before.pageY), 'the page did not move under a sideways drag').toBeLessThanOrEqual(4);
-
-        // And it keeps going: a student who swipes again reaches the last column, so nothing is
-        // stranded off the end of the table.
-        for (let attempt = 0; attempt < 6; attempt += 1) {
-          const atEnd = await wrapper.evaluate((el) => el.scrollLeft + el.clientWidth >= el.scrollWidth - 2);
-          if (atEnd) break;
-          await swipe(page, { x: box.x + box.width - 30, y: box.y + Math.min(box.height / 2, 40), dx: -(box.width - 60) });
-        }
-        const reachedEnd = await wrapper.evaluate((el) => el.scrollLeft + el.clientWidth >= el.scrollWidth - 2);
-        expect(reachedEnd, 'the far edge of the table can be reached').toBe(true);
-      } finally {
-        await api.dispose();
-      }
-    });
-  }
-
-  test('a table that fits is left alone, with no scroll region and nothing cut off', async ({ page }) => {
+  test('a wide table can be swiped to its last column', async ({ page }) => {
     const { api, cls, module, chapter } = await readingWithATable();
     try {
-      // The wider phone: the same table fits with readable columns, so it must not become a scroller.
-      await page.setViewportSize({ width: 480, height: 900 });
       await openReading(page, cls, module, chapter, { font: 'serif', size: 'md', focus: false, layout: 'single' });
       const [report] = await tableReport(page);
-      expect(report.fitted).toBe(true);
-      expect(report.hiddenBy).toBeLessThanOrEqual(1);
-      expect(report.canScroll).toBe(false);
-      expect(report.role).toBeNull();
-      expect(report.tabIndex).toBeNull();
-      expect(report.overflowX).toBe('hidden');
+      // Whatever the reader decided, it must not leave columns it cannot show or scroll to.
+      if (report.canScroll) {
+        expect(report.role, 'a scrollable table is a region').toBe('region');
+        expect(report.tabIndex, 'a scrollable table can be focused from the keyboard').toBe('0');
+        expect(report.label).toMatch(/^Scrollable table/);
+      } else {
+        expect(report.hiddenBy, 'a table that is not scrollable must show all of its columns').toBeLessThanOrEqual(1);
+      }
+
+      if (!report.canScroll) return;
+      const wrapper = page.locator('.rich-table-scroll').first();
+      await wrapper.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(300);
+      const box = await wrapper.boundingBox();
+      const before = await wrapper.evaluate((el) => ({ left: el.scrollLeft, pageY: window.scrollY }));
+      // A thumb drags from the right of the table towards its left, drifting slightly, as thumbs do.
+      await swipe(page, { x: box.x + box.width - 30, y: box.y + Math.min(box.height / 2, 40), dx: -(box.width - 60) });
+      const after = await wrapper.evaluate((el) => ({ left: el.scrollLeft, pageY: window.scrollY }));
+
+      expect(after.left, 'the table scrolled sideways under the finger').toBeGreaterThan(before.left + 20);
+      expect(Math.abs(after.pageY - before.pageY), 'the page did not move under a sideways drag').toBeLessThanOrEqual(4);
+
+      // And it keeps going: a student who swipes again reaches the last column, so nothing is
+      // stranded off the end of the table.
+      for (let attempt = 0; attempt < 6; attempt += 1) {
+        const atEnd = await wrapper.evaluate((el) => el.scrollLeft + el.clientWidth >= el.scrollWidth - 2);
+        if (atEnd) break;
+        await swipe(page, { x: box.x + box.width - 30, y: box.y + Math.min(box.height / 2, 40), dx: -(box.width - 60) });
+      }
+      const reachedEnd = await wrapper.evaluate((el) => el.scrollLeft + el.clientWidth >= el.scrollWidth - 2);
+      expect(reachedEnd, 'the far edge of the table can be reached').toBe(true);
+    } finally {
+      await api.dispose();
+    }
+  });
+
+  test('a table that fits the page is left uncut, with nothing hidden past its edge', async ({ page }) => {
+    const { api, cls, module, chapter } = await readingWithATable();
+    try {
+      // The widest phone-shaped page the reader is given: the same table fits with readable columns.
+      await page.setViewportSize({ width: 768, height: 1024 });
+      await openReading(page, cls, module, chapter, { font: 'serif', size: 'md', focus: false, layout: 'single' });
+      const [report] = await tableReport(page);
+      expect(report.canScroll, 'nothing has to be swiped to read the whole table').toBe(false);
+      expect(report.hiddenBy, 'every column of the table is inside the page').toBeLessThanOrEqual(1);
     } finally {
       await api.dispose();
     }
@@ -145,7 +135,6 @@ test.describe('reading tables on a phone', () => {
       const [report] = await tableReport(page);
       const narrowest = await page.locator('.rich-table-scroll th, .rich-table-scroll td').first().evaluate((cell) => cell.getBoundingClientRect().width);
       if (report.canScroll) {
-        expect(report.overflowX).toBe('auto');
         expect(report.role).toBe('region');
       }
       // Either way: every column is wide enough to hold a word, and none is out of reach.
@@ -156,15 +145,36 @@ test.describe('reading tables on a phone', () => {
     }
   });
 
-  test('a swipe on the text still turns the page, beside a table that takes the sideways gesture', async ({ page }) => {
+  test('the lesson never slides sideways, however many chapters are opened', async ({ page }) => {
     const { api, cls, module, chapter } = await readingWithATable();
     try {
-      await openReading(page, cls, module, chapter, { font: 'serif', size: 'md', focus: true, layout: 'single' });
-      const flow = page.locator('[data-testid="book-page-flow"]');
-      // Swipe leftwards over plain text, away from the table.
-      const box = await flow.boundingBox();
-      await swipe(page, { x: box.x + box.width - 40, y: box.y + 60, dx: -(box.width - 100) });
-      await expect(page).toHaveURL(/[?&]page=/, { timeout: 5000 });
+      // What a student does: read a chapter, open the next from the contents, scroll, open another.
+      // Nothing on the way may push the lesson off the screen — that is a reader losing the page.
+      const book = await api.get(`/modules/${module.id}/book`);
+      await openReading(page, cls, module, chapter, { font: 'serif', size: 'md', focus: false, layout: 'single' });
+      expect(await page.locator('[data-book-reader]').count(), 'a phone is not offered the paginated book').toBe(0);
+
+      for (const next of book.chapters) {
+        await page.goto(`/classes/${cls.id}/modules/${module.id}?lesson=${next.id}`);
+        await expect(page.locator('[data-lesson-reader]')).toBeVisible({ timeout: 15_000 });
+        await page.mouse.wheel(0, 700);
+        await page.waitForTimeout(200);
+        const state = await page.evaluate(() => {
+          const reader = document.querySelector('[data-lesson-reader]');
+          const box = reader.getBoundingClientRect();
+          return {
+            scrollX: window.scrollX,
+            documentWidth: document.documentElement.scrollWidth,
+            viewportWidth: window.innerWidth,
+            readerLeft: Math.round(box.left),
+            readerRight: Math.round(box.right),
+          };
+        });
+        expect(state.scrollX, `the window did not scroll sideways reading “${next.title}”`).toBe(0);
+        expect(state.documentWidth, 'the page is not wider than the screen').toBeLessThanOrEqual(state.viewportWidth);
+        expect(state.readerLeft, 'the lesson starts at the left of the screen').toBeGreaterThanOrEqual(0);
+        expect(state.readerRight, 'the lesson ends inside the screen').toBeLessThanOrEqual(state.viewportWidth);
+      }
     } finally {
       await api.dispose();
     }
