@@ -33,6 +33,9 @@ const DEFAULT_READER_PREFS = { font: 'serif', size: 'md', focus: false, layout: 
 // tablet held sideways. A tablet held upright is narrow enough that two columns would be too thin
 // to read, so it keeps a single page even when its width passes the minimum.
 const BOOK_SPREAD_MIN_WIDTH = 768;
+// The narrowest a table column may be squeezed before the table is scrolled instead. Below about this
+// a word like "Technology" breaks in half, which reads worse than having to swipe the table across.
+const MIN_TABLE_COLUMN_PX = 112;
 const BOOK_SPREAD_MIN_RATIO = 1.05;
 
 function bookPositionKey(userId, moduleId) {
@@ -214,13 +217,53 @@ function bookColumnMetrics(flow, layout, rootFontSize) {
 }
 
 /**
+ * Whether a squeezed table really fits the room it was given.
+ *
+ * Three things have to be true at once, and each of them was a way for the reader to lose columns:
+ *
+ *  - the squeezed table is no wider than its column (`fittedWidth`) — a table that comes back wider
+ *    than the column while labelled fitted is clipped, and its far columns cannot be reached at all;
+ *  - it has no horizontal overflow left (`overflowed`), which is the same thing stated by the
+ *    browser rather than by our own arithmetic;
+ *  - squeezing did not take a column below a readable measure. A table can always be forced into a
+ *    column by breaking words in half ("Generatio n", "Transisto rs"): that passes the first two
+ *    tests and is still the wrong answer — the reader should scroll a readable table instead.
+ *
+ * The readable measure is MIN_TABLE_COLUMN_PX per column, in screen pixels — the same measure at
+ * every text size and on every screen, so the answer does not depend on how small the reader has
+ * made the type. (A smaller text size must not licence narrower columns: the words do not get shorter
+ * with the type, and a column of 105px still splits "Technology" in half.)
+ */
+export function tableFitsItsColumn({ available, fittedWidth, overflowed, columns, columnWidths = [] }) {
+  if (!(available > 0)) return false;
+  const slack = 1;
+  // The narrowest column the squeeze actually produced, measured on screen where the words are. The
+  // reader's text size scales the table, so this is what decides whether a column still holds a word —
+  // not the room the layout thinks it has.
+  const narrowest = columnWidths.length
+    ? Math.min(...columnWidths)
+    : fittedWidth / Math.max(1, columns);
+  return fittedWidth <= available + slack       // the squeezed table is not wider than its column
+    && overflowed <= available + slack          // and the browser agrees it has no overflow left
+    && narrowest >= MIN_TABLE_COLUMN_PX - slack; // and no column was broken in half to get there
+}
+
+/**
  * Decide, per table, whether its wrapper is a scroller.
  *
- * A table is fitted to its page column when its columns can still be the readable minimum width the
- * stylesheet gives them; it is squeezed to the column rather than allowed to overflow. A table with
- * more columns than the column can hold at that width keeps its own width and scrolls inside its
- * wrapper. The wrapper only claims to be a scrollable region when it really has something to scroll,
- * so a screen reader is never offered "scroll horizontally" for a table that already fits.
+ * The answer is taken from the table itself: a fitted table is one whose columns were squeezed to the
+ * page column and which therefore has nothing left over, and any wide table scrolls inside its own
+ * wrapper. A fitted wrapper clips — that is what makes the columns squeeze instead of overflowing — so
+ * calling a table fitted while it is still wider than its column is not cosmetic: the columns past the
+ * edge become unreachable, with no scrollbar and no scroll gesture. That is exactly what used to happen
+ * on a phone in single-page reading (a 594px table reported "fits" in a 317px column) because the
+ * decision was `min cell width × columns`, which summed the floors of columns the table had already
+ * made narrower than its longest word.
+ *
+ * So the test is the real one: give the table the room its column has, and fit it only if it really
+ * gives up its surplus. Anything else keeps its own width and scrolls. The wrapper claims to be a
+ * scrollable region only while it really has something to scroll, and it says by how much, so the
+ * reader is told there is more table to see.
  *
  * Returns true when anything changed, so the caller can measure the page again.
  */
@@ -229,27 +272,38 @@ function fitBookTables(flow) {
   for (const wrapper of flow.querySelectorAll('.rich-table-scroll, .tableWrapper')) {
     const table = wrapper.querySelector('table');
     if (!table) continue;
-    // A table fits when each of its columns can still have the readable minimum width the stylesheet
-    // gives a cell (`.rich th, .rich td { min-width: 7.5rem }`). Squeezing a table down to that floor
-    // is the point; past it the columns would be unreadable, so the table keeps its width and scrolls.
-    // The floor is read from the stylesheet rather than assumed, so this follows the design. It is
-    // measured with the fitting rules off: those rules set `min-width: 0` on the cells, which would
-    // make every table look as if it fitted.
     const wasFitted = wrapper.classList.contains('book-table-fits');
     wrapper.classList.remove('book-table-fits', 'book-table-wide');
-    const firstRow = table.querySelector('tr');
-    const rowCells = firstRow ? [...firstRow.children] : [];
-    const columns = Math.max(1, rowCells.length);
-    const floor = rowCells.reduce((widest, cell) => Math.max(widest, Number.parseFloat(getComputedStyle(cell).minWidth) || 0), 0);
-    const required = floor > 0 ? floor * columns : table.getBoundingClientRect().width;
-
     const available = wrapper.clientWidth;
-    if (!(available > 0) || !(required > 0)) {
+    // With the fitting rules off the table is at its natural width: this is how much room it wants
+    // before anything is squeezed, and how far the reader would have to scroll to see it all.
+    const natural = table.getBoundingClientRect().width;
+    if (!(available > 0) || !(natural > 0)) {
       // Nothing to decide on: put back what was there rather than leave the wrapper unclassed.
       if (wasFitted) wrapper.classList.add('book-table-fits');
       continue;
     }
-    const fits = required <= available + 1;
+    // Squeeze the table to its column and see what that really costs: it fits only if it is no wider
+    // than its column afterwards and no column was squeezed below a readable measure. The readable
+    // measure is a design constant in screen pixels, not the cell's own minimum — a fitted cell is
+    // asked to give its minimum up, so read there it would say the design allows a column of nothing.
+    const rowCells = table.querySelector('tr') ? [...table.querySelector('tr').children] : [];
+    wrapper.classList.add('book-table-fits');
+    // Reading a cell's width forces the browser to lay the fitted table out, so the widths below are
+    // the ones this squeeze really produces rather than a guess.
+    const columnWidths = rowCells.map((cell) => cell.getBoundingClientRect().width);
+    // Measured while the fit is in place and before anything else is asked: `available` is in layout
+    // space (the text size setting scales it) and the cells are on screen, which is the measure that
+    // matters for whether a word still fits.
+    const fittedWidth = table.getBoundingClientRect().width;
+    const fits = tableFitsItsColumn({
+      available,
+      fittedWidth,
+      overflowed: wrapper.scrollWidth,
+      columns: Math.max(1, rowCells.length),
+      columnWidths,
+    });
+    if (!fits) wrapper.classList.remove('book-table-fits');
     const scrollable = !fits;
     const wasScrollable = wrapper.dataset.scrollable === 'true';
     const wasClassed = wrapper.classList.contains('book-table-fits') || wrapper.classList.contains('book-table-wide');

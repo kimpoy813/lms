@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Modules from './Modules.jsx';
-import ModuleView, { bookPageIndexForLocation, canShowBookSpread, initialBookLocation, makeBookPageMap } from './ModuleView.jsx';
+import ModuleView, { bookPageIndexForLocation, canShowBookSpread, initialBookLocation, makeBookPageMap, tableFitsItsColumn } from './ModuleView.jsx';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 Element.prototype.scrollIntoView = vi.fn();
@@ -1409,5 +1409,41 @@ describe('Module book-like reader & outline CTA', () => {
     // The field carries the reason it is unavailable, rather than leaving a dead option unexplained.
     expect(pages.className).toContain('reading-field--spread');
     unmount();
+  });
+});
+
+describe('a table in the reader is only called fitted when it really fits', () => {
+  // The wrapper of a fitted table clips, which is what makes its columns squeeze into the page. So
+  // calling a table fitted while it is still too wide does not make it look wrong — it makes the
+  // columns past the edge impossible to reach: no scrollbar, no swipe, nothing.
+  const columns = (widths) => widths;
+
+  it('fits a table that gives up its surplus and leaves every column readable', () => {
+    expect(tableFitsItsColumn({ available: 680, fittedWidth: 678, overflowed: 678, columns: 3, columnWidths: columns([220, 226, 232]) })).toBe(true);
+  });
+
+  it('scrolls a table that is still wider than its column after squeezing', () => {
+    // This is the phone bug: a 594px table reported as fitting a 317px column, then clipped.
+    expect(tableFitsItsColumn({ available: 317, fittedWidth: 594, overflowed: 594, columns: 3, columnWidths: columns([207, 218, 169]) })).toBe(false);
+    // And the browser's own answer is enough on its own: overflow left over is never a fit.
+    expect(tableFitsItsColumn({ available: 317, fittedWidth: 315, overflowed: 594, columns: 3, columnWidths: columns([207, 218, 169]) })).toBe(false);
+  });
+
+  it('scrolls a table that only fits by breaking words apart', () => {
+    // Squeezed to 315px in a 317px column, so it "fits" — but each of its three columns is 105px,
+    // which splits "Technology" and "Microprocessors" down the middle. This is the small-text case:
+    // the reader shrinks the type, and the table must not use that as licence to halve its columns.
+    expect(tableFitsItsColumn({ available: 317, fittedWidth: 315, overflowed: 317, columns: 3, columnWidths: columns([105, 105, 105]) })).toBe(false);
+    // The same table given room for readable columns is fitted instead.
+    expect(tableFitsItsColumn({ available: 404, fittedWidth: 402, overflowed: 404, columns: 3, columnWidths: columns([134, 134, 134]) })).toBe(true);
+  });
+
+  it('never fits a table into no room at all', () => {
+    expect(tableFitsItsColumn({ available: 0, fittedWidth: 0, overflowed: 0, columns: 1, columnWidths: [] })).toBe(false);
+  });
+
+  it('judges by the narrowest column, not the widest', () => {
+    // An average would pass here; one starved column is all it takes to break a word in half.
+    expect(tableFitsItsColumn({ available: 700, fittedWidth: 698, overflowed: 700, columns: 3, columnWidths: columns([300, 300, 98]) })).toBe(false);
   });
 });
