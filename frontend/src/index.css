@@ -999,3 +999,26 @@ html.quiz-guard, html.quiz-guard body { overscroll-behavior-y: contain; }
   html.quiz-guard body > * { display: none !important; }
   html.quiz-guard body::after { content: "A quiz cannot be printed while it is being answered."; display: block; padding: 2rem; font: 600 1rem/1.5 system-ui, sans-serif; color: #000; }
 }
+
+/* Study Coach: natural-height, two-sided recall cards; no fixed-height answer clipping. */
+.coach-flashcard { perspective: 1200px; }
+.coach-flashcard-inner {
+  display: grid;
+  transform-style: preserve-3d;
+  transition: transform 360ms ease;
+}
+.coach-flashcard[data-flipped="true"] .coach-flashcard-inner { transform: rotateY(180deg); }
+.coach-flashcard-face {
+  grid-area: 1 / 1;
+  display: flex;
+  min-height: 17rem;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+.coach-flashcard-back { transform: rotateY(180deg); }
+@media (prefers-reduced-motion: reduce) {
+  .coach-flashcard-inner { transition: none; }
+}

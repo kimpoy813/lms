@@ -2153,16 +2153,16 @@ function generateStudyCoach(input = {}) {
       const key = d.term.toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
-      cards.push({ front: d.term, back: d.definition, hint: `From "${lessonTitle}"` });
+      cards.push({ front: `What does “${d.term}” mean?`, back: d.definition, hint: `From "${lessonTitle}"` });
     }
     for (const comp of material.comparisons) {
-      const front = `How does ${comp.left} compare with ${comp.right}?`;
+      const front = `What contrast does the chapter describe involving ${comp.left}?`;
       if (seen.has(front.toLowerCase())) continue;
       seen.add(front.toLowerCase());
       cards.push({ front, back: comp.sentence, hint: 'Comparison' });
     }
     for (const seq of material.sequences) {
-      const front = `List the steps for: ${seq.label || lessonTitle}`;
+      const front = `What steps are listed in “${lessonTitle}”, in order?`;
       if (seen.has(front.toLowerCase())) continue;
       seen.add(front.toLowerCase());
       cards.push({ front, back: seq.items.map((s, i) => `${i + 1}. ${s}`).join('\n'), hint: 'Sequence' });
@@ -2170,15 +2170,13 @@ function generateStudyCoach(input = {}) {
     for (const f of material.facts) {
       if (cards.length >= 8) break;
       if (!f.keyword) continue;
-      const front = `What role does "${f.keyword}" play in ${lessonTitle}?`;
+      const escaped = f.keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const statement = f.sentence.replace(new RegExp(`\\b${escaped}\\b`, 'gi'), '_____');
+      if (statement === f.sentence) continue;
+      const front = `Which term completes this statement?\n“${statement}”`;
       if (seen.has(front.toLowerCase())) continue;
       seen.add(front.toLowerCase());
-      cards.push({ front, back: f.sentence, hint: 'Key concept' });
-    }
-    if (cards.length === 0 && sentences.length > 0) {
-      for (const [i, s] of sentences.slice(0, 5).entries()) {
-        cards.push({ front: `Key point ${i + 1} from ${lessonTitle}`, back: s, hint: 'Lesson note' });
-      }
+      cards.push({ front, back: `${f.keyword}\n\n${f.sentence}`, hint: 'Recall a key concept' });
     }
     return { mode: 'flashcards', lessonTitle, cards: cards.slice(0, 8) };
   }
@@ -2197,7 +2195,8 @@ function generateStudyCoach(input = {}) {
       const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       questions.push({
         type: 'FILL_BLANKS',
-        text: `Complete this statement from the module: “${sentence.replace(new RegExp('\\b' + escaped + '\\b', 'gi'), '_____')}”`,
+        text: `Complete this statement from the module: “${sentence.replace(new RegExp('\\b' + escaped + '\\b', 'i'), '_____')}”`,
+        blanks: [[term]],
         answerKey: { blanks: [[term]] },
         explanation: `From the module: ${sentence}`,
       });
@@ -2239,6 +2238,20 @@ function generateStudyCoach(input = {}) {
       answer: answerParts.join(' '),
       keyPoints: fallbackPoints.slice(0, 4),
       tip: null,
+    };
+  }
+
+  // Keep each chapter represented rather than summarizing only the opening text.
+  if (Array.isArray(input.chapters) && input.chapters.length) {
+    const chapters = input.chapters.map((chapter) => {
+      const title = cleanLine(chapter.title, 200) || lessonTitle;
+      const review = generateStudyCoach({ lessonTitle: title, contentHtml: chapter.contentHtml, mode: 'summary' });
+      return { title, takeaways: review.takeaways.slice(0, 3), keyTerms: review.keyTerms.slice(0, 3) };
+    }).filter((chapter) => chapter.takeaways.length || chapter.keyTerms.length);
+    return {
+      mode: 'summary', lessonTitle,
+      summary: `Review ${chapters.length} chapter${chapters.length === 1 ? '' : 's'} in “${lessonTitle}”. Start with the key ideas below, then test your recall with flashcards.`,
+      chapters, takeaways: [], keyTerms: chapters.flatMap((chapter) => chapter.keyTerms), objectives: objectives.slice(0, 5), pitfall: null,
     };
   }
 

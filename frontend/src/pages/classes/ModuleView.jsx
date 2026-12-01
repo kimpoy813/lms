@@ -2579,7 +2579,7 @@ export function StudyCoachPanel({ lessonId, lessonTitle, canManage, enabledForSt
                   </ul>
                 </div>
               )}
-              {summary.keyTerms?.length > 0 && (
+              {!summary.chapters?.length && summary.keyTerms?.length > 0 && (
                 <div>
                   <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-faint">Key terms</p>
                   <dl className="grid gap-2 sm:grid-cols-2">
@@ -2592,6 +2592,22 @@ export function StudyCoachPanel({ lessonId, lessonTitle, canManage, enabledForSt
                   </dl>
                 </div>
               )}
+              {summary.objectives?.length > 0 && (
+                <div className="rounded-xl bg-brand-soft/40 p-4">
+                  <h3 className="mb-2 font-semibold text-ink">Your learning goals</h3>
+                  <ul className="list-disc space-y-1 pl-5 text-soft">{summary.objectives.map((goal, index) => <li key={index}>{goal}</li>)}</ul>
+                </div>
+              )}
+              {summary.chapters?.map((chapter, index) => (
+                <section key={index} className="rounded-xl border border-line p-4">
+                  <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-brand">Chapter {index + 1}</p>
+                  <h3 className="mb-3 font-semibold text-ink">{chapter.title}</h3>
+                  <ul className="list-disc space-y-2 pl-5 text-soft">{chapter.takeaways.map((point, i) => <li key={i}>{point}</li>)}</ul>
+                  {chapter.keyTerms.length > 0 && <dl className="mt-4 space-y-2 border-t border-line pt-3">{chapter.keyTerms.map((term, i) => (
+                    <div key={i}><dt className="font-medium text-ink">{term.term}</dt><dd className="text-soft">{term.definition}</dd></div>
+                  ))}</dl>}
+                </section>
+              ))}
               {summary.pitfall && <Alert tone="info" title="Common pitfall to watch out for">{summary.pitfall}</Alert>}
             </div>
           )}
@@ -2600,28 +2616,45 @@ export function StudyCoachPanel({ lessonId, lessonTitle, canManage, enabledForSt
             cards.length === 0 ? (
               <p className="text-sm text-soft">Not enough structured definitions or key facts in this module for flashcards yet.</p>
             ) : (
-              <div className="space-y-3">
+              <div className="mx-auto max-w-2xl space-y-4 rounded-2xl border border-line bg-surface p-4 sm:p-6">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="flex items-center gap-2 text-sm font-semibold text-ink"><Layers className="size-4 text-brand" aria-hidden="true" />Recall practice</p>
+                  <span className="text-xs tabular-nums text-soft" role="status">Card {cardIndex + 1} of {cards.length}</span>
+                </div>
+                <ProgressBar value={((cardIndex + 1) / cards.length) * 100} label="Flashcard position" />
+                <p className="text-center text-xs text-soft">{activeCard?.hint || lessonTitle}</p>
                 <button
+                  key={cardIndex}
                   type="button"
                   onClick={() => setFlipped((f) => !f)}
-                  aria-label={flipped ? 'Flashcard answer. Activate to see prompt.' : 'Flashcard prompt. Activate to reveal answer.'}
+                  aria-label={flipped ? `Answer: ${activeCard?.back}. Activate to see question.` : `Question: ${activeCard?.front}. Activate to reveal answer.`}
                   aria-pressed={flipped}
-                  className="flex min-h-[9rem] w-full flex-col items-center justify-center rounded-xl border border-line bg-surface p-5 text-center shadow-card transition-colors hover:border-brand"
+                  className="coach-flashcard w-full rounded-2xl text-center focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand"
+                  data-flipped={flipped}
                 >
-                  <span className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-brand">
-                    <Layers className="size-3.5" aria-hidden="true" />
-                    {flipped ? 'Answer' : activeCard?.hint || 'Term / Prompt'} ({cardIndex + 1} of {cards.length})
+                  <span className="coach-flashcard-inner">
+                    <span className="coach-flashcard-face rounded-2xl border border-brand/25 bg-brand-soft/40 p-6 sm:p-8" aria-hidden={flipped}>
+                      {!flipped && <>
+                        <span className="mb-5 text-xs font-semibold uppercase tracking-widest text-brand">Question</span>
+                        <span className="max-w-xl whitespace-pre-wrap break-words text-lg font-semibold leading-relaxed text-ink sm:text-xl">{activeCard?.front}</span>
+                        <span className="mt-6 text-xs text-soft">Think of your answer, then tap to reveal</span>
+                      </>}
+                    </span>
+                    <span className="coach-flashcard-face coach-flashcard-back rounded-2xl border border-brand/30 bg-raised p-6 sm:p-8" aria-hidden={!flipped}>
+                      {flipped && <>
+                        <span className="mb-5 text-xs font-semibold uppercase tracking-widest text-brand">Answer</span>
+                        <span className="max-w-xl whitespace-pre-wrap break-words text-base leading-relaxed text-ink sm:text-lg">{activeCard?.back}</span>
+                        <span className="mt-6 text-xs text-soft">Tap to return to the question</span>
+                      </>}
+                    </span>
                   </span>
-                  <span className="max-w-xl whitespace-pre-wrap text-base font-medium text-ink">
-                    {flipped ? activeCard?.back : activeCard?.front}
-                  </span>
-                  <span className="mt-2 text-xs text-faint">Tap or click card to {flipped ? 'see prompt' : 'reveal answer'}</span>
                 </button>
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <Button size="sm" variant="secondary" disabled={cardIndex === 0} onClick={() => { setCardIndex((i) => i - 1); setFlipped(false); }}>Previous</Button>
-                  <Button size="sm" variant="ghost" icon={RotateCcw} onClick={() => setFlipped((f) => !f)}>Flip</Button>
+                  <Button size="sm" variant="primary" icon={RotateCcw} onClick={() => setFlipped((f) => !f)}>{flipped ? 'Show question' : 'Reveal answer'}</Button>
                   <Button size="sm" variant="secondary" disabled={cardIndex >= cards.length - 1} onClick={() => { setCardIndex((i) => i + 1); setFlipped(false); }}>Next</Button>
                 </div>
+                <p className="text-center text-xs text-faint">No grades, no pressure. Try recalling each answer before revealing it.</p>
               </div>
             )
           )}
