@@ -780,3 +780,86 @@ test('offers a two-page spread on landscape screens only', async ({ page }) => {
     await api.dispose();
   }
 });
+
+test('fills the reading settings panel at every width, in both readers', async ({ page }) => {
+  test.setTimeout(180_000);
+  await signIn(page, 'teacher');
+
+  const baseURL = process.env.E2E_BASE_URL ?? 'http://localhost:5173';
+  const api = await apiAs('teacher', baseURL);
+  try {
+    const cls = await demoClass(api);
+    const modules = await api.get(`/classes/${cls.id}/modules`);
+    const demoModule = modules.find((module) => module.title.includes('Introduction to Computers'));
+    expect(demoModule, 'the demo class includes its first reading module').toBeTruthy();
+
+    const reader = page.locator('[data-book-reader]');
+    const toggle = page.getByTestId('book-reader-settings-toggle');
+
+    // Both readers, because each places the panel differently: the immersive one shares its row with
+    // the chapter jump, the normal one has the panel to itself.
+    for (const focus of [true, false]) {
+      await page.addInitScript((prefs) => localStorage.setItem('discenda.readerPrefs', JSON.stringify(prefs)), {
+        font: 'serif', size: 'md', focus, layout: 'two',
+      });
+      await page.goto(`/classes/${cls.id}/modules/${demoModule.id}?view=book`);
+      await expect(reader).toBeVisible();
+      await toggle.click();
+      await expect(page.getByTestId('book-reader-settings-panel')).toBeVisible();
+
+      for (const width of [1568, 1366, 1024, 820, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        const measured = await page.evaluate(() => {
+          const panel = document.querySelector('[data-testid="book-reader-settings-panel"]');
+          const settings = panel.querySelector('.reading-settings');
+          const row = panel.querySelector('.reading-settings-row');
+          const actions = panel.querySelector('.reading-settings-actions');
+          const box = (el) => el.getBoundingClientRect();
+          const shown = (el) => box(el).width > 0 && box(el).height > 0;
+          const p = box(panel);
+          const buttons = [...actions.querySelectorAll('button')];
+          const last = box(buttons.at(-1));
+          const fields = [...row.children].filter(shown);
+          // Fields sharing a line in the panel.
+          const lines = new Map();
+          for (const field of fields) {
+            const top = Math.round(box(field).top);
+            if (!lines.has(top)) lines.set(top, []);
+            lines.get(top).push(field);
+          }
+          return {
+            overflow: [...panel.querySelectorAll('*')]
+              .filter(shown)
+              .filter((el) => box(el).right > p.right + 2 || box(el).left < p.left - 2)
+              .map((el) => el.className),
+            gapRightOfButtons: Math.round(p.right - last.right),
+            // A wrapped line must be the field strip's own; fields sharing a line must agree.
+            wrappedFieldsFillTheirLine: Math.abs(last.top - box(row).top) < 8
+              || Math.abs(box(row).right - box(settings).right) <= 14,
+            lineHeights: [...lines].map(([, line]) => [...new Set(line.map((f) => Math.round(box(f).height)))]),
+            lineLabelTops: [...lines].map(([, line]) => [...new Set(line.map((f) => Math.round(box(f.querySelector('.reading-field-label')).top)))]),
+            clipped: [...panel.querySelectorAll('.reading-field-label, .reading-field-note')]
+              .filter(shown)
+              .filter((el) => el.scrollWidth > el.clientWidth + 1)
+              .map((el) => el.textContent.trim()),
+            scrolls: panel.scrollHeight > panel.clientHeight + 1,
+          };
+        });
+
+        const where = `${focus ? 'immersive' : 'normal'} at ${width}px`;
+        // Nothing sticks out of the panel, and nothing inside it is cut off or scrolled away.
+        expect(measured.overflow, `content outside the panel, ${where}`).toEqual([]);
+        expect(measured.clipped, `clipped text, ${where}`).toEqual([]);
+        expect(measured.scrolls, `panel scrolls, ${where}`).toBe(false);
+        // The line is filled: the buttons close it at the panel's end instead of leaving a hole.
+        expect(measured.gapRightOfButtons, `gap beside the buttons, ${where}`).toBeLessThanOrEqual(14);
+        expect(measured.wrappedFieldsFillTheirLine, `fields do not fill their line, ${where}`).toBe(true);
+        // Fields on the same line line up — one height per line, and every name on the same row.
+        for (const heights of measured.lineHeights) expect(heights, `field heights, ${where}`).toHaveLength(1);
+        for (const tops of measured.lineLabelTops) expect(tops, `field names, ${where}`).toHaveLength(1);
+      }
+    }
+  } finally {
+    await api.dispose();
+  }
+});

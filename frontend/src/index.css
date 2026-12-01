@@ -566,19 +566,22 @@ html.quiz-guard, html.quiz-guard body { overscroll-behavior-y: contain; }
    tall as the tallest control, so the names line up with each other and so do the controls. Opening
    the panel costs a row or two of the reader, not a page of it. */
 .reading-settings { display: grid; gap: 0.5rem; align-items: start; }
-/* The normal reader's card (not the immersive strip) lays its fields out in even columns, so the
-   names and the controls line up across the panel instead of each field sizing itself. Below a
-   tablet it leaves the fields to the shared phone layout, so both readers look the same there. */
+/* From a tablet up the panel is one line of fields with its two buttons closing that line at the
+   end. Every field starts as wide as the choices it holds and shares whatever room is left, so the
+   line is filled rather than left with a gap beside the last field — and when the fields no longer
+   fit beside the buttons, the buttons start a line under them, still at the end. A phone keeps the
+   two-column layout below. */
 @media (min-width: 48rem) {
-  [data-reader-toolbar] .book-reader-settings-panel .reading-settings-row {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
-    align-items: stretch;
+  .book-reader-settings-panel .reading-settings {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 0.45rem;
   }
-  /* Four colour chips need the whole line, or they break into two rows and stagger the field. */
-  [data-reader-toolbar] .book-reader-settings-panel .reading-field:has(.reading-colour-picker) {
-    grid-column: 1 / -1;
-  }
+  .book-reader-settings-panel .reading-settings-row { flex: 1 1 auto; min-width: 0; }
+  .book-reader-settings-panel .reading-field { flex: 1 1 auto; max-width: 100%; }
+  .book-reader-settings-panel .reading-settings-actions { flex: 0 0 auto; margin-left: auto; justify-content: flex-end; }
+  .book-reader-settings-panel .reading-settings-actions > button { flex: 0 0 auto; }
 }
 
 /* The fields and the chapter jump are one wrapping row of equal-height columns. */
@@ -691,32 +694,15 @@ html.quiz-guard, html.quiz-guard body { overscroll-behavior-y: contain; }
   /* The chapter jump keeps enough width to show which chapter is open, and drops to a line of its
      own rather than being crushed beside the fields. */
   .book-immersive-toolbar .reading-setting-select { flex: 1 1 13rem; min-width: 10rem; max-width: 20rem; }
-  /* The settings take the rest of the line and lay their fields out in the row that is left. The
-     chapter jump is the first column of that strip, so the fields follow it directly instead of
-     being left floating in the middle of the panel. */
-  .book-immersive-toolbar .reading-settings {
-    flex: 1 1 20rem;
-    min-width: 0;
-    justify-content: flex-start;
-  }
-  /* Each field is as wide as the choices it holds, and the strip's gap keeps the space between them
-     the same everywhere — so a row of short choices stays compact instead of stretching them. */
-  .book-immersive-toolbar .reading-field { flex: 0 1 auto; max-width: 100%; }
-  .book-immersive-toolbar .reading-field--spread { flex: 0 1 auto; }
+  /* The settings take the rest of the line, beside the chapter jump — which is the first column of
+     the strip, so the fields follow it directly instead of floating in the middle of the panel. */
+  .book-immersive-toolbar .reading-settings { flex: 1 1 20rem; min-width: 0; }
   /* Below a wide laptop the chapter jump takes a line of its own, so the fields below it start at
      the panel's left edge instead of being indented behind it. */
   @media (max-width: 74.99rem) {
     .book-immersive-toolbar .reading-setting-select { flex: 1 1 100%; max-width: 22rem; }
     .book-immersive-toolbar .reading-settings { flex: 1 1 100%; }
   }
-  /* The two buttons close the panel on their own line, at its end — the same place on every width,
-     so the eye finds them where it left them. */
-  .book-immersive-toolbar .reading-settings-actions {
-    grid-column: 1 / -1;
-    flex: 1 1 100%;
-    justify-content: flex-end;
-  }
-  .book-immersive-toolbar .reading-settings-actions > button { flex: 0 1 auto; }
 }
 
 /* A phone is too narrow for a row of fields: stack them, pair the two short ones, and keep the panel
