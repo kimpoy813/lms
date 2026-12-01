@@ -17,6 +17,7 @@ import { api } from '../../lib/api.js';
 import { plural, relativeTime } from '../../lib/format.js';
 import { DEFAULT_HIGHLIGHT_COLOR, HIGHLIGHT_COLORS, isHighlightColor } from '../../lib/highlights.js';
 import { navigationHandlers, useBookNavigation } from '../../lib/bookNavigation.js';
+import { BOOK_TURN_MS, createBookTurn, removeBookTurn } from './bookFlip.js';
 import { getOfflineLesson, getOfflineModuleBook, isLessonSavedOffline, removeOfflineLesson, saveLessonOffline } from '../../lib/offlineLessons.js';
 import { useAction } from '../../lib/query.js';
 import AssignmentDialog from './AssignmentDialog.jsx';
@@ -211,45 +212,6 @@ function bookColumnMetrics(flow, layout, rootFontSize) {
     columnWidth -= Math.max(1, Math.ceil((columnWidth + gap) * 2 - layoutWidth));
   }
   return { gap, columnWidth };
-}
-
-// A page turn is a scroll of the flow, eased over a fixed time. Driving it here rather than asking
-// for `behavior: 'smooth'` keeps the journey the same on a fast laptop and a slow one: the page moves
-// through the spread between, and lands at the same moment, whatever the frame rate.
-const BOOK_TURN_MS = 420;
-
-function easeOutBookTurn(progress) {
-  return 1 - (1 - progress) ** 3;
-}
-
-function scrollBookFlowWithTurn(flow, target) {
-  const from = flow.scrollLeft;
-  const distance = target - from;
-  if (Math.abs(distance) < 1) {
-    flow.scrollLeft = target;
-    return () => {};
-  }
-  const now = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
-  const started = now();
-  const frame = typeof window.requestAnimationFrame === 'function'
-    ? window.requestAnimationFrame.bind(window)
-    : (callback) => window.setTimeout(() => callback(now()), 16);
-  const cancel = typeof window.cancelAnimationFrame === 'function'
-    ? window.cancelAnimationFrame.bind(window)
-    : window.clearTimeout.bind(window);
-  let handle = null;
-  let stopped = false;
-  const step = () => {
-    if (stopped) return;
-    const progress = Math.min(1, (now() - started) / BOOK_TURN_MS);
-    flow.scrollLeft = from + distance * easeOutBookTurn(progress);
-    if (progress < 1) handle = frame(step);
-  };
-  handle = frame(step);
-  return () => {
-    stopped = true;
-    if (handle !== null) cancel(handle);
-  };
 }
 
 /**
@@ -1197,6 +1159,8 @@ function BookReader({ modSummary, prefs, immersive = false, canShowSpread: sprea
   // Whether the next move of the spread should be seen turning. A reader's gesture is a turn; a jump
   // from a menu, a chapter link or the book's own resume button is not — those should simply arrive.
   const turnOnMoveRef = useRef(false);
+  const spreadRef = useRef(null);
+  const [isTurning, setIsTurning] = useState(false);
 
   const goToPage = (nextPage, { turn = false } = {}) => {
     if (nextPage < 0 || nextPage > lastPage || nextPage === pageIndex) return;
@@ -1399,29 +1363,68 @@ function BookReader({ modSummary, prefs, immersive = false, canShowSpread: sprea
 
   useLayoutEffect(() => {
     const flow = flowRef.current;
-    if (!flow || !pageMapReady || !measuredPagination?.stride) return;
+    const spread = spreadRef.current;
+    if (!flow || !pageMapReady || !measuredPagination?.stride) return undefined;
     const target = navigationPageIndex * measuredPagination.stride;
-    // A turn the reader can see: the new spread travels in over the old one, instead of being
-    // swapped into place in a single frame. Scrolling the flow is what turns the page, so the flow's
-    // geometry is untouched and the pagination measurement stays valid while it turns.
+    // A turn the reader can see: a leaf is lifted off the page being left and laid over on the
+    // other side, with the page it uncovers already underneath. The book itself stays where it is
+    // for the whole turn — it is only moved to the new spread when the leaf has landed — so the
+    // pagination is never measured mid-turn and the words never slide sideways.
     const reduced = typeof window === 'undefined' || window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
-    if (!turnOnMoveRef.current || !turnDirection || reduced) {
+    if (!turnOnMoveRef.current || !turnDirection || reduced || layout !== 'two') {
       flow.scrollLeft = target;
       return undefined;
     }
-    // A second turn supersedes the first rather than fighting it for the scroll position.
-    const stop = scrollBookFlowWithTurn(flow, target);
-    // An environment that never runs animation frames (a test DOM, a hidden tab) still ends the
-    // turn on the page: the reader is never left parked between two spreads.
-    const settle = typeof window.setTimeout === 'function'
-      ? window.setTimeout(() => { if (Math.abs(flow.scrollLeft - target) > 1) flow.scrollLeft = target; }, BOOK_TURN_MS + 80)
-      : null;
-    return () => {
-      stop();
-      if (settle !== null) window.clearTimeout(settle);
-      if (Math.abs(flow.scrollLeft - target) > 1) flow.scrollLeft = target;
+    let turn = null;
+    try {
+      turn = createBookTurn({
+        flow,
+        spread,
+        // The spread being read is the one on screen, which is where the book is until the leaf
+        // lands: the turn is drawn from the pages the reader can see, not from the page it ends on.
+        page: Math.round(flow.scrollLeft / measuredPagination.stride) * pageStep,
+        direction: turnDirection,
+        columns: {
+          columnWidth: measuredPagination.columnWidth,
+          gap: measuredPagination.gap,
+        },
+      });
+    } catch {
+      turn = null;
+    }
+    if (!turn) {
+      // The book could not be drawn as leaves: arrive on the new spread rather than not at all.
+      flow.scrollLeft = target;
+      setTurnDirection(null);
+      return undefined;
+    }
+    // The leaf is between the reader and the book, so the pages it copies are not also read out.
+    setIsTurning(true);
+    let landed = false;
+    const land = () => {
+      if (landed) return;
+      landed = true;
+      removeBookTurn(turn);
+      flow.scrollLeft = target;
+      setIsTurning(false);
+      // A turn is a moment, not a state: once the leaf has landed the spread is a spread again.
+      setTurnDirection(null);
     };
-  }, [layout, measuredPagination, navigationPageIndex, pageMapReady, turnDirection]);
+    // The sheet's two sides land together; either one finishing the turn is the turn finishing.
+    // Only the turn's own animation counts: anything else ending inside the layer is not the leaf.
+    const onLanded = (event) => {
+      if (event.target === turn.front || event.target === turn.back) land();
+    };
+    turn.layer.addEventListener('animationend', onLanded);
+    const timer = typeof window.setTimeout === 'function' ? window.setTimeout(land, BOOK_TURN_MS + 160) : null;
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      turn.layer.removeEventListener('animationend', onLanded);
+      land();
+      // A turn is a moment, not a state: once the leaf has landed the spread is just a spread again.
+      setTurnDirection(null);
+    };
+  }, [chapters, layout, measuredPagination, navigationPageIndex, pageMap, pageMapReady, pageStep, turnDirection]);
 
   useEffect(() => {
     const flow = flowRef.current;
@@ -1666,20 +1669,24 @@ function BookReader({ modSummary, prefs, immersive = false, canShowSpread: sprea
                 />
               )}
               <div
+                ref={spreadRef}
                 className="book-page-spread rounded-2xl border border-line bg-surface shadow-card"
                 data-layout={layout}
                 data-page-count={visiblePageIndices.length}
                 data-total-pages={pageTotal}
                 data-testid="book-page-spread"
                 data-turn={turnDirection ?? undefined}
-                onAnimationEnd={(event) => {
-                  // Only the turn itself clears the state; an animation ending on a child bubbles up
-                  // here and must not cancel a turn that is still running.
-                  if (event.target !== event.currentTarget) return;
-                  setTurnDirection(null);
-                }}
+                data-turning={isTurning || undefined}
+                aria-busy={isTurning || undefined}
               >
-                <div className="book-page-flow" ref={flowRef} data-testid="book-page-flow">
+                <div
+                  className="book-page-flow"
+                  ref={flowRef}
+                  data-testid="book-page-flow"
+                  // The leaf is a picture of the pages: while it is being turned, it is what is on
+                  // screen, so the copy underneath is not also read out.
+                  aria-hidden={isTurning || undefined}
+                >
                   {/* The cover and every chapter stay in one flowing book stream so columns never
                       advance into the next chapter until the current chapter has fully ended. */}
                   <article
