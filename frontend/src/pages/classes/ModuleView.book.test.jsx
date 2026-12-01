@@ -533,7 +533,11 @@ describe('Module book-like reader & outline CTA', () => {
     let view;
     try {
       view = renderAt('/classes/cls-1/modules/mod-1?view=book');
-      await flush();
+      // Wait for the chapter to be drawn, rather than assuming one flush is enough on a slower
+      // machine; the break it is checked for is set once the reader has measured the flow.
+      await act(async () => {
+        await vi.waitFor(() => expect(view.container.querySelector('#chapter-les-2')).not.toBeNull());
+      });
 
       expect(view.container.querySelector('#chapter-les-2').style.breakBefore).toBe('column');
     } finally {
@@ -561,7 +565,11 @@ describe('Module book-like reader & outline CTA', () => {
     let view;
     try {
       view = renderAt('/classes/cls-1/modules/mod-1?view=book');
-      await flush();
+      // Wait for the chapter to be drawn, rather than assuming one flush is enough on a slower
+      // machine; the break it is checked for is set once the reader has measured the flow.
+      await act(async () => {
+        await vi.waitFor(() => expect(view.container.querySelector('#chapter-les-2')).not.toBeNull());
+      });
 
       expect(view.container.querySelector('#chapter-les-2').style.breakBefore).toBe('column');
     } finally {
@@ -589,7 +597,11 @@ describe('Module book-like reader & outline CTA', () => {
     let view;
     try {
       view = renderAt('/classes/cls-1/modules/mod-1?view=book');
-      await flush();
+      // Wait for the chapter to be drawn, rather than assuming one flush is enough on a slower
+      // machine; the break it is checked for is set once the reader has measured the flow.
+      await act(async () => {
+        await vi.waitFor(() => expect(view.container.querySelector('#chapter-les-2')).not.toBeNull());
+      });
 
       expect(view.container.querySelector('#chapter-les-2').style.breakBefore).toBe('auto');
     } finally {
@@ -617,7 +629,11 @@ describe('Module book-like reader & outline CTA', () => {
     let view;
     try {
       view = renderAt('/classes/cls-1/modules/mod-1?view=book');
-      await flush();
+      // Wait for the chapter to be drawn, rather than assuming one flush is enough on a slower
+      // machine; the break it is checked for is set once the reader has measured the flow.
+      await act(async () => {
+        await vi.waitFor(() => expect(view.container.querySelector('#chapter-les-2')).not.toBeNull());
+      });
 
       expect(view.container.querySelector('#chapter-les-2').style.breakBefore).toBe('column');
     } finally {
@@ -645,7 +661,11 @@ describe('Module book-like reader & outline CTA', () => {
     let view;
     try {
       view = renderAt('/classes/cls-1/modules/mod-1?view=book');
-      await flush();
+      // Wait for the chapter to be drawn, rather than assuming one flush is enough on a slower
+      // machine; the break it is checked for is set once the reader has measured the flow.
+      await act(async () => {
+        await vi.waitFor(() => expect(view.container.querySelector('#chapter-les-2')).not.toBeNull());
+      });
 
       expect(view.container.querySelector('#chapter-les-2').style.breakBefore).toBe('auto');
     } finally {
