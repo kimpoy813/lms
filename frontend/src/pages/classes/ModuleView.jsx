@@ -2511,7 +2511,7 @@ export function StudyCoachPanel({ lessonId, lessonTitle, canManage, enabledForSt
   const openPanel = () => {
     const next = !open;
     setOpen(next);
-    if (next && !data.summary) loadMode('summary');
+    if (next && tab !== 'explain' && !data[tab] && !busy) loadMode(tab);
   };
 
   const summary = data.summary;
@@ -2556,6 +2556,7 @@ export function StudyCoachPanel({ lessonId, lessonTitle, canManage, enabledForSt
                 disabled={busy}
                 onClick={() => {
                   setTab(mode);
+                  setError(null);
                   if (mode !== 'explain' && !data[mode]) loadMode(mode);
                 }}
               >
@@ -2564,7 +2565,7 @@ export function StudyCoachPanel({ lessonId, lessonTitle, canManage, enabledForSt
             ))}
           </div>
 
-          {error && <Alert tone="bad">{error} <Button size="sm" variant="secondary" onClick={() => loadMode(tab, tab === 'explain' ? { question } : {})}>Try again</Button></Alert>}
+          {error && <Alert tone="bad">{error} <Button size="sm" variant="secondary" disabled={busy} onClick={() => loadMode(tab, tab === 'explain' ? { question } : {})}>Try again</Button></Alert>}
           {busy && <p className="text-sm text-soft" role="status">Preparing study material…</p>}
 
           {tab === 'summary' && summary && !busy && (
@@ -2595,7 +2596,7 @@ export function StudyCoachPanel({ lessonId, lessonTitle, canManage, enabledForSt
             </div>
           )}
 
-          {tab === 'flashcards' && !busy && (
+          {tab === 'flashcards' && !busy && !error && data.flashcards && (
             cards.length === 0 ? (
               <p className="text-sm text-soft">Not enough structured definitions or key facts in this module for flashcards yet.</p>
             ) : (
@@ -2614,7 +2615,7 @@ export function StudyCoachPanel({ lessonId, lessonTitle, canManage, enabledForSt
                   <span className="max-w-xl whitespace-pre-wrap text-base font-medium text-ink">
                     {flipped ? activeCard?.back : activeCard?.front}
                   </span>
-                  <span className="mt-2 text-xs text-faint">Click card to {flipped ? 'see prompt' : 'reveal answer'}</span>
+                  <span className="mt-2 text-xs text-faint">Tap or click card to {flipped ? 'see prompt' : 'reveal answer'}</span>
                 </button>
                 <div className="flex items-center justify-between">
                   <Button size="sm" variant="secondary" disabled={cardIndex === 0} onClick={() => { setCardIndex((i) => i - 1); setFlipped(false); }}>Previous</Button>

@@ -27,4 +27,14 @@ describe('source-grounded module study material', () => {
     expect(result.answer).toContain('could not find');
     expect(result.keyPoints).toEqual([]);
   });
+  it.each(['ul', 'ol'])('generates sequence flashcards from %s lists without throwing', (tag) => {
+    const result = generateStudyCoach({ mode: 'flashcards', lessonTitle: 'Network troubleshooting',
+      contentHtml: `<${tag}><li>Check the cable connection</li><li>Restart the network adapter</li><li>Verify the gateway address</li></${tag}>`,
+    });
+    const sequence = result.cards.find((card) => card.hint === 'Sequence');
+    expect(sequence).toBeDefined();
+    expect(sequence.back).toBe('1. Check the cable connection\n2. Restart the network adapter\n3. Verify the gateway address');
+    expect(result.cards.every((card) => card.front && card.back)).toBe(true);
+  });
+
 });

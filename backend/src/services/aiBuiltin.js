@@ -2149,7 +2149,7 @@ function generateStudyCoach(input = {}) {
       const front = `List the steps for: ${seq.label || lessonTitle}`;
       if (seen.has(front.toLowerCase())) continue;
       seen.add(front.toLowerCase());
-      cards.push({ front, back: seq.steps.map((s, i) => `${i + 1}. ${s}`).join('\n'), hint: 'Sequence' });
+      cards.push({ front, back: seq.items.map((s, i) => `${i + 1}. ${s}`).join('\n'), hint: 'Sequence' });
     }
     for (const f of material.facts) {
       if (cards.length >= 8) break;

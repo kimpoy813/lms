@@ -132,7 +132,7 @@ describe('opt-in per-class AI Study Coach (POST /api/lessons/:lessonId/study-coa
       status: 'PUBLISHED',
     })).body.data;
     const secondLesson = (await teacher.post(`/api/modules/${mod.id}/lessons`, {
-      title: 'Routing', contentHtml: '<p>Routers forward packets between connected networks.</p>', status: 'PUBLISHED',
+      title: 'Routing', contentHtml: '<p>Routers forward packets between connected networks.</p><ol><li>Check the cable connection</li><li>Restart the network adapter</li><li>Verify the gateway address</li></ol>', status: 'PUBLISHED',
     })).body.data;
     const draftLesson = (await teacher.post(`/api/modules/${mod.id}/lessons`, {
       title: 'Unpublished Draft Lesson',
@@ -179,6 +179,7 @@ describe('opt-in per-class AI Study Coach (POST /api/lessons/:lessonId/study-coa
     const cardRes = await students[0].post(`/api/lessons/${pubLesson.id}/study-coach`, { mode: 'flashcards' });
     expect(cardRes.status).toBe(200);
     expect(cardRes.body.data.cards.length).toBeGreaterThanOrEqual(1);
+    expect(cardRes.body.data.cards.find((card) => card.hint === 'Sequence')?.back).toContain('1. Check the cable connection');
 
     const pracRes = await students[0].post(`/api/lessons/${pubLesson.id}/study-coach`, { mode: 'practice' });
     expect(pracRes.status).toBe(200);
