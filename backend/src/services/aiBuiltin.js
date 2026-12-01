@@ -2123,6 +2123,22 @@ function generateAssistantText(input = {}) {
 function generateStudyCoach(input = {}) {
   const mode = input.mode || 'summary';
   const lessonTitle = cleanLine(input.lessonTitle, 200) || 'Lesson';
+  // Build chapter decks independently so the eight-card extraction limit cannot
+  // crowd later chapters out of the module review. Interleave them for variety.
+  if (mode === 'flashcards' && Array.isArray(input.chapters) && input.chapters.length) {
+    const decks = input.chapters.map((chapter) => {
+      const title = cleanLine(chapter.title, 200) || lessonTitle;
+      return generateStudyCoach({ mode, lessonTitle: title, contentHtml: chapter.contentHtml }).cards
+        .map((card) => ({ ...card, hint: title }));
+    });
+    const cards = [];
+    for (let index = 0; index < 8; index += 1) {
+      for (const deck of decks) {
+        if (deck[index]) cards.push(deck[index]);
+      }
+    }
+    return { mode, lessonTitle, cards };
+  }
   const contentText = stripHtmlKeepBreaks(input.contentHtml ?? '').trim();
   const objectives = Array.isArray(input.objectives) ? input.objectives.map((o) => cleanLine(o, 300)).filter(Boolean) : [];
   const sections = contentText ? [{ title: lessonTitle, body: contentText }] : [];

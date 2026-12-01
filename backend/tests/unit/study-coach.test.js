@@ -37,4 +37,18 @@ describe('source-grounded module study material', () => {
     expect(result.cards.every((card) => card.front && card.back)).toBe(true);
   });
 
+  it('includes later chapters even when the first chapter fills an eight-card deck', () => {
+    const chapters = [
+      { title: 'Opening chapter', contentHtml: Array.from({ length: 12 }, (_, i) => `<p>Concept${i} refers to a unique introductory idea in the module.</p>`).join('') },
+      { title: 'Final chapter', contentHtml: '<p>Routers forward packets between connected networks.</p>' },
+      { title: 'Empty chapter', contentHtml: '' },
+    ];
+    const result = generateStudyCoach({ mode: 'flashcards', lessonTitle: 'Entire module', chapters });
+    expect(result.lessonTitle).toBe('Entire module');
+    expect(result.cards[0].hint).toBe('Opening chapter');
+    expect(result.cards[1].hint).toBe('Final chapter');
+    expect(result.cards[1].back).toContain('Routers');
+    expect(result.cards.some((card) => card.hint === 'Empty chapter')).toBe(false);
+  });
+
 });

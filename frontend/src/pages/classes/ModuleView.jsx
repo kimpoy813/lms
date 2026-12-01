@@ -2071,9 +2071,9 @@ function BookReader({ modSummary, prefs, immersive = false, canShowSpread: sprea
                 onNext={() => flipPage(Math.min(lastPage, navigationPageIndex + pageStep))}
                 position="bottom"
               />
-                {(book.aiStudyCoachEnabled || canManage) && chapters.length > 0 && (canManage || chapters.every((ch) => ch.completed && !ch.locked)) && (
-                  <StudyCoachPanel key={book.id} lessonId={chapters[0].id} lessonTitle={book.title} canManage={canManage} enabledForStudents={book.aiStudyCoachEnabled} />
-                )}
+              {isPageVisible(endPageIndex) && (book.aiStudyCoachEnabled || canManage) && chapters.length > 0 && (canManage || chapters.every((ch) => ch.completed && !ch.locked)) && (
+                <StudyCoachPanel key={book.id} lessonId={chapters[0].id} lessonTitle={book.title} canManage={canManage} enabledForStudents={book.aiStudyCoachEnabled} />
+              )}
               <ModuleNoteDialog cls={cls} onOpen={registerNoteOpener} />
             </div>
           </div>
@@ -2287,10 +2287,6 @@ function Lesson({ mod, lessonId, prefs = DEFAULT_READER_PREFS }) {
               {lesson.visual && <LearningVisual visual={lesson.visual} />}
               {lesson.selfCheck && <QuickCheck check={lesson.selfCheck} />}
 
-              {(lesson.aiStudyCoachEnabled || canManage) && (canManage || lesson.studyCoachReady) && (
-                <StudyCoachPanel key={lesson.moduleId} lessonId={lesson.id} lessonTitle={lesson.moduleTitle} canManage={canManage} enabledForStudents={lesson.aiStudyCoachEnabled} />
-              )}
-
               {(lesson.resources.length > 0 || (canManage && !readOnly)) && (
                 <section className="mt-8 border-t border-line pt-5" aria-labelledby="lesson-resources">
                   <div className="mb-3 flex items-center justify-between gap-3">
@@ -2321,6 +2317,10 @@ function Lesson({ mod, lessonId, prefs = DEFAULT_READER_PREFS }) {
               : <Button variant="secondary" to={`${base}/modules`}>Back to all lessons</Button>}
             <p id={`lesson-page-turn-help-${lessonId}`} className="order-last basis-full text-center text-xs text-faint">Swipe left or right, use a horizontal trackpad gesture, focus the reader and press ← / →, or use the lesson buttons.</p>
           </nav>
+
+          {!lesson.next && (lesson.aiStudyCoachEnabled || canManage) && (canManage || lesson.studyCoachReady) && (
+            <StudyCoachPanel key={lesson.moduleId} lessonId={lesson.id} lessonTitle={lesson.moduleTitle} canManage={canManage} enabledForStudents={lesson.aiStudyCoachEnabled} />
+          )}
 
           {dialog === 'resource' && <ResourceDialog classId={cls.id} teacherId={cls.teacher?.id} placement={{ moduleId: mod.id, lessonId }} onClose={() => setDialog(null)} />}
           <PostToClassesModal
@@ -2532,7 +2532,7 @@ export function StudyCoachPanel({ lessonId, lessonTitle, canManage, enabledForSt
           <p className="text-xs text-soft">
             {canManage && !enabledForStudents
               ? 'Review all chapters in this module. Turn on “Enable AI Study Coach for students” in Class Settings to share this with enrolled students.'
-              : 'Module complete! Strengthen your recall with key takeaways, flashcards, and a no-pressure practice check. Your answers do not affect your grade.'}
+              : 'Review the entire module with key takeaways, flashcards from each chapter, and a no-pressure practice check. Your answers do not affect your grade.'}
           </p>
         </div>
         <Button size="sm" variant={open ? 'secondary' : 'primary'} icon={Sparkles} onClick={openPanel} aria-expanded={open}>

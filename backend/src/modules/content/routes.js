@@ -845,7 +845,8 @@ contentRouter.post('/lessons/:lessonId/study-coach', aiLimiter, validate({ param
       input: {
         lessonTitle: lesson.moduleTitle,
         moduleTitle: lesson.moduleTitle,
-        contentHtml: chapters.map((ch) => ch.contentHtml || '').join('<hr />'),
+        contentHtml: chapters.map((ch) => ch.contentHtml || '').join('\n<hr />\n'),
+        chapters: chapters.map((ch) => ({ title: ch.title, contentHtml: ch.contentHtml || '' })),
         objectives: chapters.flatMap((ch) => ch.objectives || []),
         mode: b.mode,
         question: b.question,
