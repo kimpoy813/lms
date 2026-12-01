@@ -1966,9 +1966,6 @@ function BookReader({ modSummary, prefs, immersive = false, canShowSpread: sprea
                         {ch.visual && <LearningVisual visual={ch.visual} />}
                         {ch.selfCheck && <QuickCheck check={ch.selfCheck} />}
 
-                        {(book.aiStudyCoachEnabled || canManage) && Boolean(ch.contentHtml?.trim()) && (
-                          <StudyCoachPanel lessonId={ch.id} lessonTitle={ch.title} canManage={canManage} enabledForStudents={book.aiStudyCoachEnabled} />
-                        )}
 
                         {ch.resources?.length > 0 && (
                           <section className="mt-8 border-t border-line pt-5" aria-label={`Attachments for ${ch.title}`}>
@@ -2074,6 +2071,9 @@ function BookReader({ modSummary, prefs, immersive = false, canShowSpread: sprea
                 onNext={() => flipPage(Math.min(lastPage, navigationPageIndex + pageStep))}
                 position="bottom"
               />
+                {(book.aiStudyCoachEnabled || canManage) && chapters.length > 0 && (canManage || chapters.every((ch) => ch.completed && !ch.locked)) && (
+                  <StudyCoachPanel key={book.id} lessonId={chapters[0].id} lessonTitle={book.title} canManage={canManage} enabledForStudents={book.aiStudyCoachEnabled} />
+                )}
               <ModuleNoteDialog cls={cls} onOpen={registerNoteOpener} />
             </div>
           </div>
@@ -2287,8 +2287,8 @@ function Lesson({ mod, lessonId, prefs = DEFAULT_READER_PREFS }) {
               {lesson.visual && <LearningVisual visual={lesson.visual} />}
               {lesson.selfCheck && <QuickCheck check={lesson.selfCheck} />}
 
-              {(lesson.aiStudyCoachEnabled || canManage) && Boolean(lesson.contentHtml?.trim()) && (
-                <StudyCoachPanel lessonId={lesson.id} lessonTitle={lesson.title} canManage={canManage} enabledForStudents={lesson.aiStudyCoachEnabled} />
+              {(lesson.aiStudyCoachEnabled || canManage) && (canManage || lesson.studyCoachReady) && (
+                <StudyCoachPanel key={lesson.moduleId} lessonId={lesson.id} lessonTitle={lesson.moduleTitle} canManage={canManage} enabledForStudents={lesson.aiStudyCoachEnabled} />
               )}
 
               {(lesson.resources.length > 0 || (canManage && !readOnly)) && (
@@ -2474,7 +2474,7 @@ function LessonEditor({ mod, lesson, onDone }) {
   );
 }
 
-function StudyCoachPanel({ lessonId, lessonTitle, canManage, enabledForStudents }) {
+export function StudyCoachPanel({ lessonId, lessonTitle, canManage, enabledForStudents }) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState('summary');
   const [question, setQuestion] = useState('');
@@ -2521,22 +2521,22 @@ function StudyCoachPanel({ lessonId, lessonTitle, canManage, enabledForStudents 
   const explain = data.explain;
 
   return (
-    <section className="no-print mt-8 rounded-2xl border border-brand/25 bg-brand-soft/35 p-4" aria-label="AI Study Coach">
+    <section className="no-print mt-8 rounded-2xl border border-brand/25 bg-brand-soft/35 p-4" aria-label="Module Study Coach">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <p className="flex items-center gap-2 text-sm font-semibold text-ink">
             <Sparkles className="size-4 text-brand" aria-hidden="true" />
             Study Coach
-            {canManage && !enabledForStudents && <Badge tone="warn">Teacher preview</Badge>}
+            {canManage && <Badge tone="warn">Teacher preview</Badge>}
           </p>
           <p className="text-xs text-soft">
             {canManage && !enabledForStudents
-              ? 'Built strictly from this lesson. Turn on “Enable AI Study Coach for students” in Class Settings to share this with enrolled students.'
-              : 'Review key ideas, flip flashcards, or try an ungraded quick check built strictly from this published lesson.'}
+              ? 'Review all chapters in this module. Turn on “Enable AI Study Coach for students” in Class Settings to share this with enrolled students.'
+              : 'Module complete! Strengthen your recall with key takeaways, flashcards, and a no-pressure practice check. Your answers do not affect your grade.'}
           </p>
         </div>
         <Button size="sm" variant={open ? 'secondary' : 'primary'} icon={Sparkles} onClick={openPanel} aria-expanded={open}>
-          {open ? 'Hide Study Coach' : 'Study this lesson'}
+          {open ? 'Hide Study Coach' : 'Review this module'}
         </Button>
       </div>
 
@@ -2547,7 +2547,7 @@ function StudyCoachPanel({ lessonId, lessonTitle, canManage, enabledForStudents 
               ['summary', 'Key takeaways'],
               ['flashcards', 'Flashcards'],
               ['practice', 'Quick check'],
-              ['explain', 'Ask about this lesson'],
+              ['explain', 'Ask about this module'],
             ].map(([mode, label]) => (
               <Button
                 key={mode}
@@ -2564,7 +2564,7 @@ function StudyCoachPanel({ lessonId, lessonTitle, canManage, enabledForStudents 
             ))}
           </div>
 
-          {error && <Alert tone="bad">{error}</Alert>}
+          {error && <Alert tone="bad">{error} <Button size="sm" variant="secondary" onClick={() => loadMode(tab, tab === 'explain' ? { question } : {})}>Try again</Button></Alert>}
           {busy && <p className="text-sm text-soft" role="status">Preparing study material…</p>}
 
           {tab === 'summary' && summary && !busy && (
@@ -2597,12 +2597,14 @@ function StudyCoachPanel({ lessonId, lessonTitle, canManage, enabledForStudents 
 
           {tab === 'flashcards' && !busy && (
             cards.length === 0 ? (
-              <p className="text-sm text-soft">Not enough structured definitions or key facts in this lesson for flashcards yet.</p>
+              <p className="text-sm text-soft">Not enough structured definitions or key facts in this module for flashcards yet.</p>
             ) : (
               <div className="space-y-3">
                 <button
                   type="button"
                   onClick={() => setFlipped((f) => !f)}
+                  aria-label={flipped ? 'Flashcard answer. Activate to see prompt.' : 'Flashcard prompt. Activate to reveal answer.'}
+                  aria-pressed={flipped}
                   className="flex min-h-[9rem] w-full flex-col items-center justify-center rounded-xl border border-line bg-surface p-5 text-center shadow-card transition-colors hover:border-brand"
                 >
                   <span className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-brand">
@@ -2625,12 +2627,12 @@ function StudyCoachPanel({ lessonId, lessonTitle, canManage, enabledForStudents 
 
           {tab === 'practice' && !busy && (
             practiceQuestions.length === 0 ? (
-              <p className="text-sm text-soft">Not enough facts in this lesson to generate self-check questions yet.</p>
+              <p className="text-sm text-soft">Not enough facts in this module to generate self-check questions yet.</p>
             ) : (
               <div className="space-y-3 rounded-xl border border-line bg-surface p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs text-faint">Ungraded self-check for “{lessonTitle}”</p>
-                  <Button size="sm" variant="ghost" icon={RotateCcw} onClick={() => loadMode('practice')}>New set</Button>
+                  <Button size="sm" variant="ghost" icon={RotateCcw} onClick={() => loadMode('practice')}>Restart check</Button>
                 </div>
                 <ol className="space-y-3">
                   {practiceQuestions.map((q, idx) => {
@@ -2640,8 +2642,8 @@ function StudyCoachPanel({ lessonId, lessonTitle, canManage, enabledForStudents 
                     const accepted = q.answerKey?.accepted ?? (Array.isArray(q.answerKey?.blanks) ? q.answerKey.blanks[0] : []);
                     const expectedText = Array.isArray(accepted) ? accepted[0] : '';
                     const isCorrect = checked && (isMcq
-                      ? Number(userVal) === correctChoiceIdx
-                      : String(userVal ?? '').trim().toLowerCase() === String(expectedText ?? '').trim().toLowerCase());
+                      ? userVal !== undefined && Number(userVal) === correctChoiceIdx
+                      : (Array.isArray(accepted) ? accepted : []).some((value) => String(userVal ?? '').trim().toLowerCase() === String(value).trim().toLowerCase()));
 
                     return (
                       <li key={idx} className="rounded-xl border border-line p-3 text-sm">
@@ -2649,12 +2651,12 @@ function StudyCoachPanel({ lessonId, lessonTitle, canManage, enabledForStudents 
                         {isMcq && Array.isArray(q.choices) ? (
                           <div className="mt-2 space-y-1.5">
                             {q.choices.map((ch, cIdx) => (
-                              <label key={cIdx} className={cn('flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[13px]', Number(userVal) === cIdx ? 'border-brand bg-brand-soft/40' : 'border-line')}>
+                              <label key={cIdx} className={cn('flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[13px]', userVal !== undefined && Number(userVal) === cIdx ? 'border-brand bg-brand-soft/40' : 'border-line')}>
                                 <input
                                   type="radio"
-                                  name={`coach-q-${idx}`}
+                                  name={`coach-${lessonId}-q-${idx}`}
                                   disabled={checked}
-                                  checked={Number(userVal) === cIdx}
+                                  checked={userVal !== undefined && Number(userVal) === cIdx}
                                   onChange={() => setAnswers((a) => ({ ...a, [idx]: cIdx }))}
                                 />
                                 <span>{ch.text}</span>
@@ -2667,6 +2669,7 @@ function StudyCoachPanel({ lessonId, lessonTitle, canManage, enabledForStudents 
                             disabled={checked}
                             value={userVal ?? ''}
                             onChange={(e) => setAnswers((a) => ({ ...a, [idx]: e.target.value }))}
+                            aria-label={`Answer to question ${idx + 1}`}
                             placeholder="Type your answer…"
                           />
                         )}
@@ -2684,7 +2687,7 @@ function StudyCoachPanel({ lessonId, lessonTitle, canManage, enabledForStudents 
                   {checked ? (
                     <Button size="sm" variant="secondary" onClick={() => { setAnswers({}); setChecked(false); }}>Try again</Button>
                   ) : (
-                    <Button size="sm" onClick={() => setChecked(true)}>Check answers</Button>
+                    <Button size="sm" disabled={practiceQuestions.some((_, idx) => answers[idx] === undefined || String(answers[idx]).trim() === '')} onClick={() => setChecked(true)}>Check answers</Button>
                   )}
                 </div>
               </div>
