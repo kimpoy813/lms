@@ -90,13 +90,15 @@ test('the reading settings are a labelled panel that remembers the highlighter c
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.waitForTimeout(300);
     await page.getByTestId('book-reader-settings').locator('summary').click();
-    // The panel opens in the flow, above the pages: it never covers the text being read.
-    const panelClearsPages = await page.evaluate(() => {
+    // The panel opens in the flow, above the pages: it never covers the text being read, and it costs
+    // the reader a couple of lines rather than most of the screen.
+    const panelMetrics = await page.evaluate(() => {
       const panel = document.querySelector('.book-reader-settings-panel').getBoundingClientRect();
       const spread = document.querySelector('[data-testid="book-page-spread"]').getBoundingClientRect();
-      return panel.bottom <= spread.top + 1;
+      return { clearsPages: panel.bottom <= spread.top + 1, height: panel.height, viewport: window.innerHeight };
     });
-    expect(panelClearsPages).toBe(true);
+    expect(panelMetrics.clearsPages).toBe(true);
+    expect(panelMetrics.height).toBeLessThan(panelMetrics.viewport * 0.3);
 
     const settings = page.getByRole('group', { name: 'Reading display options' });
     await expect(settings).toBeVisible();
@@ -104,7 +106,7 @@ test('the reading settings are a labelled panel that remembers the highlighter c
       await expect(settings.getByText(group, { exact: true })).toBeVisible();
     }
     // The panel tells the reader their marks are private before they make one.
-    await expect(settings).toContainText('only you see the words you highlight and your notes');
+    await expect(settings).toContainText('Only you see these');
     await settings.getByRole('button', { name: 'Green highlighter' }).click();
     await expect(settings.getByRole('button', { name: 'Green highlighter' })).toHaveAttribute('aria-pressed', 'true');
     expect(await page.evaluate(() => JSON.parse(window.localStorage.getItem('discenda.readerPrefs')).highlightColour)).toBe('green');

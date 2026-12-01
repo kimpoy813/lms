@@ -628,32 +628,37 @@ function ReaderSizeScale({ value, onChange }) {
   );
 }
 
-/** One titled group of related settings inside the reading settings panel. */
-function SettingGroup({ icon: Icon, title, hint, children, className, compact = false }) {
+/**
+ * One named setting: its label, its control, and — where it needs one — a line of explanation.
+ *
+ * The label sits above its control inside a bordered field, so a setting reads as one small unit with
+ * its name attached, rather than a heading that has to be matched to a control somewhere below it.
+ */
+function SettingField({ label, hint, children, className, labelClassName }) {
   return (
-    <section className={cn('reading-setting-group', compact && 'reading-setting-group--compact', className)}>
-      <div className="reading-setting-heading">
-        <span className="reading-setting-icon"><Icon className="size-3.5" aria-hidden="true" /></span>
-        <div className="min-w-0">
-          <p className="reading-setting-title">{title}</p>
-          {hint && <p className="reading-setting-hint" title={compact ? hint : undefined}>{hint}</p>}
-        </div>
-      </div>
-      <div className="reading-setting-body">{children}</div>
-    </section>
+    <label className={cn('reading-field', className)}>
+      <span className={cn('reading-field-label', labelClassName)}>
+        <span className="truncate">{label}</span>
+        {hint && <span className="reading-field-hint" title={hint}>{hint}</span>}
+      </span>
+      {children}
+    </label>
   );
 }
 
 /**
  * The reading settings: typeface, text size, page layout, highlighter colour, focus and full screen.
  * Every choice is applied at once and kept for this reader on this device.
+ *
+ * Laid out as a strip of small fields rather than a form: opening it costs a row or two, not a page.
  */
 export function ReaderSettings({ prefs, onChange, isFullscreen, onToggleFullscreen, showBookLayout = false, showBookSpread = false, canHighlight = true }) {
   return (
     <div className="reading-settings" role="group" aria-label="Reading display options">
-      <div className="reading-settings-grid">
-        <SettingGroup icon={BookOpen} title="Typeface">
+      <div className="reading-settings-fields">
+        <SettingField label="Typeface">
           <Segmented
+            size="sm"
             label="Typeface"
             value={prefs.font}
             onChange={(font) => onChange({ font })}
@@ -662,20 +667,18 @@ export function ReaderSettings({ prefs, onChange, isFullscreen, onToggleFullscre
               { value: 'sans', label: 'Sans', title: 'A clean typeface without serifs' },
             ]}
           />
-        </SettingGroup>
+        </SettingField>
 
-        <SettingGroup icon={Type} title="Text size">
+        <SettingField label="Text size">
           <ReaderSizeScale value={prefs.size} onChange={(size) => onChange({ size })} />
-        </SettingGroup>
+        </SettingField>
 
+        {/* A phone shows one page at a time whatever is stored, so the choice is only offered where a
+            spread is possible. */}
         {showBookLayout && (
-          <div className="hidden md:block">
-          <SettingGroup
-            icon={Layers}
-            title="Pages"
-            hint={showBookSpread ? undefined : 'Two pages need a landscape screen'}
-          >
+          <SettingField label="Pages" className="reading-field--spread" labelClassName="justify-between">
             <Segmented
+              size="sm"
               className="hidden md:inline-flex md:w-auto"
               label="Book page layout"
               // While a spread is not possible, the selected option must describe what is on screen.
@@ -694,17 +697,15 @@ export function ReaderSettings({ prefs, onChange, isFullscreen, onToggleFullscre
                 },
               ]}
             />
-          </SettingGroup>
-          </div>
+            {!showBookSpread && <span className="reading-field-note">Needs a landscape screen</span>}
+          </SettingField>
         )}
 
         {canHighlight && (
-          <SettingGroup
-            icon={Highlighter}
-            title="Highlighter"
+          <SettingField
+            label="Highlighter"
             hint="Only you see these"
-            // Saying it once, on the group, keeps it reachable without a paragraph of its own.
-            compact
+            labelClassName="justify-between"
           >
             <div className="reading-colour-picker" role="group" aria-label="Highlighter colour">
               {HIGHLIGHT_COLORS.map((option) => (
@@ -722,7 +723,7 @@ export function ReaderSettings({ prefs, onChange, isFullscreen, onToggleFullscre
                 </button>
               ))}
             </div>
-          </SettingGroup>
+          </SettingField>
         )}
       </div>
 

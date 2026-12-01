@@ -184,6 +184,14 @@ test('two-page book spreads fill both sides, wrap tables, and keep settings out 
       return panel.bottom <= spreadRect.top + 1;
     });
     expect(settingsDoNotCoverPages).toBe(true);
+    // Opening the settings must not swallow the page it belongs to: in immersive reading it costs a
+    // line or two of the reader, not half of it.
+    const settingsCost = await page.evaluate(() => {
+      const panel = document.querySelector('.book-reader-settings-panel').getBoundingClientRect();
+      const spreadRect = document.querySelector('[data-testid="book-page-spread"]').getBoundingClientRect();
+      return { added: panel.bottom - spreadRect.top, viewport: window.innerHeight };
+    });
+    expect(settingsCost.added).toBeLessThan(settingsCost.viewport * 0.3);
 
     // A table wider than a page column must scroll on a laptop, even in a two-page spread: it used to
     // be crushed to the page width with its overflow hidden, so wide columns were unreadable and
