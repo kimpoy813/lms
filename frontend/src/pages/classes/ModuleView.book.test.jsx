@@ -715,7 +715,14 @@ describe('Module book-like reader & outline CTA', () => {
 
       view.unmount();
       view = renderAt('/classes/cls-1/modules/mod-1?view=book');
-      await flush();
+      // Coming back to the module, the resume card is drawn once the reader has a position to resume
+      // from: wait for it, rather than assuming one flush is enough on a slower machine.
+      await act(async () => {
+        await vi.waitFor(() => {
+          expect([...view.container.querySelectorAll('button')]
+            .some((button) => button.textContent.trim() === 'Continue reading')).toBe(true);
+        });
+      });
       const resumeAgain = [...view.container.querySelectorAll('button')]
         .find((button) => button.textContent.trim() === 'Continue reading');
       act(() => resumeAgain.click());
