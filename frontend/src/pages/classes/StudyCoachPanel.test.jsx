@@ -31,7 +31,8 @@ it('opens the module review, flips cards, and resets the answer on navigation', 
   expect(container.textContent).toContain('Module takeaways');
   await click('Flashcards');
   expect(container.textContent).toContain('First prompt');
-  await click('Flip');
+  expect(container.textContent).not.toContain('First answer');
+  await click('Reveal answer');
   expect(container.textContent).toContain('First answer');
   await click('Next');
   expect(container.textContent).toContain('Second prompt');
@@ -89,4 +90,31 @@ it('shows an honest empty state when no flashcards can be generated', async () =
   await click('Flashcards');
   expect(container.textContent).toContain('Not enough structured');
   expect(container.querySelector('[aria-pressed]')).toBeNull();
+});
+
+it('shows only the active side and returns to the question when requested', async () => {
+  await mount();
+  await click('Review this module');
+  await click('Flashcards');
+  expect(container.querySelector('[data-flipped]').getAttribute('data-flipped')).toBe('false');
+  expect(container.querySelector('.coach-flashcard-back').textContent).toBe('');
+  await click('Reveal answer');
+  expect(container.querySelector('[data-flipped]').getAttribute('data-flipped')).toBe('true');
+  expect(container.textContent).not.toContain('First prompt');
+  expect(container.querySelector('.coach-flashcard-back').textContent).toContain('First answer');
+  await click('Show question');
+  expect(container.textContent).toContain('First prompt');
+  expect(container.textContent).not.toContain('First answer');
+});
+it('renders chapter takeaways and learning goals in the module review', async () => {
+  await mount();
+  api.post.mockResolvedValueOnce({ summary: 'Module overview', objectives: ['Explain routing'], chapters: [
+    { title: 'Routing basics', takeaways: ['Routers connect networks.'], keyTerms: [{ term: 'Router', definition: 'A network device.' }] },
+  ] });
+  await click('Review this module');
+  expect(container.textContent).toContain('Your learning goals');
+  expect(container.textContent).toContain('Explain routing');
+  expect(container.textContent).toContain('Routing basics');
+  expect(container.textContent).toContain('Routers connect networks.');
+  expect(container.textContent).toContain('A network device.');
 });

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { normalizeQuestion } from '../../src/lib/quizScoring.js';
 import { generateStudyCoach } from '../../src/services/aiBuiltin.js';
 
 describe('source-grounded module study material', () => {
@@ -49,6 +50,32 @@ describe('source-grounded module study material', () => {
     expect(result.cards[1].hint).toBe('Final chapter');
     expect(result.cards[1].back).toContain('Routers');
     expect(result.cards.some((card) => card.hint === 'Empty chapter')).toBe(false);
+  });
+
+  it('writes question-first definition and recall cards with answers on the back', () => {
+    const { cards } = generateStudyCoach({ mode: 'flashcards', contentHtml });
+    expect(cards[0].front).toBe('What does “HTTP” mean?');
+    expect(cards[0].back).toContain('stateless');
+    expect(cards.every((card) => card.front.includes('?'))).toBe(true);
+    const recall = cards.find((card) => card.front.includes('_____'));
+    expect(recall).toBeDefined();
+    const term = recall.back.split('\n')[0];
+    expect(recall.front.toLowerCase()).not.toContain(term.toLowerCase());
+  });
+  it('summarizes every substantive chapter rather than only the opening text', () => {
+    const result = generateStudyCoach({ mode: 'summary', lessonTitle: 'Networking', objectives: ['Connect networks'], chapters: [
+      { title: 'HTTP', contentHtml: '<p>HTTP is a stateless request-response protocol.</p>' },
+      { title: 'Routing', contentHtml: '<p>Routers forward packets between connected networks.</p>' },
+    ] });
+    expect(result.chapters.map((chapter) => chapter.title)).toEqual(['HTTP', 'Routing']);
+    expect(result.chapters[1].takeaways.join(' ')).toContain('Routers');
+    expect(result.objectives).toEqual(['Connect networks']);
+  });
+
+  it('keeps practice answer counts valid when a term appears several times', () => {
+    const result = generateStudyCoach({ mode: 'practice', contentHtml: '<p>Routers connect networks and routers forward packets between those networks.</p>' });
+    expect(result.questions.length).toBeGreaterThan(0);
+    for (const question of result.questions) expect(normalizeQuestion(question).errors).toEqual([]);
   });
 
 });
