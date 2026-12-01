@@ -884,7 +884,9 @@ describe('Module book-like reader & outline CTA', () => {
     const spread = container.querySelector('[data-testid="book-page-spread"]');
     const pageLayout = container.querySelector('[role="radiogroup"][aria-label="Book page layout"]');
     expect(reader.dataset.readerLayout).toBe('single');
-    expect(pageLayout.className).toContain('hidden');
+    // The page-layout choice is only offered where a spread is possible, so at a phone width the
+    // field itself is hidden rather than shown with a dead option.
+    expect(pageLayout.closest('.reading-field').className).toContain('reading-field--spread');
     expect([...spread.querySelectorAll('.book-page[aria-hidden="false"]')].map((page) => page.dataset.bookPage)).toEqual(['0']);
     expect(window.localStorage.getItem('discenda.readerPrefs')).toContain('"layout":"two"');
 
@@ -1302,7 +1304,7 @@ describe('Module book-like reader & outline CTA', () => {
     expect([...settings.querySelectorAll('button[aria-pressed]')].some((button) => button.getAttribute('aria-label') === 'Yellow highlighter')).toBe(true);
     // A student is told plainly that their highlights are their own business, in one line beside the
     // colour choices rather than a paragraph under them.
-    const highlighter = settings.querySelector('[role="group"][aria-label="Highlighter colour"]').closest('.reading-setting-group');
+    const highlighter = settings.querySelector('[role="group"][aria-label="Highlighter colour"]').closest('.reading-field');
     expect(highlighter.textContent).toContain('Only you see these');
     expect(highlighter.textContent).toContain('Highlighter');
     unmount();
