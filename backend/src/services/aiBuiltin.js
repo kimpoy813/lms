@@ -2128,8 +2128,7 @@ function generateStudyCoach(input = {}) {
   const sections = contentText ? [{ title: lessonTitle, body: contentText }] : [];
   const material = sections.length ? analyzeMaterial(sections) : { definitions: [], facts: [], comparisons: [], causes: [], sequences: [] };
   const sentences = splitSentences(contentText);
-  const packs = matchKnowledge(`${lessonTitle}\n${contentText.slice(0, 1200)}`);
-  const pack = packs[0] ?? null;
+  // Study Coach must never supplement the instructor's material with knowledge packs.
 
   if (mode === 'flashcards') {
     const cards = [];
@@ -2160,11 +2159,6 @@ function generateStudyCoach(input = {}) {
       seen.add(front.toLowerCase());
       cards.push({ front, back: f.sentence, hint: 'Key concept' });
     }
-    if (cards.length === 0 && pack) {
-      for (const d of pack.definitions.slice(0, 6)) {
-        cards.push({ front: d.term, back: d.definition, hint: pack.title });
-      }
-    }
     if (cards.length === 0 && sentences.length > 0) {
       for (const [i, s] of sentences.slice(0, 5).entries()) {
         cards.push({ front: `Key point ${i + 1} from ${lessonTitle}`, back: s, hint: 'Lesson note' });
@@ -2174,19 +2168,26 @@ function generateStudyCoach(input = {}) {
   }
 
   if (mode === 'practice') {
-    const generated = generateQuestions({
-      topic: lessonTitle,
-      source: contentText,
-      count: 4,
-      types: ['MULTIPLE_CHOICE', 'TRUE_FALSE', 'IDENTIFICATION', 'FILL_BLANKS'],
-      difficulty: 'MIXED',
-      purpose: 'PRACTICE',
-    });
-    return {
-      mode: 'practice',
-      lessonTitle,
-      questions: (generated.questions ?? []).slice(0, 4),
-    };
+    // Extractive recall questions: the answer and evidence come from the same
+    // sentence, avoiding invented distractors and unsupported true/false claims.
+    const questions = [];
+    const seen = new Set();
+    for (const sentence of sentences) {
+      if (sentence.length < 35 || sentence.length > 500) continue;
+      const candidates = sentence.match(/\b[A-Za-z][A-Za-z-]{4,}\b/g) ?? [];
+      const term = candidates.find((word) => !STOPWORDS.has(word.toLowerCase()) && !seen.has(word.toLowerCase()));
+      if (!term) continue;
+      seen.add(term.toLowerCase());
+      const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      questions.push({
+        type: 'FILL_BLANKS',
+        text: `Complete this statement from the module: “${sentence.replace(new RegExp('\\b' + escaped + '\\b', 'gi'), '_____')}”`,
+        answerKey: { blanks: [[term]] },
+        explanation: `From the module: ${sentence}`,
+      });
+      if (questions.length === 4) break;
+    }
+    return { mode: 'practice', lessonTitle, questions };
   }
 
   if (mode === 'explain') {
@@ -2202,7 +2203,7 @@ function generateStudyCoach(input = {}) {
 
     const matchingDefs = material.definitions.filter((d) => words.some((w) => d.term.toLowerCase().includes(w) || d.definition.toLowerCase().includes(w)));
     const relevant = scoredSentences.filter((x) => x.hits > 0).slice(0, 4).map((x) => x.s);
-    const fallbackPoints = relevant.length ? relevant : material.facts.slice(0, 4).map((f) => f.sentence);
+    const fallbackPoints = relevant;
 
     const answerParts = [];
     if (matchingDefs.length > 0) {
@@ -2210,10 +2211,9 @@ function generateStudyCoach(input = {}) {
     }
     if (fallbackPoints.length > 0) {
       answerParts.push(fallbackPoints[0]);
-    } else if (pack?.definitions?.[0]) {
-      answerParts.push(`${pack.definitions[0].term}: ${pack.definitions[0].definition}`);
+
     } else {
-      answerParts.push(`Review the main points of "${lessonTitle}" below and connect them back to your question.`);
+      answerParts.push('I could not find a matching explanation in this module. Try using a key term from the chapter, or ask your teacher for clarification.');
     }
 
     return {
@@ -2222,7 +2222,7 @@ function generateStudyCoach(input = {}) {
       question,
       answer: answerParts.join(' '),
       keyPoints: fallbackPoints.slice(0, 4),
-      tip: pack?.pitfalls?.[0] ?? null,
+      tip: null,
     };
   }
 
@@ -2242,7 +2242,7 @@ function generateStudyCoach(input = {}) {
     takeaways,
     keyTerms,
     objectives: objectives.slice(0, 5),
-    pitfall: pack?.pitfalls?.[0] ?? null,
+    pitfall: null,
   };
 }
 

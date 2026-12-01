@@ -131,6 +131,9 @@ describe('opt-in per-class AI Study Coach (POST /api/lessons/:lessonId/study-coa
       objectives: ['Distinguish GET and POST'],
       status: 'PUBLISHED',
     })).body.data;
+    const secondLesson = (await teacher.post(`/api/modules/${mod.id}/lessons`, {
+      title: 'Routing', contentHtml: '<p>Routers forward packets between connected networks.</p>', status: 'PUBLISHED',
+    })).body.data;
     const draftLesson = (await teacher.post(`/api/modules/${mod.id}/lessons`, {
       title: 'Unpublished Draft Lesson',
       contentHtml: '<p>Secret draft exam answers.</p>',
@@ -153,6 +156,21 @@ describe('opt-in per-class AI Study Coach (POST /api/lessons/:lessonId/study-coa
     expect((await teacher.patch(`/api/classes/${cls.id}`, { aiStudyCoachEnabled: true })).status).toBe(200);
     expect((await students[0].get(`/api/lessons/${pubLesson.id}`)).body.data.aiStudyCoachEnabled).toBe(true);
 
+    const lockedCoach = await students[0].post(`/api/lessons/${pubLesson.id}/study-coach`, { mode: 'summary' });
+    expect(lockedCoach.status).toBe(403);
+    expect(lockedCoach.body.error.code).toBe('STUDY_COACH_LOCKED');
+    await prisma.lessonProgress.upsert({
+      where: { lessonId_studentId: { lessonId: pubLesson.id, studentId: students[0].user.id } },
+      create: { lessonId: pubLesson.id, studentId: students[0].user.id, completedAt: new Date() },
+      update: { completedAt: new Date() },
+    });
+    expect((await students[0].get(`/api/lessons/${pubLesson.id}`)).body.data.studyCoachReady).toBe(false);
+    expect((await students[0].post(`/api/lessons/${pubLesson.id}/study-coach`, { mode: 'flashcards' })).status).toBe(403);
+    await prisma.lessonProgress.create({ data: {
+      lessonId: secondLesson.id, studentId: students[0].user.id, completedAt: new Date(),
+    } });
+    expect((await students[0].get(`/api/lessons/${pubLesson.id}`)).body.data.studyCoachReady).toBe(true);
+
     // Enrolled student can now generate summary, flashcards, practice check, and explanations from published lesson
     const sumRes = await students[0].post(`/api/lessons/${pubLesson.id}/study-coach`, { mode: 'summary' });
     expect(sumRes.status).toBe(200);
@@ -165,6 +183,8 @@ describe('opt-in per-class AI Study Coach (POST /api/lessons/:lessonId/study-coa
     const pracRes = await students[0].post(`/api/lessons/${pubLesson.id}/study-coach`, { mode: 'practice' });
     expect(pracRes.status).toBe(200);
     expect(pracRes.body.data.questions.length).toBeGreaterThanOrEqual(1);
+    expect(JSON.stringify(pracRes.body.data)).toContain('Routers');
+    expect(JSON.stringify(pracRes.body.data)).not.toContain('Secret draft');
 
     const expRes = await students[0].post(`/api/lessons/${pubLesson.id}/study-coach`, { mode: 'explain', question: 'What does POST do?' });
     expect(expRes.status).toBe(200);

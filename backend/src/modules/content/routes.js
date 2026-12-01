@@ -778,6 +778,7 @@ async function lessonDetail(user, lessonId, { markViewed = false } = {}) {
     classId: lesson.module.classId,
     moduleId: lesson.moduleId,
     moduleTitle: lesson.module.title,
+    studyCoachReady: mod.lessons.length > 0 && mod.lessons.every((l) => l.completed && !l.locked),
     title: lesson.title,
     contentHtml: lesson.contentHtml,
     objectives: lesson.objectives,
@@ -816,7 +817,7 @@ const studyCoachBody = z
 
 /**
  * Built-in zero-cost AI Study Coach for students (and previewable by the class teacher).
- * Strictly scoped to a single published/unlocked lesson's text and never hits external LLMs.
+ * Scoped to all visible chapters in a completed module; never hits external LLMs.
  */
 contentRouter.post('/lessons/:lessonId/study-coach', aiLimiter, validate({ params: idParams('lessonId'), body: studyCoachBody }), async (req, res) => {
   const lesson = await lessonDetail(req.user, req.valid.params.lessonId, { markViewed: false });
@@ -824,16 +825,28 @@ contentRouter.post('/lessons/:lessonId/study-coach', aiLimiter, validate({ param
   if (!manage && !lesson.aiStudyCoachEnabled) {
     throw forbidden('The AI Study Coach is turned off for this class.', 'STUDY_COACH_DISABLED');
   }
+  // Resolve the whole visible module and enforce completion on the server, too.
+  const sourceLesson = await loadLesson(lesson.id);
+  const access = await loadClassAccess(req.user, sourceLesson.module.classId);
+  const modules = await listModules(req.user, access);
+  const mod = modules.find((m) => m.id === lesson.moduleId);
+  if (!access.canManage && (!mod?.lessons.length || !mod.lessons.every((l) => l.completed && !l.locked))) {
+    throw forbidden('Complete every chapter in this module to unlock Study Coach.', 'STUDY_COACH_LOCKED');
+  }
+  const chapters = await prisma.lesson.findMany({
+    where: { id: { in: mod.lessons.map((l) => l.id) } },
+    orderBy: [{ position: 'asc' }, { id: 'asc' }],
+  });
   const b = req.valid.body;
   const out = await builtinCompletion({
     json: true,
     task: {
       kind: 'study-coach',
       input: {
-        lessonTitle: lesson.title,
+        lessonTitle: lesson.moduleTitle,
         moduleTitle: lesson.moduleTitle,
-        contentHtml: lesson.contentHtml,
-        objectives: lesson.objectives,
+        contentHtml: chapters.map((ch) => ch.contentHtml || '').join('<hr />'),
+        objectives: chapters.flatMap((ch) => ch.objectives || []),
         mode: b.mode,
         question: b.question,
       },
