@@ -33,6 +33,10 @@ const DEFAULT_READER_PREFS = { font: 'serif', size: 'md', focus: false, layout: 
 // tablet held sideways. A tablet held upright is narrow enough that two columns would be too thin
 // to read, so it keeps a single page even when its width passes the minimum.
 const BOOK_SPREAD_MIN_WIDTH = 768;
+// A page must also have room downwards. Below this the app's own header, tab bar and bottom
+// navigation leave a page box shorter than a lesson paragraph, and the reader spends the whole
+// chapter turning pages that hold four lines at a time.
+const BOOK_MIN_HEIGHT = 600;
 // The narrowest a table column may be squeezed before the table is scrolled instead. Below about this
 // a word like "Technology" breaks in half, which reads worse than having to swipe the table across.
 const MIN_TABLE_COLUMN_PX = 112;
@@ -350,20 +354,43 @@ function bookColumnCount(flow, stride) {
   return measured ? offsets.size : null;
 }
 
-export function canShowBookSpread(width, height) {
+/**
+ * Whether the paginated book is offered at all.
+ *
+ * Book reading lays the text out in measured page columns inside a fixed-height box: it is a page, not
+ * a scroll, so a whole page has to be on screen at once. A phone cannot give it that room — its width
+ * is under one readable column, and its height, once the app's header, tab bar and bottom navigation
+ * are taken, leaves a page box of a few hundred pixels that a lesson overflows. So a phone reads the
+ * same lessons in the Chapter view, which scrolls naturally and never has to cut a lesson to fit.
+ * This is the question of whether to paint a book at all; `canShowBookSpread` below is one page or two.
+ */
+export function canReadAsBook(width, height) {
   if (!(width >= BOOK_SPREAD_MIN_WIDTH)) return false;
+  return !(height > 0) || height >= BOOK_MIN_HEIGHT;
+}
+
+export function canShowBookSpread(width, height) {
+  // A spread is two pages, so it can never be offered where a single page is not.
+  if (!canReadAsBook(width, height)) return false;
   return !(height > 0) || width >= height * BOOK_SPREAD_MIN_RATIO;
 }
 
-function useBookSpreadViewport() {
-  const [canShowSpread, setCanShowSpread] = useState(() => (
-    typeof window !== 'undefined' && canShowBookSpread(window.innerWidth, window.innerHeight)
-  ));
+/**
+ * A measured answer about the viewport, kept up to date as the window changes: the book is offered on
+ * a screen with room for a page, and two pages are offered where the screen is also wide enough for a
+ * spread. Both are read from the same measurement so they can never disagree.
+ */
+function useBookViewport() {
+  const measure = () => (typeof window === 'undefined'
+    ? { book: false, spread: false }
+    : {
+      book: canReadAsBook(window.innerWidth, window.innerHeight),
+      spread: canShowBookSpread(window.innerWidth, window.innerHeight),
+    });
+  const [viewport, setViewport] = useState(measure);
 
   useEffect(() => {
-    const updateViewport = () => {
-      setCanShowSpread(canShowBookSpread(window.innerWidth, window.innerHeight));
-    };
+    const updateViewport = () => setViewport(measure());
     window.addEventListener('resize', updateViewport);
     window.addEventListener('orientationchange', updateViewport);
     updateViewport();
@@ -373,7 +400,7 @@ function useBookSpreadViewport() {
     };
   }, []);
 
-  return canShowSpread;
+  return viewport;
 }
 
 function bookTextClasses(prefs) {
@@ -821,12 +848,17 @@ export default function ModuleView() {
   // siblings rather than a <details>, so opening the panel cannot move the button.
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settingsPanelId = `reading-settings-${moduleId}`;
-  const canShowSpread = useBookSpreadViewport();
+  const bookViewport = useBookViewport();
+  const canShowSpread = bookViewport.spread;
+  // A phone reads in the Chapter view: the paginated book needs room for a page, and a phone has none
+  // to give once its own navigation and reader controls are on screen (see canReadAsBook). A link that
+  // asks for the book on a phone is honoured by not breaking the lesson: it reads as chapters.
+  const bookOffered = bookViewport.book;
   const readerRef = useRef(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const query = useQuery({ queryKey: ['class', cls.id, 'modules', moduleId], queryFn: () => api.get(`/modules/${moduleId}`) });
   const creating = canManage && params.get('new') === '1';
-  const viewMode = !creating && params.get('view') === 'book' ? 'book' : 'chapter';
+  const viewMode = !creating && bookOffered && params.get('view') === 'book' ? 'book' : 'chapter';
   const immersiveBook = viewMode === 'book' && (isFullscreen || prefs.focus);
   const lessonId = params.get('lesson');
   const offlineFallback = lessonId ? getOfflineLesson(user?.id, lessonId) : getOfflineModuleBook(user?.id, moduleId);
@@ -929,16 +961,18 @@ export default function ModuleView() {
               </div>
               {!creating && mod.lessons.length > 0 && (canManage || !mod.locked) && (
                 <>
-                  <Segmented
-                    label="Module reading mode"
-                    value={viewMode}
-                    onChange={(next) => switchView(next, mod)}
-                    className="book-immersive-mode"
-                    options={[
-                      { value: 'chapter', label: 'Chapter view', icon: BookText },
-                      { value: 'book', label: 'Read as book', icon: BookOpen },
-                    ]}
-                  />
+                  {bookOffered && (
+                    <Segmented
+                      label="Module reading mode"
+                      value={viewMode}
+                      onChange={(next) => switchView(next, mod)}
+                      className="book-immersive-mode"
+                      options={[
+                        { value: 'chapter', label: 'Chapter view', icon: BookText },
+                        { value: 'book', label: 'Read as book', icon: BookOpen },
+                      ]}
+                    />
+                  )}
                   <button
                     type="button"
                     className={cn('book-reader-settings-toggle', settingsOpen && 'is-open')}
@@ -1003,16 +1037,18 @@ export default function ModuleView() {
               </div>
               {!creating && mod.lessons.length > 0 && (canManage || !mod.locked) && (
                 <div className="grid gap-2.5 border-b border-line pb-3 sm:flex sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
-                  <Segmented
-                    label="Module reading mode"
-                    value={viewMode}
-                    onChange={(next) => switchView(next, mod)}
-                    className="w-full sm:w-auto"
-                    options={[
-                      { value: 'chapter', label: 'Chapter view', icon: BookText },
-                      { value: 'book', label: 'Read as book', icon: BookOpen },
-                    ]}
-                  />
+                  {bookOffered && (
+                    <Segmented
+                      label="Module reading mode"
+                      value={viewMode}
+                      onChange={(next) => switchView(next, mod)}
+                      className="w-full sm:w-auto"
+                      options={[
+                        { value: 'chapter', label: 'Chapter view', icon: BookText },
+                        { value: 'book', label: 'Read as book', icon: BookOpen },
+                      ]}
+                    />
+                  )}
                   <button
                     type="button"
                     className={cn('book-reader-settings-toggle', settingsOpen && 'is-open')}
@@ -2095,6 +2131,8 @@ function Lesson({ mod, lessonId, prefs = DEFAULT_READER_PREFS }) {
 
   useEffect(() => {
     if (loadedLesson?.id !== lessonId) return;
+    // The lesson's `scroll-margin-top` (index.css) keeps this from parking its first line underneath
+    // the sticky header, which would open the reader on a title nobody can see.
     lessonReaderRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, [loadedLesson?.id, lessonId]);
 

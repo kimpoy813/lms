@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Modules from './Modules.jsx';
-import ModuleView, { bookPageIndexForLocation, canShowBookSpread, initialBookLocation, makeBookPageMap, tableFitsItsColumn } from './ModuleView.jsx';
+import ModuleView, { bookPageIndexForLocation, canReadAsBook, canShowBookSpread, initialBookLocation, makeBookPageMap, tableFitsItsColumn } from './ModuleView.jsx';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 Element.prototype.scrollIntoView = vi.fn();
@@ -318,6 +318,20 @@ describe('Module book-like reader & outline CTA', () => {
     const bookLinks = [...container.querySelectorAll('a')].filter((a) => a.getAttribute('href')?.includes('view=book'));
     expect(bookLinks.length).toBeGreaterThanOrEqual(1);
     expect(container.textContent).toContain('Read as book');
+
+    unmount();
+  });
+
+  it('does not offer the book from the modules list on a phone that cannot paint it', async () => {
+    setViewport(390, 800);
+    const { container, unmount } = renderAt('/classes/cls-1/modules');
+    await flush();
+
+    // The module is still listed, and still opens; it just opens as chapters, so there is no book to
+    // promise. A button here would take the reader to a view the reader has decided not to paint.
+    expect(container.textContent).toContain('Module 1: Software Design & Architecture');
+    expect(container.textContent).not.toContain('Read as book');
+    expect([...container.querySelectorAll('a')].filter((a) => a.getAttribute('href')?.includes('view=book'))).toHaveLength(0);
 
     unmount();
   });
@@ -890,31 +904,58 @@ describe('Module book-like reader & outline CTA', () => {
     end.unmount();
   });
 
-  it('uses a single page below tablet width and restores a saved spread when widened', async () => {
+  it('reads a book link as chapters on a phone, and keeps the saved spread for a screen that fits it', async () => {
     window.localStorage.setItem('discenda.readerPrefs', JSON.stringify({ font: 'serif', size: 'lg', focus: false, layout: 'two' }));
-    setViewportWidth(390);
-    const { container, unmount } = renderAt('/classes/cls-1/modules/mod-1?view=book');
+    setViewport(390, 800);
+    const phone = renderAt('/classes/cls-1/modules/mod-1?view=book');
+    for (let i = 0; i < 10 && !phone.container.querySelector('[data-lesson-reader]'); i += 1) await flush();
+
+    // A phone has no room for a measured page, so the paginated book is not painted at all: the book
+    // link reads as chapters, and nothing else on the page has to change to make that true.
+    expect(phone.container.querySelector('[data-lesson-reader]')).not.toBeNull();
+    expect(phone.container.querySelector('[data-book-reader]')).toBeNull();
+    expect(phone.container.querySelector('[data-testid="book-page-spread"]')).toBeNull();
+    expect(phone.container.querySelector('[data-testid="book-page-flow"]')).toBeNull();
+    // There is no reading-mode switch to press either, because there is only one mode to read in.
+    expect(phone.container.textContent).not.toContain('Read as book');
+    phone.unmount();
+
+    // The same link on a screen with room for the book still honours the spread the reader saved.
+    setViewport(1180, 820);
+    const laptop = renderAt('/classes/cls-1/modules/mod-1?view=book');
     await act(async () => {
-      await vi.waitFor(() => expect(container.querySelector('[data-book-reader]')).not.toBeNull());
+      await vi.waitFor(() => expect(laptop.container.querySelector('[data-book-reader]')).not.toBeNull());
     });
-
-    const reader = container.querySelector('[data-book-reader]');
-    const spread = container.querySelector('[data-testid="book-page-spread"]');
-    const pageLayout = (await openReadingSettings(container)).querySelector('[role="radiogroup"][aria-label="Book page layout"]');
-    expect(reader.dataset.readerLayout).toBe('single');
-    // The page-layout choice is only offered where a spread is possible, so at a phone width the
-    // field itself is hidden rather than shown with a dead option.
-    expect(pageLayout.closest('.reading-field').className).toContain('reading-field--spread');
-    expect([...spread.querySelectorAll('.book-page[aria-hidden="false"]')].map((page) => page.dataset.bookPage)).toEqual(['0']);
-    expect(window.localStorage.getItem('discenda.readerPrefs')).toContain('"layout":"two"');
-
-    act(() => setViewportWidth(820));
-    await flush();
-    expect(reader.dataset.readerLayout).toBe('two');
+    const book = laptop.container.querySelector('[data-book-reader]');
+    const spread = laptop.container.querySelector('[data-testid="book-page-spread"]');
+    expect(book.dataset.readerLayout).toBe('two');
     expect(spread.dataset.pageCount).toBe('2');
     expect([...spread.querySelectorAll('.book-page[aria-hidden="false"]')].map((page) => page.dataset.bookPage)).toEqual(['0', '1']);
-    expect(container.querySelector('nav[aria-label="Book page navigation"]').textContent).toContain('Pages 1–2 of 4');
-    unmount();
+    expect(laptop.container.querySelector('nav[aria-label="Book page navigation"]').textContent).toContain('Pages 1–2 of');
+    laptop.unmount();
+  });
+
+  it('offers the paginated book only on a screen with room for a page', () => {
+    // The book paints measured pages in a fixed-height box. A phone cannot give it that room once the
+    // app's own header, tab bar and bottom navigation are on screen, so it reads chapters instead —
+    // which is why the phone is the first thing this answers for.
+    expect(canReadAsBook(390, 844)).toBe(false);
+    expect(canReadAsBook(393, 727)).toBe(false);
+    expect(canReadAsBook(480, 900)).toBe(false);
+    // A small tablet held upright has the room for a page and keeps the book.
+    expect(canReadAsBook(768, 1024)).toBe(true);
+    expect(canReadAsBook(1024, 768)).toBe(true);
+    expect(canReadAsBook(1366, 768)).toBe(true);
+    // A landscape phone has the width of a page but not its height: once the header, tab bar and bottom
+    // navigation are taken, a page holds a couple of lines and the reader spends the chapter turning.
+    expect(canReadAsBook(900, 414)).toBe(false);
+    expect(canReadAsBook(844, 390)).toBe(false);
+    // An embedding that reports no height keeps the width rule rather than guessing.
+    expect(canReadAsBook(1024, 0)).toBe(true);
+    // Whatever the shape, the book is never offered where a page is not: a page is the narrower ask.
+    for (const [width, height] of [[1366, 768], [1024, 768], [768, 1024], [820, 1180], [390, 844], [900, 414]]) {
+      if (canShowBookSpread(width, height)) expect(canReadAsBook(width, height)).toBe(true);
+    }
   });
 
   it('offers a two-page spread only on a landscape screen with room for both pages', () => {
@@ -1138,8 +1179,10 @@ describe('Module book-like reader & outline CTA', () => {
     unmount();
   });
 
-  it('keeps immersive controls in a non-overlapping toolbar on a phone', async () => {
-    setViewportWidth(390);
+  it('keeps immersive controls in a non-overlapping toolbar on a narrow landscape screen', async () => {
+    // The immersive book needs a screen wide enough to paint a page, so this is the narrowest case
+    // that can reach it rather than a phone held upright.
+    setViewport(768, 620);
     const { container, unmount } = renderAt('/classes/cls-1/modules/mod-1?view=book');
     await flush();
 
@@ -1398,7 +1441,7 @@ describe('Module book-like reader & outline CTA', () => {
   });
 
   it('offers the page layout only where a spread is possible, and says why when it is not', async () => {
-    setViewport(390, 800);
+    setViewport(768, 1024);
     const { container, unmount } = renderAt('/classes/cls-1/modules/mod-1?view=book');
     await act(async () => {
       await vi.waitFor(() => expect(container.querySelector('[data-book-reader]')).not.toBeNull());
