@@ -2,6 +2,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
+import { api } from '../../lib/api.js';
 import { StudyCoachPanel } from './ModuleView.jsx';
 
 vi.mock('../../lib/api.js', () => ({ api: { post: vi.fn(async (_url, { mode }) => {
@@ -12,7 +13,7 @@ vi.mock('../../lib/api.js', () => ({ api: { post: vi.fn(async (_url, { mode }) =
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 let root;
 let container;
-afterEach(async () => { if (root) await act(async () => root.unmount()); container?.remove(); });
+afterEach(async () => { vi.clearAllMocks(); if (root) await act(async () => root.unmount()); container?.remove(); });
 async function mount() {
   container = document.createElement('div');
   document.body.append(container);
@@ -45,4 +46,47 @@ it('does not allow submitting unanswered practice questions', async () => {
   const check = [...container.querySelectorAll('button')].find((el) => el.textContent === 'Check answers');
   expect(check.disabled).toBe(true);
   expect(container.querySelector('input').getAttribute('aria-label')).toBe('Answer to question 1');
+});
+
+it('shows a retryable error, not an empty-deck message, when flashcard loading fails', async () => {
+  await mount();
+  await click('Review this module');
+  api.post.mockRejectedValueOnce(new Error('Could not load flashcards'));
+  await click('Flashcards');
+  expect(container.textContent).toContain('Could not load flashcards');
+  expect(container.textContent).not.toContain('Not enough structured');
+  await click('Try again');
+  expect(container.textContent).toContain('First prompt');
+  expect(api.post).toHaveBeenLastCalledWith('/lessons/lesson-1/study-coach', { mode: 'flashcards' });
+});
+it('flips by activating the card and respects deck navigation boundaries', async () => {
+  await mount();
+  await click('Review this module');
+  await click('Flashcards');
+  const button = (text) => [...container.querySelectorAll('button')].find((el) => el.textContent === text);
+  expect(button('Previous').disabled).toBe(true);
+  await act(async () => container.querySelector('[aria-pressed]').click());
+  expect(container.querySelector('[aria-pressed]').getAttribute('aria-pressed')).toBe('true');
+  expect(container.textContent).toContain('First answer');
+  await click('Next');
+  expect(button('Next').disabled).toBe(true);
+  expect(container.querySelector('[aria-pressed]').getAttribute('aria-pressed')).toBe('false');
+});
+it('reopens on the selected flashcard tab after a failed summary request', async () => {
+  await mount();
+  api.post.mockRejectedValueOnce(new Error('Summary unavailable'));
+  await click('Review this module');
+  await click('Flashcards');
+  await click('Hide Study Coach');
+  await click('Review this module');
+  expect(container.textContent).toContain('First prompt');
+  expect(api.post).toHaveBeenCalledTimes(2);
+});
+it('shows an honest empty state when no flashcards can be generated', async () => {
+  await mount();
+  await click('Review this module');
+  api.post.mockResolvedValueOnce({ cards: [] });
+  await click('Flashcards');
+  expect(container.textContent).toContain('Not enough structured');
+  expect(container.querySelector('[aria-pressed]')).toBeNull();
 });
