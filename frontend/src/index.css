@@ -549,6 +549,11 @@ html.quiz-guard, html.quiz-guard body { overscroll-behavior-y: contain; }
   max-width: 34rem;
   margin-left: auto;
 }
+/* In the normal reader the settings button sits at the end of the toolbar row. Opening it gives the
+   panel that row, rather than squeezing it into the button's own width, so its fields can sit two or
+   three to a line with their names on one line and their controls on the next. */
+[data-reader-toolbar] .book-reader-settings[open] { flex: 1 1 100%; }
+[data-reader-toolbar] .book-reader-settings-panel { max-width: 40rem; }
 .reading-settings-summary-hint {
   display: none;
   border-left: 1px solid var(--line);
@@ -560,18 +565,36 @@ html.quiz-guard, html.quiz-guard body { overscroll-behavior-y: contain; }
   .book-reader-settings > summary .reading-settings-summary-hint { display: inline; }
 }
 
-/* The reading settings: a strip of small fields, not a form.
-   Each field is a label sitting directly on its own control, so the panel reads across instead of
-   down, and opening it costs a row or two rather than a page. Fields are as wide as what they hold. */
+/* The reading settings: a row of small fields, not a form.
+   Every field is the same two rows — its name, then the control — and every field in the row is as
+   tall as the tallest control, so the names line up with each other and so do the controls. Opening
+   the panel costs a row or two of the reader, not a page of it. */
 .reading-settings { display: grid; gap: 0.5rem; align-items: start; }
-.reading-settings-fields {
+/* The normal reader's card (not the immersive strip) lays its fields out in even columns, so the
+   names and the controls line up across the panel instead of each field sizing itself. */
+[data-reader-toolbar] .book-reader-settings-panel .reading-settings-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  align-items: stretch;
+}
+/* Four colour chips need the whole line, or they break into two rows and stagger the field. */
+[data-reader-toolbar] .book-reader-settings-panel .reading-field:has(.reading-colour-picker) {
+  grid-column: 1 / -1;
+}
+
+/* The fields and the chapter jump are one wrapping row of equal-height columns. */
+.reading-settings-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: start;
+  align-items: stretch;
   gap: 0.45rem;
+  min-width: 0;
 }
 .reading-field {
   display: grid;
+  /* The tallest control in the panel sets the height of every field, so the names sit on one line
+     and the controls on another instead of each field starting wherever its own control allows. */
+  grid-template-rows: auto 1fr;
   min-width: 0;
   gap: 0.2rem;
   border: 1px solid var(--line);
@@ -579,8 +602,11 @@ html.quiz-guard, html.quiz-guard body { overscroll-behavior-y: contain; }
   background: var(--bg);
   padding: 0.3rem 0.4rem 0.35rem;
 }
-/* The strip sets its own display on each field, so a field that only makes sense on a wide screen
-   is hidden by its own rule rather than by a utility the layout would outrank. */
+.reading-field-control { display: flex; align-items: flex-start; min-width: 0; }
+.reading-field-control > * { min-width: 0; }
+/* The controls all start at the same place in their field, whatever else the row is doing. */
+.reading-field > .reading-field-control { align-self: start; }
+/* The page-layout choice is only offered where a spread is possible; a phone always shows one page. */
 @media (max-width: 767px) {
   .reading-field--spread { display: none; }
 }
@@ -596,7 +622,9 @@ html.quiz-guard, html.quiz-guard body { overscroll-behavior-y: contain; }
   line-height: 1.2;
   white-space: nowrap;
 }
-.reading-field-note { color: var(--faint); font-size: 0.62rem; font-weight: 500; line-height: 1.2; }
+.reading-field-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* A field's aside sits beside its name while there is room, and under its control when there is
+   not — a name and a hint never fight for the same line. */
 .reading-field-hint {
   overflow: hidden;
   min-width: 0;
@@ -605,22 +633,39 @@ html.quiz-guard, html.quiz-guard body { overscroll-behavior-y: contain; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.reading-field-note { color: var(--faint); font-size: 0.62rem; font-weight: 500; line-height: 1.2; }
+/* A note under a field's control (why the hint is there, or why a choice is unavailable) reads as
+   part of that field, not as another control. */
+.reading-field > .reading-field-note { margin-top: 0.05rem; }
 /* The choices inside a field sit on the field's own surface, so the field reads as one control. */
 .reading-field [role="radiogroup"] { width: 100%; border-color: transparent; background: transparent; }
-.reading-field [role="radiogroup"] > button { padding-block: 0.12rem; }
+.reading-field [role="radiogroup"] > button { flex: 1 1 auto; padding-block: 0.12rem; text-align: center; }
 
-/* Focus mode and full screen sit at the end of the same strip. */
+/* The chapter jump is a field too, so it shares their border, padding and label. */
+.reading-setting-select {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: 0.2rem;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+  background: var(--bg);
+  padding: 0.3rem 0.4rem 0.35rem;
+}
+.reading-setting-select .reading-field-label { padding-inline: 0.1rem; }
+
+/* Focus mode and full screen close the panel, on their own line. */
 .reading-settings-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.4rem;
 }
-.reading-settings-actions > button { flex: 1 1 7rem; justify-content: center; }
+.reading-settings-actions > button { flex: 1 1 8rem; justify-content: center; }
 
 /* Immersive reading makes the toolbar the frame of the whole page. Opening the settings must not
    inflate it: the open panel takes the row under the header, across the toolbar, with its toggle at
    the end of that same row — so the reading above and below it keep their places and the reader
-   loses one line, not half the page. The panel's own fields then wrap inside it. */
+   loses one line, not half the page. */
 @media (min-width: 768px) {
   .book-immersive-toolbar > .book-reader-settings[open] {
     display: grid;
@@ -634,12 +679,15 @@ html.quiz-guard, html.quiz-guard body { overscroll-behavior-y: contain; }
   .book-immersive-toolbar > .book-reader-settings[open] > summary {
     grid-column: 2;
     grid-row: 1;
+    align-self: start;
     justify-self: end;
     margin-left: 0;
   }
   .book-immersive-toolbar .book-reader-settings-panel {
     grid-column: 1;
     grid-row: 1;
+    /* The chapter jump and the settings sit side by side while they fit, and the chapter jump drops
+       to a line of its own when the fields need the room. The two buttons close the panel. */
     display: flex;
     flex-wrap: wrap;
     align-items: flex-start;
@@ -649,33 +697,56 @@ html.quiz-guard, html.quiz-guard body { overscroll-behavior-y: contain; }
     max-width: none;
     margin: 0;
   }
-  /* Every field is a piece of the panel's own line, so the chapter jump, the fields and the two
-     buttons pack into as few rows as the width allows instead of each taking a row of its own. */
-  .book-immersive-toolbar .book-reader-settings-panel > .reading-setting-select { flex: 0 1 12rem; min-width: 0; }
-  /* Both wrappers step out of the way so each field is a piece of the panel's own line and the row
-     packs fully instead of leaving room the next field could have used. */
-  .book-immersive-toolbar .book-reader-settings-panel > .reading-settings { display: contents; }
-  .book-immersive-toolbar .reading-settings-fields { display: contents; }
-  .book-immersive-toolbar .reading-field { flex: 0 1 auto; }
+  /* The fields stay on one line where they fit and wrap as a whole row where they do not, so a
+     narrow toolbar grows downwards instead of pushing its fields over the edge. Each field is as
+     wide as its own control wants, and no wider than the room it has. */
+  /* The chapter jump keeps enough width to show which chapter is open, and drops to a line of its
+     own rather than being crushed beside the fields. */
+  .book-immersive-toolbar .reading-setting-select { flex: 1 1 13rem; min-width: 10rem; max-width: 20rem; }
+  /* The settings take the rest of the line and lay their fields out in the row that is left. The
+     chapter jump is the first column of that strip, so the fields follow it directly instead of
+     being left floating in the middle of the panel. */
+  .book-immersive-toolbar .reading-settings {
+    flex: 1 1 20rem;
+    min-width: 0;
+    justify-content: flex-start;
+  }
+  /* Each field is as wide as the choices it holds, and the strip's gap keeps the space between them
+     the same everywhere — so a row of short choices stays compact instead of stretching them. */
+  .book-immersive-toolbar .reading-field { flex: 0 1 auto; max-width: 100%; }
   .book-immersive-toolbar .reading-field--spread { flex: 0 1 auto; }
-  .book-immersive-toolbar .reading-settings-actions { flex: 0 0 auto; margin-left: auto; }
-  .book-immersive-toolbar .reading-settings-actions > button { flex: 0 0 auto; }
+  /* Below a wide laptop the chapter jump takes a line of its own, so the fields below it start at
+     the panel's left edge instead of being indented behind it. */
+  @media (max-width: 74.99rem) {
+    .book-immersive-toolbar .reading-setting-select { flex: 1 1 100%; max-width: 22rem; }
+    .book-immersive-toolbar .reading-settings { flex: 1 1 100%; }
+  }
+  /* The two buttons close the panel on their own line, at its end — the same place on every width,
+     so the eye finds them where it left them. */
+  .book-immersive-toolbar .reading-settings-actions {
+    grid-column: 1 / -1;
+    flex: 1 1 100%;
+    justify-content: flex-end;
+  }
+  .book-immersive-toolbar .reading-settings-actions > button { flex: 0 1 auto; }
 }
 
-@media (max-width: 30rem) {
-  /* A phone is too narrow for one long strip, so the fields pair up two to a row: the panel stays
-     about half the screen rather than pushing the page off it. */
-  .reading-settings-fields,
-  .book-immersive-toolbar .reading-settings-fields {
+/* A phone is too narrow for a row of fields: stack them, pair the two short ones, and keep the panel
+   under about half the screen so the page it belongs to is still visible below it. */
+@media (max-width: 47.99rem) {
+  .reading-settings { gap: 0.4rem; }
+  /* Two even columns: the two short choices share the first line, and the page layout and the
+     swatches take a full-width line each, so nothing is squeezed and nothing is clipped. */
+  .reading-settings-row {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.4rem;
+    align-items: stretch;
   }
-  .reading-settings-fields > .reading-field { min-width: 0; }
-  /* The swatches need the whole width to stay legible. */
-  .reading-settings-fields > .reading-field:last-child { grid-column: 1 / -1; }
-  .reading-settings-actions { flex-wrap: wrap; }
+  .reading-settings-row > .reading-setting-select,
+  .reading-settings-row > .reading-field:not(.reading-field--paired) { grid-column: 1 / -1; }
   .reading-settings-actions > button { flex: 1 1 0; }
-  .book-reader-settings-panel { max-height: 55dvh; overflow-y: auto; }
+  .book-reader-settings-panel { max-height: 58dvh; overflow-y: auto; }
 }
 
 /* Highlighter swatches: the colour name sits on its own chip so it is never colour-only. */

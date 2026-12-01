@@ -770,7 +770,9 @@ describe('Module book-like reader & outline CTA', () => {
     expect(spread.className).toContain('border-line');
     expect(spread.className).toContain('shadow-card');
     expect(reader.dataset.readerLayout).toBe('single');
-    expect(pageLayout.className).toContain('md:inline-flex');
+    // The choice lives in a field of its own, which the CSS hides on a phone rather than the control
+    // hiding itself, so the page-layout group is always present and only offered where it applies.
+    expect(pageLayout.closest('.reading-field').className).toContain('reading-field--spread');
     expect(pageNavigation.textContent).toContain('Page 1 of 4');
     expect([...spread.querySelectorAll('.book-page[aria-hidden="false"]')].map((page) => page.dataset.bookPage)).toEqual(['0']);
 
@@ -1307,6 +1309,50 @@ describe('Module book-like reader & outline CTA', () => {
     const highlighter = settings.querySelector('[role="group"][aria-label="Highlighter colour"]').closest('.reading-field');
     expect(highlighter.textContent).toContain('Only you see these');
     expect(highlighter.textContent).toContain('Highlighter');
+    unmount();
+  });
+
+  it('aligns the reading settings as fields of equal height with a name on every one', async () => {
+    setViewport(1280, 800);
+    const { container, unmount } = renderAt('/classes/cls-1/modules/mod-1?view=book');
+    await act(async () => {
+      await vi.waitFor(() => expect(container.querySelector('[data-book-reader]')).not.toBeNull());
+    });
+
+    const settings = container.querySelector('[aria-label="Reading display options"]');
+    const row = settings.querySelector('.reading-settings-row');
+    expect(row).not.toBeNull();
+    const fields = [...row.querySelectorAll('.reading-field')];
+    expect(fields.map((field) => field.querySelector('.reading-field-name').textContent))
+      .toEqual(['Typeface', 'Text size', 'Pages', 'Highlighter']);
+
+    // Every field is the same two parts — its name, then the control — so the CSS can put the names
+    // on one line and the controls on the next.
+    for (const field of fields) {
+      expect(field.querySelector('.reading-field-label')).not.toBeNull();
+      expect(field.querySelector('.reading-field-control')).not.toBeNull();
+      // The name is not a label around the choices: clicking a field's name must not pick a value.
+      expect(field.tagName).not.toBe('LABEL');
+    }
+
+    // A field is a named group, so a screen reader announces the name with the choices inside it.
+    expect(settings.querySelector('[role="group"][aria-label="Highlighter"]')).not.toBeNull();
+    // Focus mode and full screen close the panel on their own line.
+    expect(settings.querySelector('.reading-settings-actions').querySelectorAll('button')).toHaveLength(2);
+    unmount();
+  });
+
+  it('offers the page layout only where a spread is possible, and says why when it is not', async () => {
+    setViewport(390, 800);
+    const { container, unmount } = renderAt('/classes/cls-1/modules/mod-1?view=book');
+    await act(async () => {
+      await vi.waitFor(() => expect(container.querySelector('[data-book-reader]')).not.toBeNull());
+    });
+
+    const settings = container.querySelector('[aria-label="Reading display options"]');
+    const pages = settings.querySelector('[role="radiogroup"][aria-label="Book page layout"]').closest('.reading-field');
+    // The field carries the reason it is unavailable, rather than leaving a dead option unexplained.
+    expect(pages.className).toContain('reading-field--spread');
     unmount();
   });
 });

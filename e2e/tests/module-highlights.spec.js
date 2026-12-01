@@ -107,6 +107,43 @@ test('the reading settings are a labelled panel that remembers the highlighter c
     }
     // The panel tells the reader their marks are private before they make one.
     await expect(settings).toContainText('Only you see these');
+
+    // The fields are laid out as one aligned strip: on every line, the fields are the same height,
+    // their names sit on one line, their controls on the next, and the space between them is even.
+    // A panel whose boxes each start wherever their own control allows is the thing being guarded
+    // against here.
+    const alignment = await page.evaluate(() => {
+      const panel = document.querySelector('.book-reader-settings-panel');
+      const fields = [...panel.querySelectorAll('.reading-field')]
+        .filter((field) => field.getBoundingClientRect().width > 0);
+      const rows = new Map();
+      for (const field of fields) {
+        const top = Math.round(field.getBoundingClientRect().top);
+        rows.set(top, [...(rows.get(top) ?? []), field]);
+      }
+      const problems = [];
+      for (const [top, row] of rows) {
+        if (row.length < 2) continue;
+        const heights = row.map((field) => Math.round(field.getBoundingClientRect().height));
+        const names = row.map((field) => Math.round(field.querySelector('.reading-field-label').getBoundingClientRect().top));
+        const controls = row.map((field) => Math.round(field.querySelector('.reading-field-control').getBoundingClientRect().top));
+        const spread = (values) => Math.max(...values) - Math.min(...values);
+        if (spread(heights) > 1) problems.push(`row ${top}: heights ${heights}`);
+        if (spread(names) > 1) problems.push(`row ${top}: names ${names}`);
+        if (spread(controls) > 1) problems.push(`row ${top}: controls ${controls}`);
+        const boxes = row.map((field) => field.getBoundingClientRect()).sort((a, b) => a.left - b.left);
+        const gaps = boxes.slice(1).map((box, index) => Math.round(box.left - boxes[index].right)).filter((gap) => gap > 0);
+        if (gaps.length > 1 && spread(gaps) > 1) problems.push(`row ${top}: gaps ${gaps}`);
+        for (const field of row) {
+          for (const control of field.querySelectorAll('[role="radiogroup"], .reading-colour-picker')) {
+            if (control.scrollWidth > control.clientWidth + 1) problems.push(`row ${top}: clipped control`);
+          }
+        }
+      }
+      return { problems, fields: fields.length, rows: rows.size };
+    });
+    expect(alignment.fields).toBe(4);
+    expect(alignment.problems).toEqual([]);
     await settings.getByRole('button', { name: 'Green highlighter' }).click();
     await expect(settings.getByRole('button', { name: 'Green highlighter' })).toHaveAttribute('aria-pressed', 'true');
     expect(await page.evaluate(() => JSON.parse(window.localStorage.getItem('discenda.readerPrefs')).highlightColour)).toBe('green');

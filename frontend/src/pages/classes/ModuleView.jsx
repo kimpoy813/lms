@@ -633,16 +633,21 @@ function ReaderSizeScale({ value, onChange }) {
  *
  * The label sits above its control inside a bordered field, so a setting reads as one small unit with
  * its name attached, rather than a heading that has to be matched to a control somewhere below it.
+ * Each field is two rows — a label row and a control row — and all of them stretch to the tallest
+ * control in the panel, so the labels line up with each other and so do the controls.
  */
-function SettingField({ label, hint, children, className, labelClassName }) {
+function SettingField({ label, hint, note, children, className, labelClassName }) {
   return (
-    <label className={cn('reading-field', className)}>
+    // A plain group, not a label: the field holds a group of choices, and a label around them would
+    // make a stray click on the field's name change a setting.
+    <div className={cn('reading-field', className)} role="group" aria-label={label}>
       <span className={cn('reading-field-label', labelClassName)}>
-        <span className="truncate">{label}</span>
+        <span className="reading-field-name">{label}</span>
         {hint && <span className="reading-field-hint" title={hint}>{hint}</span>}
       </span>
-      {children}
-    </label>
+      <div className="reading-field-control">{children}</div>
+      {note && <span className="reading-field-note">{note}</span>}
+    </div>
   );
 }
 
@@ -655,8 +660,8 @@ function SettingField({ label, hint, children, className, labelClassName }) {
 export function ReaderSettings({ prefs, onChange, isFullscreen, onToggleFullscreen, showBookLayout = false, showBookSpread = false, canHighlight = true }) {
   return (
     <div className="reading-settings" role="group" aria-label="Reading display options">
-      <div className="reading-settings-fields">
-        <SettingField label="Typeface">
+      <div className="reading-settings-row">
+        <SettingField label="Typeface" className="reading-field--paired">
           <Segmented
             size="sm"
             label="Typeface"
@@ -669,17 +674,21 @@ export function ReaderSettings({ prefs, onChange, isFullscreen, onToggleFullscre
           />
         </SettingField>
 
-        <SettingField label="Text size">
+        <SettingField label="Text size" className="reading-field--paired">
           <ReaderSizeScale value={prefs.size} onChange={(size) => onChange({ size })} />
         </SettingField>
 
         {/* A phone shows one page at a time whatever is stored, so the choice is only offered where a
             spread is possible. */}
         {showBookLayout && (
-          <SettingField label="Pages" className="reading-field--spread" labelClassName="justify-between">
+          <SettingField
+            label="Pages"
+            className="reading-field--spread"
+            labelClassName="justify-between"
+            note={showBookSpread ? undefined : 'Needs a landscape screen'}
+          >
             <Segmented
               size="sm"
-              className="hidden md:inline-flex md:w-auto"
               label="Book page layout"
               // While a spread is not possible, the selected option must describe what is on screen.
               // The stored preference is untouched, so the spread returns when the screen allows it.
@@ -697,16 +706,11 @@ export function ReaderSettings({ prefs, onChange, isFullscreen, onToggleFullscre
                 },
               ]}
             />
-            {!showBookSpread && <span className="reading-field-note">Needs a landscape screen</span>}
           </SettingField>
         )}
 
         {canHighlight && (
-          <SettingField
-            label="Highlighter"
-            hint="Only you see these"
-            labelClassName="justify-between"
-          >
+          <SettingField label="Highlighter" note="Only you see these">
             <div className="reading-colour-picker" role="group" aria-label="Highlighter colour">
               {HIGHLIGHT_COLORS.map((option) => (
                 <button
@@ -885,14 +889,17 @@ export default function ModuleView() {
                     <div className="book-reader-settings-panel">
                       {viewMode === 'book' && (
                         <div className="reading-setting-select">
-                          <label htmlFor={`book-chapter-jump-${mod.id}`} className="reading-setting-title">Jump to chapter</label>
+                          <label htmlFor={`book-chapter-jump-${mod.id}`} className="reading-field-label">
+                            <span className="reading-field-name">Jump to chapter</span>
+                          </label>
                           <Select
                             id={`book-chapter-jump-${mod.id}`}
+                            className="reading-select"
                             aria-label="Jump to chapter"
                             value={params.get('chapter') ?? ''}
                             onChange={(event) => setParams({ view: 'book', chapter: event.target.value })}
                           >
-                            <option value="">Choose a chapter…</option>
+                            <option value="">Start of the module</option>
                             {mod.lessons.map((chapter) => (
                               <option key={chapter.id} value={chapter.id}>
                                 Ch. {chapter.chapterNumber}: {chapter.title}
