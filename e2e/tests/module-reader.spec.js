@@ -174,9 +174,15 @@ test('two-page book spreads fill both sides, wrap tables, and keep settings out 
     await expect(page.locator(`#chapter-${chapters[8].id}`)).toHaveAttribute('aria-hidden', 'false');
     await expect.poll(() => visibleSpreadHasTextInBothPages(page)).toEqual({ left: true, right: true });
 
-    const settings = page.getByTestId('book-reader-settings');
-    await settings.locator('summary').click();
-    const settingsPanel = settings.locator('.book-reader-settings-panel');
+    // The settings button does not move when the panel opens: it keeps its place in the header and
+    // the panel grows underneath it.
+    const settingsToggle = page.getByTestId('book-reader-settings-toggle');
+    const before = await settingsToggle.boundingBox();
+    await settingsToggle.click();
+    const after = await settingsToggle.boundingBox();
+    expect(after.x).toBeCloseTo(before.x, 0);
+    expect(after.y).toBeCloseTo(before.y, 0);
+    const settingsPanel = page.getByTestId('book-reader-settings-panel');
     await expect(settingsPanel).toBeVisible();
     const settingsDoNotCoverPages = await page.evaluate(() => {
       const panel = document.querySelector('.book-reader-settings-panel').getBoundingClientRect();
@@ -226,7 +232,7 @@ test('two-page book spreads fill both sides, wrap tables, and keep settings out 
     // The chapter menu still lands the reader inside a chapter that is on screen. (Only that its
     // heading is visible is asserted: how much of a spread a chapter fills depends on the words, and
     // a wide table legitimately changes where a later chapter starts.)
-    await settings.locator('select[aria-label="Jump to chapter"]').selectOption(chapters[9].id);
+    await settingsPanel.locator('select[aria-label="Jump to chapter"]').selectOption(chapters[9].id);
     await expect(page.locator(`#chapter-${chapters[9].id}`)).toHaveAttribute('aria-hidden', 'false');
     await expect
       .poll(() => page.evaluate((id) => {
@@ -745,8 +751,10 @@ test('offers a two-page spread on landscape screens only', async ({ page }) => {
       .filter({ hasText: 'Two pages' });
     await expect(reader).toBeVisible();
 
-    // A tablet held upright: one page, and the spread choice explains why it is unavailable.
+    // A tablet held upright: one page, and the spread choice explains why it is unavailable. The
+    // choice is a reading setting, so the panel is opened the way a reader opens it.
     await page.setViewportSize({ width: 820, height: 1180 });
+    await page.getByTestId('book-reader-settings-toggle').click();
     await expect(reader).toHaveAttribute('data-reader-layout', 'single');
     await expect(spread).toHaveAttribute('data-page-count', '1');
     await expect(twoPages).toBeDisabled();

@@ -143,6 +143,21 @@ const flush = () => act(async () => {
   await new Promise((r) => setTimeout(r, 20));
 });
 
+/**
+ * Open the reading settings, the way a reader does, and return the panel.
+ * The panel is behind a button rather than an always-rendered <details>, so nothing that asserts on
+ * it can assume it is already in the document.
+ */
+async function openReadingSettings(container) {
+  const toggle = container.querySelector('[data-testid="book-reader-settings-toggle"]');
+  expect(toggle).not.toBeNull();
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  act(() => toggle.click());
+  await flush();
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  return container.querySelector('[aria-label="Reading display options"]');
+}
+
 function CurrentSearch() {
   return <output data-current-search>{useLocation().search}</output>;
 }
@@ -253,7 +268,7 @@ async function openTwoPageBook({ chapterStarts = { 'les-1': 1, 'les-2': 2 }, end
   await act(async () => {
     await vi.waitFor(() => expect(view.container.querySelector('[data-book-reader]')).not.toBeNull());
   });
-  const layout = view.container.querySelector('[role="radiogroup"][aria-label="Book page layout"]');
+  const layout = (await openReadingSettings(view.container)).querySelector('[role="radiogroup"][aria-label="Book page layout"]');
   const twoPages = [...layout.querySelectorAll('[role="radio"]')].find((button) => button.textContent.trim() === 'Two pages');
   act(() => twoPages.click());
   await flush();
@@ -365,6 +380,7 @@ describe('Module book-like reader & outline CTA', () => {
       view = renderAt('/classes/cls-1/modules/mod-1?lesson=les-1');
       await flush();
 
+      await openReadingSettings(view.container);
       let toggle = [...view.container.querySelectorAll('button')].find((button) => button.textContent.includes('Full screen'));
       expect(toggle).toBeTruthy();
       act(() => toggle.click());
@@ -399,7 +415,7 @@ describe('Module book-like reader & outline CTA', () => {
     });
     expect(container.querySelector('select[aria-label="Choose a chapter"]')).not.toBeNull();
     // The settings are a panel of labelled groups, not one row of unlabelled chips.
-    expect(container.querySelector('[aria-label="Reading display options"]').className).toContain('reading-settings');
+    expect((await openReadingSettings(container)).className).toContain('reading-settings');
     expect(container.querySelector('button[aria-label="More lesson actions"]')).not.toBeNull();
 
     const openAssignment = [...container.querySelectorAll('button')].find((button) => button.textContent.trim() === 'New assignment');
@@ -707,7 +723,7 @@ describe('Module book-like reader & outline CTA', () => {
       act(() => window.dispatchEvent(new Event('afterprint')));
       expect(flow.scrollLeft).toBe(currentScrollLeft);
 
-      const singlePage = [...view.container.querySelectorAll('[role="radiogroup"][aria-label="Book page layout"] [role="radio"]')]
+      const singlePage = [...(await openReadingSettings(view.container)).querySelectorAll('[role="radiogroup"][aria-label="Book page layout"] [role="radio"]')]
         .find((button) => button.textContent.trim() === 'Single page');
       act(() => singlePage.click());
       await flush();
@@ -764,7 +780,7 @@ describe('Module book-like reader & outline CTA', () => {
 
     const reader = container.querySelector('[data-book-reader]');
     const spread = container.querySelector('[data-testid="book-page-spread"]');
-    const pageLayout = container.querySelector('[role="radiogroup"][aria-label="Book page layout"]');
+    const pageLayout = (await openReadingSettings(container)).querySelector('[role="radiogroup"][aria-label="Book page layout"]');
     const pageNavigation = container.querySelector('nav[aria-label="Book page navigation"]');
     expect(spread.className).toContain('bg-surface');
     expect(spread.className).toContain('border-line');
@@ -884,7 +900,7 @@ describe('Module book-like reader & outline CTA', () => {
 
     const reader = container.querySelector('[data-book-reader]');
     const spread = container.querySelector('[data-testid="book-page-spread"]');
-    const pageLayout = container.querySelector('[role="radiogroup"][aria-label="Book page layout"]');
+    const pageLayout = (await openReadingSettings(container)).querySelector('[role="radiogroup"][aria-label="Book page layout"]');
     expect(reader.dataset.readerLayout).toBe('single');
     // The page-layout choice is only offered where a spread is possible, so at a phone width the
     // field itself is hidden rather than shown with a dead option.
@@ -935,7 +951,7 @@ describe('Module book-like reader & outline CTA', () => {
     expect([...spread.querySelectorAll('.book-page[aria-hidden="false"]')].map((page) => page.dataset.bookPage)).toEqual(['0']);
 
     // The saved preference is not thrown away: the choice is remembered, just not usable yet.
-    const layoutOptions = [...container.querySelectorAll('[role="radiogroup"][aria-label="Book page layout"] [role="radio"]')];
+    const layoutOptions = [...(await openReadingSettings(container)).querySelectorAll('[role="radiogroup"][aria-label="Book page layout"] [role="radio"]')];
     const twoPages = layoutOptions.find((button) => button.textContent.trim() === 'Two pages');
     const singlePage = layoutOptions.find((button) => button.textContent.trim() === 'Single page');
     expect(twoPages.disabled).toBe(true);
@@ -1101,6 +1117,7 @@ describe('Module book-like reader & outline CTA', () => {
     let reader = container.querySelector('[data-lesson-reader]');
     expect(reader.getAttribute('tabindex')).toBe('0');
     expect(container.textContent).toContain('Foundations of Modularity');
+    await openReadingSettings(container);
     const largerText = container.querySelector('button[aria-label="Larger text"]');
     act(() => largerText.click());
     await flush();
@@ -1128,6 +1145,8 @@ describe('Module book-like reader & outline CTA', () => {
 
     expect(container.querySelector('[data-reader-toolbar]')).not.toBeNull();
     expect(container.querySelector('[data-testid="book-immersive-toolbar"]')).toBeNull();
+    // Focus mode is one of the settings, so the panel is opened first.
+    await openReadingSettings(container);
     const focusButton = [...container.querySelectorAll('button')]
       .find((button) => button.textContent.trim() === 'Focus mode');
     expect(focusButton).toBeTruthy();
@@ -1143,9 +1162,12 @@ describe('Module book-like reader & outline CTA', () => {
     expect(tools.tagName).toBe('HEADER');
     expect(tools.classList.contains('book-immersive-toolbar')).toBe(true);
     expect(tools.textContent).toContain('Immersive reading');
-    expect(tools.querySelector('details[data-testid="book-reader-settings"] summary').textContent).toContain('Reading settings');
-    expect(tools.querySelector('select[aria-label="Jump to chapter"]')).not.toBeNull();
+    expect(tools.querySelector('[data-testid="book-reader-settings-toggle"]').textContent).toContain('Reading settings');
+    // Turning focus mode on carries the open settings across to the immersive header, which is where
+    // the chapter jump then lives.
+    expect(tools.querySelector('[data-testid="book-reader-settings-toggle"]').getAttribute('aria-expanded')).toBe('true');
     expect(tools.querySelector('[aria-label="Reading display options"]')).not.toBeNull();
+    expect(tools.querySelector('select[aria-label="Jump to chapter"]')).not.toBeNull();
     expect(container.querySelector('[data-book-navigation="top"]')).toBeNull();
     expect(container.querySelector('[data-book-navigation="bottom"]')).not.toBeNull();
 
@@ -1194,7 +1216,9 @@ describe('Module book-like reader & outline CTA', () => {
     expect(container.textContent).toContain('Chapter 2 of 2 · Locked');
     expect(container.textContent).toContain('Complete Chapter 1 (“Foundations of Modularity”) to unlock this chapter.');
 
-    // Toggle typography to Sans
+    // Toggle typography to Sans. Both the typeface and the text size are reading settings, so the
+    // panel is opened the way a reader opens it.
+    await openReadingSettings(container);
     const sansBtn = [...container.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Sans');
     expect(sansBtn).toBeTruthy();
     await act(async () => {
@@ -1275,6 +1299,7 @@ describe('Module book-like reader & outline CTA', () => {
       await vi.waitFor(() => expect(container.querySelector('[data-book-reader]')).not.toBeNull());
     });
 
+    await openReadingSettings(container);
     const blue = container.querySelector('button[aria-label="Blue highlighter"]');
     expect(blue).not.toBeNull();
     act(() => blue.click());
@@ -1293,7 +1318,7 @@ describe('Module book-like reader & outline CTA', () => {
       await vi.waitFor(() => expect(container.querySelector('[data-book-reader]')).not.toBeNull());
     });
 
-    const settings = container.querySelector('[aria-label="Reading display options"]');
+    const settings = await openReadingSettings(container);
     expect(settings).not.toBeNull();
     for (const title of ['Typeface', 'Text size', 'Pages', 'Highlighter']) {
       expect(settings.textContent).toContain(title);
@@ -1312,6 +1337,36 @@ describe('Module book-like reader & outline CTA', () => {
     unmount();
   });
 
+  it('opens the reading settings without moving the button that opened them', async () => {
+    setViewportWidth(1280);
+    const { container, unmount } = renderAt('/classes/cls-1/modules/mod-1?view=book');
+    await act(async () => {
+      await vi.waitFor(() => expect(container.querySelector('[data-book-reader]')).not.toBeNull());
+    });
+
+    const toggle = container.querySelector('[data-testid="book-reader-settings-toggle"]');
+    expect(toggle).not.toBeNull();
+    // The panel is a sibling of the button, not a <details> the button is inside: that is what used
+    // to drag the button out of the header and onto the panel's row when the panel was opened.
+    expect(toggle.closest('details')).toBeNull();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle.getAttribute('aria-controls')).toBeTruthy();
+    expect(container.querySelector(`#${CSS.escape(toggle.getAttribute('aria-controls'))}`)).toBeNull();
+
+    act(() => toggle.click());
+    await flush();
+
+    // The same element is still the toggle, in the same part of the toolbar, now expanded.
+    expect(container.querySelector('[data-testid="book-reader-settings-toggle"]')).toBe(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(toggle.closest('[data-reader-toolbar]')).not.toBeNull();
+    // And the panel it controls is the one that appeared.
+    const panel = container.querySelector(`#${CSS.escape(toggle.getAttribute('aria-controls'))}`);
+    expect(panel).not.toBeNull();
+    expect(panel.querySelector('[aria-label="Reading display options"]')).not.toBeNull();
+    unmount();
+  });
+
   it('aligns the reading settings as fields of equal height with a name on every one', async () => {
     setViewport(1280, 800);
     const { container, unmount } = renderAt('/classes/cls-1/modules/mod-1?view=book');
@@ -1319,7 +1374,7 @@ describe('Module book-like reader & outline CTA', () => {
       await vi.waitFor(() => expect(container.querySelector('[data-book-reader]')).not.toBeNull());
     });
 
-    const settings = container.querySelector('[aria-label="Reading display options"]');
+    const settings = await openReadingSettings(container);
     const row = settings.querySelector('.reading-settings-row');
     expect(row).not.toBeNull();
     const fields = [...row.querySelectorAll('.reading-field')];
@@ -1349,7 +1404,7 @@ describe('Module book-like reader & outline CTA', () => {
       await vi.waitFor(() => expect(container.querySelector('[data-book-reader]')).not.toBeNull());
     });
 
-    const settings = container.querySelector('[aria-label="Reading display options"]');
+    const settings = await openReadingSettings(container);
     const pages = settings.querySelector('[role="radiogroup"][aria-label="Book page layout"]').closest('.reading-field');
     // The field carries the reason it is unavailable, rather than leaving a dead option unexplained.
     expect(pages.className).toContain('reading-field--spread');

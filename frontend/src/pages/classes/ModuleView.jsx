@@ -763,6 +763,10 @@ export default function ModuleView() {
   const { moduleId } = useParams();
   const [params, setParams] = useSearchParams();
   const [prefs, updatePrefs] = useReaderPrefs();
+  // The reading settings' button stays where it is and the panel opens under it; the two are
+  // siblings rather than a <details>, so opening the panel cannot move the button.
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsPanelId = `reading-settings-${moduleId}`;
   const canShowSpread = useBookSpreadViewport();
   const readerRef = useRef(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -881,12 +885,26 @@ export default function ModuleView() {
                       { value: 'book', label: 'Read as book', icon: BookOpen },
                     ]}
                   />
-                  <details className="book-reader-settings" data-testid="book-reader-settings">
-                    <summary aria-label="Open reading settings" title="Reading settings">
-                      <Type className="size-4" aria-hidden="true" />
-                      <span>Reading settings</span>
-                    </summary>
-                    <div className="book-reader-settings-panel">
+                  <button
+                    type="button"
+                    className={cn('book-reader-settings-toggle', settingsOpen && 'is-open')}
+                    data-testid="book-reader-settings-toggle"
+                    aria-expanded={settingsOpen}
+                    aria-controls={settingsPanelId}
+                    onClick={() => setSettingsOpen((open) => !open)}
+                    title="Reading settings"
+                  >
+                    <Type className="size-4" aria-hidden="true" />
+                    <span>Reading settings</span>
+                  </button>
+                  {settingsOpen && (
+                    <div
+                      className="book-reader-settings-panel"
+                      id={settingsPanelId}
+                      data-testid="book-reader-settings-panel"
+                      aria-label="Reading settings"
+                      role="group"
+                    >
                       {viewMode === 'book' && (
                         <div className="reading-setting-select">
                           <label htmlFor={`book-chapter-jump-${mod.id}`} className="reading-field-label">
@@ -917,7 +935,7 @@ export default function ModuleView() {
                         showBookSpread={canShowSpread}
                       />
                     </div>
-                  </details>
+                  )}
                 </>
               )}
             </header>
@@ -941,23 +959,39 @@ export default function ModuleView() {
                       { value: 'book', label: 'Read as book', icon: BookOpen },
                     ]}
                   />
-                  <details className="book-reader-settings" data-testid="book-reader-settings">
-                    <summary aria-label="Open reading settings" title="Reading settings">
-                      <Type className="size-4" aria-hidden="true" />
-                      <span>Settings</span>
-                      <span className="reading-settings-summary-hint">{prefs.size === 'sm' ? 'A−' : prefs.size === 'lg' ? 'A+' : 'A'} · {prefs.font === 'serif' ? 'Serif' : 'Sans'}{prefs.focus ? ' · Focus' : ''}</span>
-                    </summary>
-                    <div className="book-reader-settings-panel">
-                      <ReaderSettings
-                        prefs={prefs}
-                        onChange={updatePrefs}
-                        isFullscreen={isFullscreen}
-                        onToggleFullscreen={toggleFullscreen}
-                        showBookLayout={viewMode === 'book'}
-                        showBookSpread={canShowSpread}
-                      />
-                    </div>
-                  </details>
+                  <button
+                    type="button"
+                    className={cn('book-reader-settings-toggle', settingsOpen && 'is-open')}
+                    data-testid="book-reader-settings-toggle"
+                    aria-expanded={settingsOpen}
+                    aria-controls={settingsPanelId}
+                    onClick={() => setSettingsOpen((open) => !open)}
+                    title="Reading settings"
+                  >
+                    <Type className="size-4" aria-hidden="true" />
+                    <span>Settings</span>
+                    <span className="reading-settings-summary-hint">{prefs.size === 'sm' ? 'A−' : prefs.size === 'lg' ? 'A+' : 'A'} · {prefs.font === 'serif' ? 'Serif' : 'Sans'}{prefs.focus ? ' · Focus' : ''}</span>
+                  </button>
+                </div>
+              )}
+              {/* The panel is a sibling of the toolbar row, so opening it adds a row under the
+                  toolbar without moving the button that opened it. */}
+              {settingsOpen && !creating && mod.lessons.length > 0 && (canManage || !mod.locked) && (
+                <div
+                  className="book-reader-settings-panel no-print"
+                  id={settingsPanelId}
+                  data-testid="book-reader-settings-panel"
+                  aria-label="Reading settings"
+                  role="group"
+                >
+                  <ReaderSettings
+                    prefs={prefs}
+                    onChange={updatePrefs}
+                    isFullscreen={isFullscreen}
+                    onToggleFullscreen={toggleFullscreen}
+                    showBookLayout={viewMode === 'book'}
+                    showBookSpread={canShowSpread}
+                  />
                 </div>
               )}
             </div>

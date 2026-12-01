@@ -89,7 +89,13 @@ test('the reading settings are a labelled panel that remembers the highlighter c
     // Start at the top, so opening the panel cannot be confused with Playwright scrolling to it.
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.waitForTimeout(300);
-    await page.getByTestId('book-reader-settings').locator('summary').click();
+    // The settings button stays put and the panel opens beneath it.
+    const settingsToggle = page.getByTestId('book-reader-settings-toggle');
+    const toggleBoxBefore = await settingsToggle.boundingBox();
+    await settingsToggle.click();
+    const toggleBoxAfter = await settingsToggle.boundingBox();
+    expect(toggleBoxAfter.x).toBeCloseTo(toggleBoxBefore.x, 0);
+    expect(toggleBoxAfter.y).toBeCloseTo(toggleBoxBefore.y, 0);
     // The panel opens in the flow, above the pages: it never covers the text being read, and it costs
     // the reader a couple of lines rather than most of the screen.
     const panelMetrics = await page.evaluate(() => {
