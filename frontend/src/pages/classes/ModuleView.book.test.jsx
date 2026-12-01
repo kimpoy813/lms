@@ -244,6 +244,33 @@ function dispatchTouch(target, type, { x, y }) {
   target.dispatchEvent(event);
 }
 
+// A reader on a laptop page: choose "Two pages" the way a reader does, so the turn below happens in
+// a spread. Returns the reader, the spread, and the ways to turn and to land the leaf.
+async function openTwoPageBook({ chapterStarts = { 'les-1': 1, 'les-2': 2 }, endStart = 3 } = {}) {
+  setViewport(1400, 900);
+  const restoreLayout = mockBookFlowLayout({ chapterStarts, endStart });
+  const view = renderAt('/classes/cls-1/modules/mod-1?view=book');
+  await act(async () => {
+    await vi.waitFor(() => expect(view.container.querySelector('[data-book-reader]')).not.toBeNull());
+  });
+  const layout = view.container.querySelector('[role="radiogroup"][aria-label="Book page layout"]');
+  const twoPages = [...layout.querySelectorAll('[role="radio"]')].find((button) => button.textContent.trim() === 'Two pages');
+  act(() => twoPages.click());
+  await flush();
+  return {
+    ...view,
+    restoreLayout,
+    spread: view.container.querySelector('[data-testid="book-page-spread"]'),
+    flow: view.container.querySelector('[data-testid="book-page-flow"]'),
+    turn: (key = 'ArrowRight') => act(() => {
+      view.container.querySelector('[data-book-reader]').dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    }),
+    land: () => act(() => {
+      view.container.querySelectorAll('.book-flip-front').forEach((face) => face.dispatchEvent(new window.Event('animationend', { bubbles: true })));
+    }),
+  };
+}
+
 describe('Module book-like reader & outline CTA', () => {
   beforeEach(() => {
     window.localStorage.clear();
@@ -968,93 +995,117 @@ describe('Module book-like reader & outline CTA', () => {
     unmount();
   });
 
-  it('turns the page by scrolling the flow, so the pages travel, and keeps no overlay over the text', async () => {
-    // The measured layout is mocked on Element.prototype, so it must always be put back: a test that
-    // throws before restoring would leave the mock in place for every test after it.
-    const restoreLayout = mockBookFlowLayout({ chapterStarts: { 'les-1': 1, 'les-2': 2 }, endStart: 3, layout: 'single' });
-    let unmount = () => {};
+  it('turns the page with a leaf of two faces, over the page it uncovers', async () => {
+    const book = await openTwoPageBook();
+    const { unmount, container, spread, flow } = book;
     try {
-      const view = renderAt('/classes/cls-1/modules/mod-1?view=book');
-      unmount = view.unmount;
-      const { container } = view;
+      expect(spread.dataset.layout).toBe('two');
+      expect(spread.dataset.turn).toBeUndefined();
+      expect(spread.dataset.turning).toBeUndefined();
+      expect(container.querySelector('.book-flip')).toBeNull();
+
+      book.turn();
+      expect(spread.dataset.turn).toBe('next');
+
+      // The turn is a leaf over the spread: the page being lifted on its front, the page it lands on
+      // on its back, and the page it uncovers laid underneath on the far side.
+      const layer = container.querySelector('[data-testid="book-page-spread"] > .book-flip');
+      expect(layer).not.toBeNull();
+      expect(layer.dataset.direction).toBe('next');
+      expect(layer.querySelector('.book-flip-front')).not.toBeNull();
+      expect(layer.querySelector('.book-flip-back')).not.toBeNull();
+      expect(layer.querySelector('.book-flip-reveal').dataset.side).toBe('right');
+      // Every side is a copy of the book's own text, so the words on the leaf are the words on the
+      // page that is being turned: the cover is still on the page being lifted.
+      expect(layer.querySelector('.book-flip-front').textContent).toContain('Learning Module');
+      expect(spread.dataset.turning).toBe('true');
+
+      // The leaf is a picture of the pages, not more book: nothing in it is announced, reachable,
+      // or a second copy of any id in the document.
+      expect(layer.getAttribute('aria-hidden')).toBe('true');
+      expect(layer.hasAttribute('inert')).toBe(true);
+      expect(layer.querySelector('[data-book-page]')).toBeNull();
+      expect(layer.querySelector('[id]')).toBeNull();
+      expect(layer.querySelectorAll('[data-testid]').length).toBe(0);
+
+      // When the leaf has landed the book itself is on the new spread, and nothing is left over it.
+      book.land();
+      expect(container.querySelector('.book-flip')).toBeNull();
+      expect(spread.dataset.turning).toBeUndefined();
+      expect(flow.getAttribute('aria-hidden')).toBeNull();
+      expect(spread.dataset.turn).toBeUndefined();
+    } finally {
+      unmount();
+      book.restoreLayout();
+    }
+  });
+
+  it('moves the book itself when there is no spread to turn a leaf in', async () => {
+    // A single page has no spread to turn a leaf in: the book moves to the next page instead.
+    setViewport(900, 700);
+    const restoreLayout = mockBookFlowLayout({ chapterStarts: { 'les-1': 1, 'les-2': 2 }, endStart: 3 });
+    const { container, unmount } = renderAt('/classes/cls-1/modules/mod-1?view=book');
+    try {
       await act(async () => {
         await vi.waitFor(() => expect(container.querySelector('[data-book-reader]')).not.toBeNull());
       });
+      const spread = container.querySelector('[data-testid="book-page-spread"]');
+      expect(spread.dataset.layout).toBe('single');
 
       const reader = container.querySelector('[data-book-reader]');
-      const spread = container.querySelector('[data-testid="book-page-spread"]');
-      expect(spread.dataset.turn).toBeUndefined();
-
+      const flow = container.querySelector('[data-testid="book-page-flow"]');
       act(() => reader.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })));
-      expect(spread.dataset.turn).toBe('next');
-      // The turn is a property of the spread, so the pages themselves move. An empty overlay sheet
-      // used to sit on top of them, which could only ever flash grey over an instant swap.
-      expect(container.querySelector('[data-testid="book-turn-sheet"]')).toBeNull();
-      expect(spread.querySelector('.book-turn-sheet')).toBeNull();
-      expect(spread.querySelector('.book-page-flow')).not.toBeNull();
-      expect(container.querySelector('#chapter-les-1')).not.toBeNull();
-
-      // The turn is a scroll of the flow: it is a column box that scrolls sideways anyway, so the
-      // pages travel without transforming the element the pagination is measured from.
-      const flowElement = container.querySelector('[data-testid="book-page-flow"]');
-      const stride = 824;
-      // Nothing has jumped: immediately after the key the flow is still on the spread it was reading,
-      // because the turn only advances on its next animation frame. That is the difference between a
-      // turn and the old instant swap, and it holds whatever the machine is doing.
-      expect(flowElement.scrollLeft).toBeLessThan(stride);
-      // It then reaches the next spread. Polled rather than slept on, so a slow runner is not a fail.
-      await act(async () => {
-        await vi.waitFor(() => expect(flowElement.scrollLeft).toBe(stride), { timeout: 5000 });
-      });
+      await flush();
+      expect(container.querySelector('.book-flip')).toBeNull();
+      expect(flow.scrollLeft).toBeGreaterThan(0);
     } finally {
       unmount();
       restoreLayout();
     }
   });
 
-  it('clears the turn when it finishes, and ignores animations ending on its children', async () => {
-    const { container, unmount } = renderAt('/classes/cls-1/modules/mod-1?view=book');
-    await act(async () => {
-      await vi.waitFor(() => expect(container.querySelector('[data-book-reader]')).not.toBeNull());
-    });
+  it('keeps the turn while it plays and clears it when the leaf lands', async () => {
+    const book = await openTwoPageBook();
+    const { unmount, container, spread } = book;
+    try {
+      book.turn();
+      expect(spread.dataset.turn).toBe('next');
 
-    const reader = container.querySelector('[data-book-reader]');
-    const spread = container.querySelector('[data-testid="book-page-spread"]');
-    const propsOf = (element) => element[Object.keys(element).find((key) => key.startsWith('__reactProps'))];
+      // A shadow animation ending on a child of the layer is not the leaf landing: the turn runs on.
+      const layer = container.querySelector('.book-flip');
+      act(() => layer.querySelector('.book-flip-reveal').dispatchEvent(new window.Event('animationend', { bubbles: true })));
+      expect(spread.dataset.turn).toBe('next');
+      expect(container.querySelector('.book-flip')).not.toBeNull();
 
-    act(() => reader.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })));
-    expect(spread.dataset.turn).toBe('next');
-
-    // A child's animation ending must not cancel a turn that is still running.
-    const flow = container.querySelector('.book-page-flow');
-    act(() => propsOf(spread).onAnimationEnd({ target: flow, currentTarget: spread }));
-    expect(spread.dataset.turn).toBe('next');
-
-    // The turn's own animation ending does.
-    act(() => propsOf(spread).onAnimationEnd({ target: spread, currentTarget: spread }));
-    expect(spread.dataset.turn).toBeUndefined();
-    unmount();
+      // The leaf's own face finishing the turn does end it.
+      book.land();
+      expect(spread.dataset.turn).toBeUndefined();
+      expect(container.querySelector('.book-flip')).toBeNull();
+    } finally {
+      unmount();
+      book.restoreLayout();
+    }
   });
 
   it('turns the page again when the reader goes two pages in the same direction', async () => {
-    const { container, unmount } = renderAt('/classes/cls-1/modules/mod-1?view=book');
-    await act(async () => {
-      await vi.waitFor(() => expect(container.querySelector('[data-book-reader]')).not.toBeNull());
-    });
+    const book = await openTwoPageBook({ chapterStarts: { 'les-1': 1, 'les-2': 6 }, endStart: 9 });
+    const { unmount, container, spread } = book;
+    try {
+      book.turn();
+      expect(container.querySelector('.book-flip')).not.toBeNull();
+      book.land();
+      expect(spread.dataset.turn).toBeUndefined();
 
-    const reader = container.querySelector('[data-book-reader]');
-    const spread = container.querySelector('[data-testid="book-page-spread"]');
-    const propsOf = (element) => element[Object.keys(element).find((key) => key.startsWith('__reactProps'))];
-    const key = (name) => act(() => reader.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true })));
-
-    key('ArrowRight');
-    act(() => propsOf(spread).onAnimationEnd({ target: spread, currentTarget: spread }));
-    expect(spread.dataset.turn).toBeUndefined();
-
-    // The same direction again must play the turn again, not sit still because nothing "changed".
-    key('ArrowRight');
-    expect(spread.dataset.turn).toBe('next');
-    unmount();
+      // The same direction again must play the turn again, not sit still because nothing "changed".
+      book.turn();
+      expect(spread.dataset.turn).toBe('next');
+      const secondLeaf = container.querySelector('.book-flip');
+      expect(secondLeaf).not.toBeNull();
+      expect(secondLeaf.dataset.direction).toBe('next');
+    } finally {
+      unmount();
+      book.restoreLayout();
+    }
   });
 
   it('turns a page once on a trackpad gesture without scrolling the page underneath', async () => {

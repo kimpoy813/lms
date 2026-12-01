@@ -397,57 +397,149 @@
   }
   .book-page-spread[data-layout="two"][data-page-count="1"]::before,
   .book-page-spread[data-layout="two"][data-page-count="1"]::after { display: none; }
-  /* Turning a page. The pages themselves travel: the flow scrolls from the spread being left to the
-     spread being read, eased over ~420ms by ModuleView, and the new spread brightens as it settles.
-     The travel is that scroll and nothing else. The flow is a horizontally scrolling column box, and
-     the pagination is measured from it: transforming this element makes the reader measure a page
-     mid-turn and re-lay the whole book out, and an overlay large enough to cover a page cannot show
-     the page being left, because React has already swapped the content by the time it paints. */
+  /* Turning a page.
+     A book's page turn lifts one leaf and lays it over on the other side. The reader draws the book
+     as a single scrolling column box, so the turn cannot be that scroll — sliding the words is not
+     turning paper. Instead ModuleView copies the pages the turn needs (bookFlip.js) into a leaf with
+     two faces, laid exactly over the spread:
+        front — the page being lifted, on the side the turn moves toward;
+        back  — the page it lands on, on the other side (mirrored, as a leaf's back is);
+        the   page uncovered underneath, on the remaining side.
+     Everything below is transform and opacity only, so a laptop composites the turn away from the
+     main thread, and the flow the pagination is measured from is never touched. Reduce Motion gets
+     no turn at all: the book simply arrives on the new spread. */
+  .book-flip {
+    position: absolute;
+    z-index: 5;
+    pointer-events: none;
+    /* Shallow enough that the turning edge foreshortens like paper, deep enough that the page never
+       flies out at the reader. */
+    perspective: 1800px;
+    perspective-origin: 50% 50%;
+    -webkit-perspective-origin: 50% 50%;
+  }
+  .book-flip-page {
+    position: absolute;
+    top: 0;
+    overflow: hidden;
+    background: var(--surface);
+  }
+  /* The copy of the book's flow is a window: only the page it is scrolled to shows. */
+  .book-flip-page > .book-flip-flow {
+    position: absolute;
+    top: 0;
+    overflow: hidden;
+    -webkit-column-count: 2;
+    column-count: 2;
+  }
+  /* The two sides of the turning sheet. Each is a flat page-sized plane hinged at the fold and turned
+     over the whole turn: the side facing the reader rotates away and hides exactly when it passes the
+     fold (90°), and the other side — which is already turned over — takes its place at that same
+     moment. Switching at the fold is what one sheet of paper does; it also keeps each side a flat
+     plane, so the turn is two flat transforms and one perspective, which any renderer can draw. */
+  .book-flip-face {
+    position: absolute;
+    transform-style: flat;
+    will-change: transform;
+    /* A sheet of paper has one side: as soon as a face has turned past the fold, the reader is
+       looking at its back, and the back is not drawn. The other face is exactly there by then. */
+    -webkit-backface-visibility: hidden;
+    backface-visibility: hidden;
+  }
+  /* Each side of the sheet is hinged at the fold, which is its own inner edge: the right-hand page
+     turns about its left edge and the left-hand page about its right edge. Both sides therefore turn
+     about the same line in the spread, which is what keeps them one sheet. */
+  .book-flip-face[data-side="right"] { transform-origin: 0% 50%; }
+  .book-flip-face[data-side="left"] { transform-origin: 100% 50%; }
   @media (prefers-reduced-motion: no-preference) {
-    .book-page-spread[data-turn] .book-page-flow {
-      animation: book-turn-in-next 420ms cubic-bezier(0.22, 0.66, 0.2, 1) both;
+    .book-flip-front {
+      animation: book-flip-turn-front var(--book-flip-ms, 680ms) cubic-bezier(0.42, 0.02, 0.28, 1) both;
     }
-    .book-page-spread[data-turn="previous"] .book-page-flow {
-      animation-name: book-turn-in-previous;
+    .book-flip-back {
+      animation: book-flip-turn-back var(--book-flip-ms, 680ms) cubic-bezier(0.42, 0.02, 0.28, 1) both;
     }
   }
-  /* The incoming spread starts a little dim, as if it were still coming out of the fold, and reaches
-     full brightness as it lands. Only opacity and a small filter animate: no layout, no crash of
-     compositing layers on a laptop. */
-  @keyframes book-turn-in-next {
-    0% { opacity: 0.45; filter: brightness(0.94); }
-    100% { opacity: 1; filter: none; }
+  /* 90° is exactly half way through the rotation: past it, the front face's back is toward the reader
+     and the back face's front is, so the hand-over happens at the fold without either being told.
+     Going on, the right-hand sheet lifts and comes down on the left; going back, the left-hand sheet
+     lifts and comes down on the right — so each direction turns the way its own side of the book does. */
+  @keyframes book-flip-turn-front {
+    0% { transform: rotateY(0deg); }
+    100% { transform: rotateY(-180deg); }
   }
-  @keyframes book-turn-in-previous {
-    0% { opacity: 0.45; filter: brightness(0.94); }
-    100% { opacity: 1; filter: none; }
+  @keyframes book-flip-turn-back {
+    0% { transform: rotateY(-180deg); }
+    100% { transform: rotateY(0deg); }
   }
-  /* A soft shadow at the fold, on its own layer so the measured flow is untouched. */
-  .book-page-spread[data-turn]::after {
+  .book-flip[data-direction="previous"] .book-flip-front {
+    animation-name: book-flip-turn-front-previous;
+  }
+  .book-flip[data-direction="previous"] .book-flip-back {
+    animation-name: book-flip-turn-back-previous;
+  }
+  @keyframes book-flip-turn-front-previous {
+    0% { transform: rotateY(0deg); }
+    100% { transform: rotateY(180deg); }
+  }
+  @keyframes book-flip-turn-back-previous {
+    0% { transform: rotateY(180deg); }
+    100% { transform: rotateY(0deg); }
+  }
+  /* The shading that makes a moving sheet of paper read as paper. A turning page darkens toward the
+     fold as it lifts — the light falls away from it — and the page it uncovers is darkest under the
+     sheet and brightens as the sheet leaves it. Both are a gradient inside the page's own window, so
+     nothing is drawn outside a page and nothing has to be measured. */
+  .book-flip-reveal::after,
+  .book-flip-front::after,
+  .book-flip-back::after {
     content: "";
     position: absolute;
-    z-index: 4;
-    inset-block: 0;
-    width: 26%;
+    inset: 0;
     pointer-events: none;
-    background: linear-gradient(90deg, rgb(60 68 92 / 0.18), rgb(60 68 92 / 0));
-    animation: book-turn-shadow 420ms cubic-bezier(0.22, 0.66, 0.2, 1) both;
+    opacity: 0;
   }
-  .book-page-spread[data-turn="previous"]::after {
-    right: 0;
-    background: linear-gradient(270deg, rgb(60 68 92 / 0.18), rgb(60 68 92 / 0));
+  .book-flip-front::after {
+    background: linear-gradient(90deg, rgb(30 36 52 / 0.30), rgb(30 36 52 / 0) 62%);
   }
-  .book-page-spread[data-turn="next"]::after {
-    left: 0;
+  .book-flip-back::after {
+    background: linear-gradient(270deg, rgb(30 36 52 / 0.26), rgb(30 36 52 / 0) 62%);
   }
-  @keyframes book-turn-shadow {
+  .book-flip-reveal::after {
+    background: linear-gradient(90deg, rgb(30 36 52 / 0.30), rgb(30 36 52 / 0) 55%);
+  }
+  .book-flip[data-direction="previous"] .book-flip-reveal::after {
+    background: linear-gradient(270deg, rgb(30 36 52 / 0.30), rgb(30 36 52 / 0) 55%);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    /* The lifted page takes the shading as it comes upright, and keeps it as it goes over. */
+    .book-flip-front::after { animation: book-flip-front-shade var(--book-flip-ms, 680ms) cubic-bezier(0.42, 0.02, 0.28, 1) both; }
+    .book-flip-back::after { animation: book-flip-back-shade var(--book-flip-ms, 680ms) cubic-bezier(0.42, 0.02, 0.28, 1) both; }
+    .book-flip-reveal::after { animation: book-flip-reveal-shade var(--book-flip-ms, 680ms) cubic-bezier(0.42, 0.02, 0.28, 1) both; }
+  }
+  @keyframes book-flip-front-shade {
     0% { opacity: 0; }
-    20% { opacity: 1; }
+    45% { opacity: 1; }
+    100% { opacity: 0.7; }
+  }
+  @keyframes book-flip-back-shade {
+    0% { opacity: 1; }
+    55% { opacity: 0.55; }
     100% { opacity: 0; }
   }
+  @keyframes book-flip-reveal-shade {
+    0% { opacity: 0; }
+    45% { opacity: 1; }
+    100% { opacity: 0; }
+  }
+
   @media (prefers-reduced-motion: reduce) {
-    .book-page-spread[data-turn] .book-page-flow { animation: none !important; }
-    .book-page-spread[data-turn]::after { animation: none !important; opacity: 0 !important; }
+    .book-flip { display: none !important; }
+  }
+
+  /* Turning a page. The turn itself is a leaf laid over the spread by ModuleView (bookFlip.js) and
+     styled below; the spread shown under it is the old one, held still until the leaf lands. */
+  @media (prefers-reduced-motion: reduce) {
+    .book-flip { display: none !important; }
   }
 }
 
