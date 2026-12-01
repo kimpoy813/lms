@@ -606,9 +606,9 @@ test('keeps both pages of a spread filled at a fractional reader width', async (
 
 // Two thin columns are hard to read on a tablet held upright, so the spread is offered on landscape
 // screens only: a laptop, or a tablet turned sideways.
-// Turning a page must look like a page turning: the page itself moves, over several frames, and the
-// trackpad gesture that triggers it must not scroll the window underneath.
-test('turns the page with real movement and never scrolls the page underneath', async ({ page }) => {
+// Turning a page shows the next spread of the book: the flow moves to it, nothing is laid over the
+// pages, and the trackpad gesture that triggers it must not scroll the window underneath.
+test('turns the page and never scrolls the window underneath', async ({ page }) => {
   test.setTimeout(120_000);
   await signIn(page, 'student');
 
@@ -629,64 +629,24 @@ test('turns the page with real movement and never scrolls the page underneath', 
     const spread = page.getByTestId('book-page-spread');
     await expect(reader).toBeVisible();
     await expect(spread).toHaveAttribute('data-page-count', '2');
-    await expect(spread).not.toHaveAttribute('data-turn', /.*/);
 
     const scrollBefore = await page.evaluate(() => window.scrollY);
-    const readTurn = () => page.evaluate(() => {
-      const spread = document.querySelector('[data-testid="book-page-spread"]');
-      const layer = spread.querySelector('.book-flip');
-      const front = layer?.querySelector('.book-flip-front');
-      const back = layer?.querySelector('.book-flip-back');
-      const angle = (element) => {
-        if (!element) return null;
-        const matrix = new DOMMatrixReadOnly(getComputedStyle(element).transform);
-        // The Y rotation of the face, in degrees: 0 is flat on the spread.
-        return Number((Math.atan2(matrix.m13, matrix.m11) * 180 / Math.PI).toFixed(1));
-      };
-      return {
-        turn: spread.dataset.turn ?? null,
-        turning: spread.dataset.turning ?? null,
-        layer: Boolean(layer),
-        frontVisible: front ? getComputedStyle(front).visibility : null,
-        backVisible: back ? getComputedStyle(back).visibility : null,
-        frontAngle: angle(front),
-        backAngle: angle(back),
-        // The page on the leaf is a copy of the book's own words.
-        frontText: (front?.textContent ?? '').trim().slice(0, 80),
-        revealText: (layer?.querySelector('.book-flip-reveal')?.textContent ?? '').trim().slice(0, 80),
-        scrollLeft: document.querySelector('[data-testid="book-page-flow"]').scrollLeft,
-      };
-    });
-    const landing = (await readTurn()).scrollLeft;
+    const readFlow = () => page.evaluate(() => ({
+      scrollLeft: document.querySelector('[data-testid="book-page-flow"]').scrollLeft,
+      // Nothing is drawn over the pages: the spread is the book itself, where it has been moved to.
+      // (`.book-flip` and the turn sheet were the removed turn layers: they must not come back.)
+      overlay: document.querySelectorAll('.book-flip, [data-testid="book-turn-sheet"]').length,
+    }));
+    const landing = (await readFlow()).scrollLeft;
 
-    // The turn is a leaf laid over the spread, not the words sliding sideways: the page being lifted
-    // is on its front, the page it lands on is on its back, and the page it uncovers is underneath.
+    // A move of the spread takes the book to the spread it is going to.
     await page.evaluate(() => document.querySelector('[data-book-reader]')
       .dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })));
-    await expect.poll(async () => (await readTurn()).layer, { timeout: 2000 }).toBe(true);
-    const turning = await readTurn();
-    expect(turning.turn).toBe('next');
-    expect(turning.turning).toBe('true');
-    expect(turning.frontText.length).toBeGreaterThan(20);
-    expect(turning.revealText.length).toBeGreaterThan(20);
-    // The book itself has not moved yet: it moves when the leaf has landed.
-    expect(turning.scrollLeft).toBe(landing);
-
-    // The leaf is seen part-way through: the page comes upright before it goes over. (A software-
-    // rendered browser paints a handful of frames where a laptop paints thirty, so the mid-turn
-    // angle is polled rather than counted.)
-    await expect.poll(async () => {
-      const now = await readTurn();
-      return now.layer && now.frontVisible === 'visible' && Math.abs(now.frontAngle ?? 0) > 8;
-    }, { timeout: 3000 }).toBe(true);
-
-    // It lands: the two sides have swapped, the book has moved to the new spread, and the leaf is
-    // gone from the page. The hand-over is at the fold, so only one side is ever on show.
-    await expect.poll(async () => (await readTurn()).layer, { timeout: 6000 }).toBe(false);
-    const landed = await readTurn();
-    expect(landed.turn).toBeNull();
-    expect(landed.turning).toBeNull();
-    expect(landed.scrollLeft).toBeGreaterThan(landing);
+    await expect.poll(async () => (await readFlow()).scrollLeft, { timeout: 4000 }).toBeGreaterThan(landing);
+    const landed = await readFlow();
+    expect(landed.overlay).toBe(0);
+    // The spread it landed on is a spread of real pages, with both halves filled.
+    await expect.poll(() => visibleSpreadHasTextInBothPages(page)).toEqual({ left: true, right: true });
 
     // And it never went backwards on the way: the reader used to follow a URL that had not caught up,
     // which jumped forward, snapped back and jumped forward again — a twitch.
@@ -705,14 +665,14 @@ test('turns the page with real movement and never scrolls the page underneath', 
       });
       return samples.filter((value, index) => index > 0 && value < samples[index - 1] - 2).length + (samples[0] < from ? 1 : 0);
     }, landed.scrollLeft);
-    expect(backwards, 'the turn must not jump backwards').toBe(0);
+    expect(backwards, 'turning the page must not jump backwards').toBe(0);
 
-    // Nothing is left lying over the pages once the turn is over.
-    await expect(page.locator('.book-flip')).toHaveCount(0);
+    // Nothing is laid over the pages, at any point.
+    await expect(page.locator('.book-flip, [data-testid="book-turn-sheet"]')).toHaveCount(0);
     // The window did not scroll under the turn.
     expect(Math.abs((await page.evaluate(() => window.scrollY)) - scrollBefore)).toBeLessThan(4);
 
-    // Trackpad gesture: refused at the source, so the window cannot scroll while the page turns.
+    // Trackpad gesture: refused at the source, so the window cannot scroll while a page turns.
     const nav = page.getByRole('navigation', { name: 'Book page navigation' }).first();
     const label = () => nav.textContent();
     // Read the label only once it has stopped changing, so a comparison cannot be made against a
