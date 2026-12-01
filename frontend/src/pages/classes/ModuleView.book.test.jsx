@@ -244,8 +244,8 @@ function dispatchTouch(target, type, { x, y }) {
   target.dispatchEvent(event);
 }
 
-// A reader on a laptop page: choose "Two pages" the way a reader does, so the turn below happens in
-// a spread. Returns the reader, the spread, and the ways to turn and to land the leaf.
+// A reader on a laptop page: choose "Two pages" the way a reader does, so a move of the book happens
+// in a spread. Returns the reader, the spread, and the way to move a page.
 async function openTwoPageBook({ chapterStarts = { 'les-1': 1, 'les-2': 2 }, endStart = 3 } = {}) {
   setViewport(1400, 900);
   const restoreLayout = mockBookFlowLayout({ chapterStarts, endStart });
@@ -264,9 +264,6 @@ async function openTwoPageBook({ chapterStarts = { 'les-1': 1, 'les-2': 2 }, end
     flow: view.container.querySelector('[data-testid="book-page-flow"]'),
     turn: (key = 'ArrowRight') => act(() => {
       view.container.querySelector('[data-book-reader]').dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
-    }),
-    land: () => act(() => {
-      view.container.querySelectorAll('.book-flip-front').forEach((face) => face.dispatchEvent(new window.Event('animationend', { bubbles: true })));
     }),
   };
 }
@@ -536,7 +533,11 @@ describe('Module book-like reader & outline CTA', () => {
     let view;
     try {
       view = renderAt('/classes/cls-1/modules/mod-1?view=book');
-      await flush();
+      // Wait for the chapter to be drawn, rather than assuming one flush is enough on a slower
+      // machine; the break it is checked for is set once the reader has measured the flow.
+      await act(async () => {
+        await vi.waitFor(() => expect(view.container.querySelector('#chapter-les-2')).not.toBeNull());
+      });
 
       expect(view.container.querySelector('#chapter-les-2').style.breakBefore).toBe('column');
     } finally {
@@ -564,7 +565,11 @@ describe('Module book-like reader & outline CTA', () => {
     let view;
     try {
       view = renderAt('/classes/cls-1/modules/mod-1?view=book');
-      await flush();
+      // Wait for the chapter to be drawn, rather than assuming one flush is enough on a slower
+      // machine; the break it is checked for is set once the reader has measured the flow.
+      await act(async () => {
+        await vi.waitFor(() => expect(view.container.querySelector('#chapter-les-2')).not.toBeNull());
+      });
 
       expect(view.container.querySelector('#chapter-les-2').style.breakBefore).toBe('column');
     } finally {
@@ -592,7 +597,11 @@ describe('Module book-like reader & outline CTA', () => {
     let view;
     try {
       view = renderAt('/classes/cls-1/modules/mod-1?view=book');
-      await flush();
+      // Wait for the chapter to be drawn, rather than assuming one flush is enough on a slower
+      // machine; the break it is checked for is set once the reader has measured the flow.
+      await act(async () => {
+        await vi.waitFor(() => expect(view.container.querySelector('#chapter-les-2')).not.toBeNull());
+      });
 
       expect(view.container.querySelector('#chapter-les-2').style.breakBefore).toBe('auto');
     } finally {
@@ -620,7 +629,11 @@ describe('Module book-like reader & outline CTA', () => {
     let view;
     try {
       view = renderAt('/classes/cls-1/modules/mod-1?view=book');
-      await flush();
+      // Wait for the chapter to be drawn, rather than assuming one flush is enough on a slower
+      // machine; the break it is checked for is set once the reader has measured the flow.
+      await act(async () => {
+        await vi.waitFor(() => expect(view.container.querySelector('#chapter-les-2')).not.toBeNull());
+      });
 
       expect(view.container.querySelector('#chapter-les-2').style.breakBefore).toBe('column');
     } finally {
@@ -648,7 +661,11 @@ describe('Module book-like reader & outline CTA', () => {
     let view;
     try {
       view = renderAt('/classes/cls-1/modules/mod-1?view=book');
-      await flush();
+      // Wait for the chapter to be drawn, rather than assuming one flush is enough on a slower
+      // machine; the break it is checked for is set once the reader has measured the flow.
+      await act(async () => {
+        await vi.waitFor(() => expect(view.container.querySelector('#chapter-les-2')).not.toBeNull());
+      });
 
       expect(view.container.querySelector('#chapter-les-2').style.breakBefore).toBe('auto');
     } finally {
@@ -779,15 +796,12 @@ describe('Module book-like reader & outline CTA', () => {
     expect(pageNavigation.querySelector('[aria-label="Next page"]').disabled).toBe(true);
     expect(pageNavigation.querySelector('[aria-label="Previous page"]').disabled).toBe(false);
     expect(container.querySelector('[data-current-search]').textContent).toContain('chapter=les-2');
-    // The spread itself plays the turn: the page arrives from the direction of travel.
-    expect(spread.dataset.turn).toBe('next');
     visiblePages = [...spread.querySelectorAll('.book-page[aria-hidden="false"]')];
     expect(visiblePages.map((page) => page.dataset.bookPage)).toEqual(['2', '3']);
 
     act(() => pageNavigation.querySelector('[aria-label="Previous page"]').click());
     await flush();
     expect(pageNavigation.textContent).toContain('Pages 1–2 of 4');
-    expect(spread.dataset.turn).toBe('previous');
 
     const singlePage = [...pageLayout.querySelectorAll('[role="radio"]')].find((button) => button.textContent.trim() === 'Single page');
     act(() => singlePage.click());
@@ -1002,53 +1016,34 @@ describe('Module book-like reader & outline CTA', () => {
     unmount();
   });
 
-  it('turns the page with a leaf of two faces, over the page it uncovers', async () => {
+  it('moves the book to the next spread without anything laid over the pages', async () => {
     const book = await openTwoPageBook();
     const { unmount, container, spread, flow } = book;
     try {
       expect(spread.dataset.layout).toBe('two');
-      expect(spread.dataset.turn).toBeUndefined();
-      expect(spread.dataset.turning).toBeUndefined();
-      expect(container.querySelector('.book-flip')).toBeNull();
+      expect(flow.scrollLeft).toBe(0);
 
       book.turn();
-      expect(spread.dataset.turn).toBe('next');
+      await flush();
 
-      // The turn is a leaf over the spread: the page being lifted on its front, the page it lands on
-      // on its back, and the page it uncovers laid underneath on the far side.
-      const layer = container.querySelector('[data-testid="book-page-spread"] > .book-flip');
-      expect(layer).not.toBeNull();
-      expect(layer.dataset.direction).toBe('next');
-      expect(layer.querySelector('.book-flip-front')).not.toBeNull();
-      expect(layer.querySelector('.book-flip-back')).not.toBeNull();
-      expect(layer.querySelector('.book-flip-reveal').dataset.side).toBe('right');
-      // Every side is a copy of the book's own text, so the words on the leaf are the words on the
-      // page that is being turned: the cover is still on the page being lifted.
-      expect(layer.querySelector('.book-flip-front').textContent).toContain('Learning Module');
-      expect(spread.dataset.turning).toBe('true');
-
-      // The leaf is a picture of the pages, not more book: nothing in it is announced, reachable,
-      // or a second copy of any id in the document.
-      expect(layer.getAttribute('aria-hidden')).toBe('true');
-      expect(layer.hasAttribute('inert')).toBe(true);
-      expect(layer.querySelector('[data-book-page]')).toBeNull();
-      expect(layer.querySelector('[id]')).toBeNull();
-      expect(layer.querySelectorAll('[data-testid]').length).toBe(0);
-
-      // When the leaf has landed the book itself is on the new spread, and nothing is left over it.
-      book.land();
+      // A page is a place in the book's own flow: the spread is shown by moving the flow, and
+      // nothing is drawn over it. (`.book-flip` was the removed flip layer: it must not come back.)
+      expect(flow.scrollLeft).toBe(816);
       expect(container.querySelector('.book-flip')).toBeNull();
-      expect(spread.dataset.turning).toBeUndefined();
-      expect(flow.getAttribute('aria-hidden')).toBeNull();
-      expect(spread.dataset.turn).toBeUndefined();
+      const pages = container.querySelector('[data-testid="book-page-spread"]').querySelectorAll('.book-page[aria-hidden="false"]');
+      expect(pages.length).toBeGreaterThan(0);
+
+      book.turn('ArrowLeft');
+      await flush();
+      expect(flow.scrollLeft).toBe(0);
     } finally {
       unmount();
       book.restoreLayout();
     }
   });
 
-  it('moves the book itself when there is no spread to turn a leaf in', async () => {
-    // A single page has no spread to turn a leaf in: the book moves to the next page instead.
+  it('moves the book by one page when there is no spread', async () => {
+    // A single page is one scroll either way: the book moves to the next page.
     setViewport(900, 700);
     const restoreLayout = mockBookFlowLayout({ chapterStarts: { 'les-1': 1, 'les-2': 2 }, endStart: 3 });
     const { container, unmount } = renderAt('/classes/cls-1/modules/mod-1?view=book');
@@ -1063,55 +1058,11 @@ describe('Module book-like reader & outline CTA', () => {
       const flow = container.querySelector('[data-testid="book-page-flow"]');
       act(() => reader.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })));
       await flush();
-      expect(container.querySelector('.book-flip')).toBeNull();
       expect(flow.scrollLeft).toBeGreaterThan(0);
+      expect(container.querySelector('.book-flip')).toBeNull();
     } finally {
       unmount();
       restoreLayout();
-    }
-  });
-
-  it('keeps the turn while it plays and clears it when the leaf lands', async () => {
-    const book = await openTwoPageBook();
-    const { unmount, container, spread } = book;
-    try {
-      book.turn();
-      expect(spread.dataset.turn).toBe('next');
-
-      // A shadow animation ending on a child of the layer is not the leaf landing: the turn runs on.
-      const layer = container.querySelector('.book-flip');
-      act(() => layer.querySelector('.book-flip-reveal').dispatchEvent(new window.Event('animationend', { bubbles: true })));
-      expect(spread.dataset.turn).toBe('next');
-      expect(container.querySelector('.book-flip')).not.toBeNull();
-
-      // The leaf's own face finishing the turn does end it.
-      book.land();
-      expect(spread.dataset.turn).toBeUndefined();
-      expect(container.querySelector('.book-flip')).toBeNull();
-    } finally {
-      unmount();
-      book.restoreLayout();
-    }
-  });
-
-  it('turns the page again when the reader goes two pages in the same direction', async () => {
-    const book = await openTwoPageBook({ chapterStarts: { 'les-1': 1, 'les-2': 6 }, endStart: 9 });
-    const { unmount, container, spread } = book;
-    try {
-      book.turn();
-      expect(container.querySelector('.book-flip')).not.toBeNull();
-      book.land();
-      expect(spread.dataset.turn).toBeUndefined();
-
-      // The same direction again must play the turn again, not sit still because nothing "changed".
-      book.turn();
-      expect(spread.dataset.turn).toBe('next');
-      const secondLeaf = container.querySelector('.book-flip');
-      expect(secondLeaf).not.toBeNull();
-      expect(secondLeaf.dataset.direction).toBe('next');
-    } finally {
-      unmount();
-      book.restoreLayout();
     }
   });
 
