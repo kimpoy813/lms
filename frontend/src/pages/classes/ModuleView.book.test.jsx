@@ -1300,8 +1300,11 @@ describe('Module book-like reader & outline CTA', () => {
     expect(settings.querySelector('[role="group"][aria-label="Highlighter colour"]')).not.toBeNull();
     expect(settings.querySelector('[role="radiogroup"][aria-label="Book page layout"]')).not.toBeNull();
     expect([...settings.querySelectorAll('button[aria-pressed]')].some((button) => button.getAttribute('aria-label') === 'Yellow highlighter')).toBe(true);
-    // A student is told plainly that their highlights are their own business.
-    expect(settings.textContent).toContain('Private: only you see the words you highlight and your notes.');
+    // A student is told plainly that their highlights are their own business, in one line beside the
+    // colour choices rather than a paragraph under them.
+    const highlighter = settings.querySelector('[role="group"][aria-label="Highlighter colour"]').closest('.reading-setting-group');
+    expect(highlighter.textContent).toContain('Only you see these');
+    expect(highlighter.textContent).toContain('Highlighter');
     unmount();
   });
 });

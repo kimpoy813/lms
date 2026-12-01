@@ -629,14 +629,14 @@ function ReaderSizeScale({ value, onChange }) {
 }
 
 /** One titled group of related settings inside the reading settings panel. */
-function SettingGroup({ icon: Icon, title, hint, children, className }) {
+function SettingGroup({ icon: Icon, title, hint, children, className, compact = false }) {
   return (
-    <section className={cn('reading-setting-group', className)}>
+    <section className={cn('reading-setting-group', compact && 'reading-setting-group--compact', className)}>
       <div className="reading-setting-heading">
         <span className="reading-setting-icon"><Icon className="size-3.5" aria-hidden="true" /></span>
         <div className="min-w-0">
           <p className="reading-setting-title">{title}</p>
-          {hint && <p className="reading-setting-hint">{hint}</p>}
+          {hint && <p className="reading-setting-hint" title={compact ? hint : undefined}>{hint}</p>}
         </div>
       </div>
       <div className="reading-setting-body">{children}</div>
@@ -699,7 +699,13 @@ export function ReaderSettings({ prefs, onChange, isFullscreen, onToggleFullscre
         )}
 
         {canHighlight && (
-          <SettingGroup icon={Highlighter} title="Highlighter" hint="Marks you keep for yourself">
+          <SettingGroup
+            icon={Highlighter}
+            title="Highlighter"
+            hint="Only you see these"
+            // Saying it once, on the group, keeps it reachable without a paragraph of its own.
+            compact
+          >
             <div className="reading-colour-picker" role="group" aria-label="Highlighter colour">
               {HIGHLIGHT_COLORS.map((option) => (
                 <button
@@ -716,10 +722,6 @@ export function ReaderSettings({ prefs, onChange, isFullscreen, onToggleFullscre
                 </button>
               ))}
             </div>
-            <p className="reading-setting-hint mt-1.5 flex items-start gap-1">
-              <Lock className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
-              Private: only you see the words you highlight and your notes. Not your teacher, not other students.
-            </p>
           </SettingGroup>
         )}
       </div>
