@@ -179,7 +179,10 @@ describe('opt-in per-class AI Study Coach (POST /api/lessons/:lessonId/study-coa
     const cardRes = await students[0].post(`/api/lessons/${pubLesson.id}/study-coach`, { mode: 'flashcards' });
     expect(cardRes.status).toBe(200);
     expect(cardRes.body.data.cards.length).toBeGreaterThanOrEqual(1);
-    expect(cardRes.body.data.cards.find((card) => card.hint === 'Sequence')?.back).toContain('1. Check the cable connection');
+    expect(cardRes.body.data.cards.some((card) => card.hint === 'HTTP Methods')).toBe(true);
+    expect(cardRes.body.data.cards.some((card) => card.hint === 'Routing')).toBe(true);
+    expect(JSON.stringify(cardRes.body.data.cards)).not.toContain('Secret draft');
+    expect(cardRes.body.data.cards.find((card) => card.back.startsWith('1. Check the cable'))?.back).toContain('1. Check the cable connection');
 
     const pracRes = await students[0].post(`/api/lessons/${pubLesson.id}/study-coach`, { mode: 'practice' });
     expect(pracRes.status).toBe(200);

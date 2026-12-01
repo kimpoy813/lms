@@ -308,6 +308,43 @@ describe('Module book-like reader & outline CTA', () => {
     document.body.innerHTML = '';
   });
 
+  it.each([
+    ['chapter', 'les-1', true, false],
+    ['chapter', 'les-2', true, true],
+    ['chapter', 'les-2', false, false],
+    ['book', 'les-1', true, false],
+    ['book', 'end', true, true],
+    ['book', 'end', false, false],
+  ])('shows module coach only at the end: %s / %s / completed=%s', async (viewMode, position, completed, visible) => {
+    const lessons = mockModuleSummary.lessons.map((lesson) => ({ ...lesson, completed, locked: false }));
+    const summary = { ...mockModuleSummary, lessons };
+    const book = { ...mockModuleBook, aiStudyCoachEnabled: true,
+      chapters: mockModuleBook.chapters.map((chapter) => ({ ...chapter, completed, locked: false })),
+    };
+    const originalGet = mockGet.getMockImplementation();
+    mockGet.mockImplementation(async (url) => {
+      if (url === '/modules/mod-1') return summary;
+      if (url === '/modules/mod-1/book') return book;
+      if (url === '/lessons/les-1' || url === '/lessons/les-2') return {
+        ...(url.endsWith('les-1') ? mockLesson1 : mockLesson2),
+        aiStudyCoachEnabled: true, studyCoachReady: completed, completed,
+      };
+      return originalGet(url);
+    });
+    const query = viewMode === 'book' ? `view=book&${position === 'end' ? 'end=1' : `chapter=${position}`}` : `lesson=${position}`;
+    const view = renderAt(`/classes/cls-1/modules/mod-1?${query}`);
+    try {
+      await flush();
+      await flush();
+      const coach = view.container.querySelector('[aria-label="Module Study Coach"]');
+      expect(Boolean(coach)).toBe(visible);
+      if (coach && viewMode === 'chapter') {
+        const navigation = view.container.querySelector('[aria-label="Chapter navigation"]');
+        expect(navigation.compareDocumentPosition(coach) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      }
+    } finally { view.unmount(); }
+  });
+
   it('offers a direct "Read as book" action on the modules list with chapter duration', async () => {
     const { container, unmount } = renderAt('/classes/cls-1/modules');
     await flush();
