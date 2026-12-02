@@ -345,6 +345,43 @@ describe('Module book-like reader & outline CTA', () => {
     } finally { view.unmount(); }
   });
 
+  it('lets Study Coach gestures pass through without turning the immersive book', async () => {
+    window.localStorage.setItem('discenda.readerPrefs', JSON.stringify({ font: 'serif', size: 'md', focus: true, layout: 'single' }));
+    const originalGet = mockGet.getMockImplementation();
+    mockGet.mockImplementation(async (url) => {
+      if (url === '/modules/mod-1/book') return { ...mockModuleBook, aiStudyCoachEnabled: true,
+        chapters: mockModuleBook.chapters.map((chapter) => ({ ...chapter, completed: true, locked: false })),
+      };
+      return originalGet(url);
+    });
+    const view = renderAt('/classes/cls-1/modules/mod-1?view=book&end=1');
+    try {
+      await flush();
+      await flush();
+      const coach = view.container.querySelector('[data-study-coach]');
+      expect(coach).not.toBeNull();
+      expect(view.container.querySelector('[data-reader-immersive="true"]')).not.toBeNull();
+      const search = view.container.querySelector('[data-current-search]').textContent;
+      const open = [...coach.querySelectorAll('button')].find((button) => button.textContent === 'Review this module');
+      await act(async () => open.click());
+      for (const deltaY of [160, -160]) {
+        const wheel = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY });
+        act(() => coach.dispatchEvent(wheel));
+        expect(wheel.defaultPrevented).toBe(false);
+      }
+      const horizontal = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaX: -120 });
+      act(() => coach.dispatchEvent(horizontal));
+      expect(horizontal.defaultPrevented).toBe(false);
+      act(() => coach.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })));
+      act(() => {
+        dispatchTouch(coach, 'touchstart', { x: 100, y: 150 });
+        dispatchTouch(coach, 'touchend', { x: 240, y: 155 });
+      });
+      await flush();
+      expect(view.container.querySelector('[data-current-search]').textContent).toBe(search);
+    } finally { view.unmount(); }
+  });
+
   it('offers a direct "Read as book" action on the modules list with chapter duration', async () => {
     const { container, unmount } = renderAt('/classes/cls-1/modules');
     await flush();
