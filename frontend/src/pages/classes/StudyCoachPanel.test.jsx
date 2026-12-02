@@ -118,3 +118,13 @@ it('renders chapter takeaways and learning goals in the module review', async ()
   expect(container.textContent).toContain('Routers connect networks.');
   expect(container.textContent).toContain('A network device.');
 });
+
+it('provides a keyboard-focusable scroll region isolated from book page turns', async () => {
+  await mount();
+  const coach = container.querySelector('[data-study-coach]');
+  expect(coach.tabIndex).toBe(0);
+  expect(coach.hasAttribute('data-no-page-turn')).toBe(true);
+  expect(coach.getAttribute('aria-label')).toBe('Module Study Coach');
+  await click('Review this module');
+  expect(coach.hasAttribute('data-no-page-turn')).toBe(true);
+});

@@ -509,6 +509,22 @@ html.quiz-guard, html.quiz-guard body { overscroll-behavior-y: contain; }
   max-height: none;
   flex: 1 1 0;
 }
+/* The immersive reader locks document scrolling. Give the coach its own
+   bounded scroll region instead of letting expanded study content be clipped. */
+[data-module-reader][data-reader-immersive="true"] [data-study-coach] {
+  flex: 0 1 auto;
+  min-height: 8rem;
+  max-height: 60vh;
+  max-height: 60dvh;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
+  touch-action: pan-y;
+}
+/* A short viewport or expanded reading settings must not hide the coach. */
+[data-module-reader][data-reader-immersive="true"] [data-book-content]:has([data-study-coach]) {
+  overflow-y: auto;
+}
 .book-immersive-toolbar {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;

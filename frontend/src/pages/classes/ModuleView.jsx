@@ -2521,7 +2521,7 @@ export function StudyCoachPanel({ lessonId, lessonTitle, canManage, enabledForSt
   const explain = data.explain;
 
   return (
-    <section className="no-print mt-8 rounded-2xl border border-brand/25 bg-brand-soft/35 p-4" aria-label="Module Study Coach">
+    <section data-study-coach data-no-page-turn tabIndex={0} className="no-print mt-8 rounded-2xl border border-brand/25 bg-brand-soft/35 p-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand" aria-label="Module Study Coach">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <p className="flex items-center gap-2 text-sm font-semibold text-ink">
