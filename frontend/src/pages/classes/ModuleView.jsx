@@ -429,7 +429,7 @@ function useReadingHighlights({ cls }) {
     queryClient.invalidateQueries({ queryKey: ['highlights'] });
   }, [cls.id, queryClient]);
 
-  const add = useAction(({ lessonId, quote, context }) => api.post('/highlights', { lessonId, quote, context }), {
+  const add = useAction(({ lessonId, quote, context, colour }) => api.post('/highlights', { lessonId, quote, context, colour }), {
     success: 'Highlighted.',
     onSuccess: refresh,
   });
@@ -454,6 +454,7 @@ function useReadingHighlights({ cls }) {
     actions: {
       onHighlight: (lessonId) => ({ quote, context, colour: selected }) => add.mutate({ lessonId, quote, context, colour: selected }),
       onNote: ({ id, note, colour: next }) => noteDialog.current?.({ id, note, colour: next }),
+      onRecolour: ({ id, note, colour }) => edit.mutate({ id, note, colour }),
       onRemove: (id) => remove.mutate(id),
     },
   };
@@ -545,7 +546,7 @@ function ModuleNoteDialog({ cls, onOpen }) {
  * Lesson text with its highlights painted in, and a "Highlight" action when the reader selects words.
  * The marks live inside the rendered text, so printing and the book's page columns see them too.
  */
-function HighlightableText({ html, className, highlights, colour, canHighlight = true, onHighlight, onNote, onRemove, empty, lessonTitle }) {
+function HighlightableText({ html, className, highlights, colour, canHighlight = true, onHighlight, onNote, onRecolour, onRemove, empty, lessonTitle }) {
   // A state ref, not a plain one: the marks are drawn only once the lesson text is really in the page.
   const [rootEl, setRootEl] = useState(null);
   const [painted, setPainted] = useState([]);
@@ -574,6 +575,7 @@ function HighlightableText({ html, className, highlights, colour, canHighlight =
           canHighlight={canHighlight}
           onHighlight={onHighlight}
           onNote={onNote}
+          onRecolour={onRecolour}
           onRemove={onRemove}
           onPainted={reportPainted}
           enabled={Boolean(html?.trim())}
@@ -619,6 +621,7 @@ function ChapterHighlighting({ cls, lessonId, highlights, prefs, canHighlight = 
         canHighlight,
         onHighlight: store.actions.onHighlight(lessonId),
         onNote: store.actions.onNote,
+        onRecolour: store.actions.onRecolour,
         onRemove: store.actions.onRemove,
       })}
       {!onAskForNote && <HighlightNoteDialog dialogRef={store.noteDialogRef} mutation={store.noteMutation} />}
@@ -1948,7 +1951,7 @@ function BookReader({ modSummary, prefs, immersive = false, canShowSpread: sprea
                         </header>
 
                         <ChapterHighlighting cls={cls} lessonId={ch.id} highlights={ch.highlights} prefs={prefs} canHighlight={visiblePage} onAskForNote={registerNoteOpener}>
-                          {({ highlights: chapterHighlights, colour, canHighlight, onHighlight, onNote, onRemove }) => (
+                          {({ highlights: chapterHighlights, colour, canHighlight, onHighlight, onNote, onRecolour, onRemove }) => (
                             <HighlightableText
                               html={ch.contentHtml}
                               className={bookTextClasses(prefs)}
@@ -1957,6 +1960,7 @@ function BookReader({ modSummary, prefs, immersive = false, canShowSpread: sprea
                               canHighlight={canHighlight}
                               onHighlight={onHighlight}
                               onNote={onNote}
+                              onRecolour={onRecolour}
                               onRemove={onRemove}
                               lessonTitle={ch.title}
                               empty={<p className="text-sm text-faint">{canManage ? 'This chapter has no content yet. Choose Edit to write it.' : 'This chapter has no content yet.'}</p>}
@@ -2269,7 +2273,7 @@ function Lesson({ mod, lessonId, prefs = DEFAULT_READER_PREFS }) {
               </header>
 
               <ChapterHighlighting cls={cls} lessonId={lessonId} highlights={lesson.highlights} prefs={prefs}>
-                {({ highlights: lessonHighlights, colour, canHighlight, onHighlight, onNote, onRemove }) => (
+                {({ highlights: lessonHighlights, colour, canHighlight, onHighlight, onNote, onRecolour, onRemove }) => (
                   <HighlightableText
                     html={lesson.contentHtml}
                     className={bookTextClasses(prefs)}
@@ -2278,6 +2282,7 @@ function Lesson({ mod, lessonId, prefs = DEFAULT_READER_PREFS }) {
                     canHighlight={canHighlight}
                     onHighlight={onHighlight}
                     onNote={onNote}
+                    onRecolour={onRecolour}
                     onRemove={onRemove}
                     lessonTitle={lesson.title}
                     empty={<p className="text-sm text-faint">{canManage ? 'This lesson has no content yet. Choose Edit to write it.' : 'This lesson has no content yet.'}</p>}

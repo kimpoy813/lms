@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { api } from '../../lib/api.js';
 import Modules from './Modules.jsx';
 import ModuleView, { bookPageIndexForLocation, canReadAsBook, canShowBookSpread, initialBookLocation, makeBookPageMap, tableFitsItsColumn } from './ModuleView.jsx';
 
@@ -1374,6 +1375,36 @@ describe('Module book-like reader & outline CTA', () => {
     expect(mockPost).toHaveBeenCalledWith('/lessons/les-1/complete');
 
     unmount();
+  });
+
+  it.each(['green', 'blue', 'pink'])('persists %s when highlighting selected text and recolouring a mark', async (colour) => {
+    window.localStorage.setItem('discenda.readerPrefs', JSON.stringify({ highlightColour: colour }));
+    const view = renderAt('/classes/cls-1/modules/mod-1?lesson=les-1');
+    const originalRect = Range.prototype.getBoundingClientRect;
+    Range.prototype.getBoundingClientRect = () => ({ top: 100, left: 100, bottom: 120, width: 120, height: 20 });
+    try {
+      await flush();
+      const text = view.container.querySelector('.rich-book h3').firstChild;
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      const selection = window.getSelection();
+      selection.removeAllRanges(); selection.addRange(range);
+      act(() => document.dispatchEvent(new Event('pointerup')));
+      await flush();
+      const save = [...view.container.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Highlight');
+      expect(save).toBeTruthy();
+      await act(async () => save.click());
+      expect(mockPost).toHaveBeenCalledWith('/highlights', expect.objectContaining({ lessonId: 'les-1', colour }));
+      const mark = view.container.querySelector('mark[data-reading-highlight="hl-1"]');
+      await act(async () => mark.click());
+      const swatch = view.container.querySelector(`[data-testid="highlight-toolbar"] button[data-colour="${colour}"]`);
+      await act(async () => swatch.click());
+      expect(api.patch).toHaveBeenCalledWith('/highlights/hl-1', expect.objectContaining({ colour, note: 'Remember this for the quiz' }));
+    } finally {
+      window.getSelection().removeAllRanges();
+      Range.prototype.getBoundingClientRect = originalRect;
+      view.unmount();
+    }
   });
 
   it('paints a saved highlight in the lesson text and offers to remove it', async () => {

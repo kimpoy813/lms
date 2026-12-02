@@ -1,7 +1,7 @@
 // The component kit every page is built from. Keeping it in one file makes the visual language
 // (spacing, radii, colours, focus behaviour) easy to keep consistent.
 import clsx from 'clsx';
-import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Info, Loader2, Search, X, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Eye, EyeOff, Info, Loader2, Search, X, XCircle } from 'lucide-react';
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router';
@@ -102,6 +102,19 @@ function useFieldProps(props) {
 
 export function Input({ className, ...props }) {
   return <input {...props} className={control(className, 'h-10')} {...useFieldProps(props)} />;
+}
+export function PasswordInput({ className, disabled, ...props }) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <div className="relative">
+      <Input {...props} disabled={disabled} type={visible ? 'text' : 'password'} className={cn('pr-12', className)} />
+      <button type="button" disabled={disabled} onClick={() => setVisible((value) => !value)}
+        aria-label={visible ? 'Hide password' : 'Show password'} aria-pressed={visible}
+        className="absolute right-1 top-1 grid size-8 place-items-center rounded-md text-soft hover:bg-raised focus-visible:outline-2 focus-visible:outline-brand disabled:opacity-50">
+        {visible ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
+      </button>
+    </div>
+  );
 }
 export function Textarea({ className, rows = 4, ...props }) {
   return <textarea rows={rows} {...props} className={control(cn('py-2.5 leading-relaxed', className))} {...useFieldProps(props)} />;
