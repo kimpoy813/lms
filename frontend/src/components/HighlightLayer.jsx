@@ -83,6 +83,7 @@ export default function HighlightLayer({
   enabled = true,
   onHighlight,
   onNote,
+  onRecolour,
   onRemove,
   onPainted,
 }) {
@@ -246,7 +247,10 @@ export default function HighlightLayer({
             data-colour={option.value}
             aria-label={option.label}
             aria-pressed={toolbar.colour === option.value}
-            onClick={() => setToolbar((current) => ({ ...current, colour: option.value }))}
+            onClick={() => {
+              setToolbar((current) => ({ ...current, colour: option.value }));
+              onRecolour?.({ id: toolbar.id, note: toolbar.note, colour: option.value });
+            }}
           />
         ))}
       </div>

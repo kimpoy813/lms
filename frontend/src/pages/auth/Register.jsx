@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { CheckCircle2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { Alert, Button, Checkbox, Field, Input, PageLoader, Segmented, useForm } from '../../components/ui.jsx';
+import { Alert, Button, Checkbox, Field, Input, PasswordInput, PageLoader, Segmented, useForm } from '../../components/ui.jsx';
 import { api } from '../../lib/api.js';
 import AuthLayout, { PasswordHints } from './AuthLayout.jsx';
 
@@ -69,7 +69,7 @@ export default function Register() {
           <Field label="Student number" error={form.errors.studentNumber} hint="As printed on your school ID."><Input required autoCapitalize="characters" {...form.bind('studentNumber')} placeholder="2026-00123" /></Field>
         )}
         <Field label="E-mail address" error={form.errors.email}><Input type="email" autoComplete="email" inputMode="email" autoCapitalize="none" required {...form.bind('email')} /></Field>
-        <Field label="Password" error={form.errors.password} hint={<PasswordHints />}><Input type="password" autoComplete="new-password" required {...form.bind('password')} /></Field>
+        <Field label="Password" error={form.errors.password} hint={<PasswordHints />}><PasswordInput autoComplete="new-password" required {...form.bind('password')} /></Field>
         <div>
           <Checkbox
             checked={form.values.acceptPrivacyNotice}

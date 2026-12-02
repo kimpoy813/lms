@@ -1,7 +1,7 @@
 // Choose a password from an e-mailed link: either a password reset or a new-account invitation.
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
-import { Alert, Button, Field, Input } from '../../components/ui.jsx';
+import { Alert, Button, Field, PasswordInput } from '../../components/ui.jsx';
 import { api } from '../../lib/api.js';
 import AuthLayout, { PasswordHints } from './AuthLayout.jsx';
 
@@ -45,8 +45,8 @@ export default function SetPassword({ mode }) {
             {!invite && <Link to="/forgot-password" className="font-semibold text-brand hover:underline">Request a new link</Link>}
           </Alert>
         )}
-        <Field label="New password" error={errors.password} hint={<PasswordHints />}><Input type="password" autoComplete="new-password" required value={password} onChange={(e) => setPassword(e.target.value)} autoFocus /></Field>
-        <Field label="Repeat the password" error={errors.confirm}><Input type="password" autoComplete="new-password" required value={confirm} onChange={(e) => setConfirm(e.target.value)} /></Field>
+        <Field label="New password" error={errors.password} hint={<PasswordHints />}><PasswordInput autoComplete="new-password" required value={password} onChange={(e) => setPassword(e.target.value)} autoFocus /></Field>
+        <Field label="Repeat the password" error={errors.confirm}><PasswordInput autoComplete="new-password" required value={confirm} onChange={(e) => setConfirm(e.target.value)} /></Field>
         <Button type="submit" size="lg" className="w-full" loading={busy} disabled={!password || !confirm}>{invite ? 'Save and continue' : 'Change password'}</Button>
       </form>
     </AuthLayout>

@@ -3,7 +3,7 @@ import { KeyRound } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router';
 import { useAuth } from '../../auth/AuthContext.jsx';
-import { Alert, Button, Field, Input } from '../../components/ui.jsx';
+import { Alert, Button, Field, PasswordInput } from '../../components/ui.jsx';
 import { toast } from '../../components/toast.jsx';
 import { api } from '../../lib/api.js';
 import AuthLayout, { PasswordHints } from './AuthLayout.jsx';
@@ -41,9 +41,9 @@ export default function ChangePassword() {
     <AuthLayout title="Choose your own password" subtitle={`Hello ${user.firstName}. You signed in with a temporary password — replace it to continue.`} footer={<button type="button" onClick={() => logout().then(() => navigate('/login'))} className="font-semibold text-brand hover:underline">Sign out</button>}>
       <form onSubmit={submit} className="space-y-4" noValidate>
         {errors.form && <Alert tone="bad">{errors.form}</Alert>}
-        <Field label="Temporary password" error={errors.currentPassword}><Input type="password" autoComplete="current-password" required value={values.currentPassword} onChange={set('currentPassword')} autoFocus /></Field>
-        <Field label="New password" error={errors.newPassword} hint={<PasswordHints />}><Input type="password" autoComplete="new-password" required value={values.newPassword} onChange={set('newPassword')} /></Field>
-        <Field label="Repeat the new password" error={errors.confirm}><Input type="password" autoComplete="new-password" required value={values.confirm} onChange={set('confirm')} /></Field>
+        <Field label="Temporary password" error={errors.currentPassword}><PasswordInput autoComplete="current-password" required value={values.currentPassword} onChange={set('currentPassword')} autoFocus /></Field>
+        <Field label="New password" error={errors.newPassword} hint={<PasswordHints />}><PasswordInput autoComplete="new-password" required value={values.newPassword} onChange={set('newPassword')} /></Field>
+        <Field label="Repeat the new password" error={errors.confirm}><PasswordInput autoComplete="new-password" required value={values.confirm} onChange={set('confirm')} /></Field>
         <Button type="submit" size="lg" icon={KeyRound} className="w-full" loading={busy}>Save password</Button>
       </form>
     </AuthLayout>
