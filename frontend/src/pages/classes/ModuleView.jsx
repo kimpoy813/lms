@@ -2075,7 +2075,7 @@ function BookReader({ modSummary, prefs, immersive = false, canShowSpread: sprea
                 onNext={() => flipPage(Math.min(lastPage, navigationPageIndex + pageStep))}
                 position="bottom"
               />
-              {isPageVisible(endPageIndex) && (book.aiStudyCoachEnabled || canManage) && chapters.length > 0 && (canManage || chapters.every((ch) => ch.completed && !ch.locked)) && (
+              {isPageVisible(endPageIndex) && chapters.length > 0 && (canManage || chapters.every((ch) => ch.completed && !ch.locked)) && (
                 <StudyCoachPanel key={book.id} lessonId={chapters[0].id} lessonTitle={book.title} canManage={canManage} enabledForStudents={book.aiStudyCoachEnabled} />
               )}
               <ModuleNoteDialog cls={cls} onOpen={registerNoteOpener} />
@@ -2323,7 +2323,7 @@ function Lesson({ mod, lessonId, prefs = DEFAULT_READER_PREFS }) {
             <p id={`lesson-page-turn-help-${lessonId}`} className="order-last basis-full text-center text-xs text-faint">Swipe left or right, use a horizontal trackpad gesture, focus the reader and press ← / →, or use the lesson buttons.</p>
           </nav>
 
-          {!lesson.next && (lesson.aiStudyCoachEnabled || canManage) && (canManage || lesson.studyCoachReady) && (
+          {!lesson.next && (canManage || lesson.studyCoachReady) && (
             <StudyCoachPanel key={lesson.moduleId} lessonId={lesson.id} lessonTitle={lesson.moduleTitle} canManage={canManage} enabledForStudents={lesson.aiStudyCoachEnabled} />
           )}
 
@@ -2490,6 +2490,15 @@ export function StudyCoachPanel({ lessonId, lessonTitle, canManage, enabledForSt
   const [flipped, setFlipped] = useState(false);
   const [answers, setAnswers] = useState({});
   const [checked, setChecked] = useState(false);
+
+  if (!canManage && !enabledForStudents) {
+    return (
+      <section data-study-coach data-no-page-turn tabIndex={0} aria-label="Module Study Coach" className="no-print mt-8 rounded-2xl border border-line bg-surface p-4">
+        <h2 className="flex items-center gap-2 font-semibold text-ink"><Sparkles className="size-4 text-brand" aria-hidden="true" />Study Coach</h2>
+        <p className="mt-2 text-sm text-soft">You have completed this module. Ask your teacher to enable Study Coach in Class Settings to unlock module takeaways, flashcards, and practice questions.</p>
+      </section>
+    );
+  }
 
   const loadMode = async (mode, extra = {}) => {
     setTab(mode);

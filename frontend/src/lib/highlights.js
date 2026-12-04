@@ -43,7 +43,11 @@ export function collectTextNodes(root) {
   while ((node = walker.nextNode())) {
     // The end of a block reads as a space, so a quote never runs two paragraphs together and every
     // offset in `text` maps to one place in the page.
-    if (nodes.length) text += ' ';
+    if (nodes.length) {
+      const previous = nodes[nodes.length - 1].node.parentElement?.closest('p,div,li,h1,h2,h3,h4,h5,h6,tr,blockquote,pre');
+      const current = node.parentElement?.closest('p,div,li,h1,h2,h3,h4,h5,h6,tr,blockquote,pre');
+      if (previous !== current) text += ' ';
+    }
     nodes.push({ node, start: text.length, end: text.length + node.textContent.length });
     text += node.textContent;
   }
@@ -162,13 +166,28 @@ export function rangesForHighlights(nodes, text, highlights) {
 
 /** The words around a selection, used to place a quote that appears more than once. */
 export function selectionContext(container, range) {
-  const { text } = collectTextNodes(container);
-  const full = range.toString().replace(/\s+/g, ' ');
-  const flat = text.replace(/\s+/g, ' ');
-  const quote = normaliseText(range.toString());
-  const at = flat.indexOf(quote);
-  if (at < 0) return '';
-  const before = flat.slice(Math.max(0, at - CONTEXT_LENGTH), at);
-  const after = flat.slice(at + quote.length, at + quote.length + CONTEXT_LENGTH);
-  return normaliseText(`${before}${full}${after}`).slice(0, 500);
+  const { text, nodes } = collectTextNodes(container);
+  // Anchor context to the actual DOM selection, never the first matching phrase.
+  let start = null;
+  let end = null;
+  for (const entry of nodes) {
+    if (!range.intersectsNode(entry.node)) continue;
+    const localStart = range.startContainer === entry.node ? range.startOffset : 0;
+    const localEnd = range.endContainer === entry.node ? range.endOffset : entry.node.length;
+    if (localEnd <= localStart) continue;
+    if (start === null) start = entry.start + localStart;
+    end = entry.start + localEnd;
+  }
+  if (start === null || end === null) return '';
+  // Budget around long selections too: the stored quote remains intact in context.
+  const quote = normaliseText(text.slice(start, end));
+  const budget = Math.max(0, Math.min(CONTEXT_LENGTH, Math.floor((500 - quote.length) / 2)));
+  let before = text.slice(Math.max(0, start - budget), start);
+  let after = text.slice(end, end + budget);
+  // Context's quote must identify this occurrence, not a preceding identical word.
+  const previous = before.lastIndexOf(quote);
+  if (previous >= 0) before = before.slice(previous + quote.length);
+  const next = after.indexOf(quote);
+  if (next >= 0) after = after.slice(0, next);
+  return normaliseText(`${before}${quote}${after}`);
 }

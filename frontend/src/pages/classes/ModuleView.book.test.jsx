@@ -316,10 +316,12 @@ describe('Module book-like reader & outline CTA', () => {
     ['book', 'les-1', true, false],
     ['book', 'end', true, true],
     ['book', 'end', false, false],
-  ])('shows module coach only at the end: %s / %s / completed=%s', async (viewMode, position, completed, visible) => {
+    ['chapter', 'les-2', true, true, false],
+    ['book', 'end', true, true, false],
+  ])('shows module coach only at the end: %s / %s / completed=%s', async (viewMode, position, completed, visible, enabled = true) => {
     const lessons = mockModuleSummary.lessons.map((lesson) => ({ ...lesson, completed, locked: false }));
     const summary = { ...mockModuleSummary, lessons };
-    const book = { ...mockModuleBook, aiStudyCoachEnabled: true,
+    const book = { ...mockModuleBook, aiStudyCoachEnabled: enabled,
       chapters: mockModuleBook.chapters.map((chapter) => ({ ...chapter, completed, locked: false })),
     };
     const originalGet = mockGet.getMockImplementation();
@@ -328,7 +330,7 @@ describe('Module book-like reader & outline CTA', () => {
       if (url === '/modules/mod-1/book') return book;
       if (url === '/lessons/les-1' || url === '/lessons/les-2') return {
         ...(url.endsWith('les-1') ? mockLesson1 : mockLesson2),
-        aiStudyCoachEnabled: true, studyCoachReady: completed, completed,
+        aiStudyCoachEnabled: enabled, studyCoachReady: completed, completed,
       };
       return originalGet(url);
     });
@@ -339,6 +341,7 @@ describe('Module book-like reader & outline CTA', () => {
       await flush();
       const coach = view.container.querySelector('[aria-label="Module Study Coach"]');
       expect(Boolean(coach)).toBe(visible);
+      if (visible && !enabled) expect(coach.textContent).toContain('Ask your teacher to enable');
       if (coach && viewMode === 'chapter') {
         const navigation = view.container.querySelector('[aria-label="Chapter navigation"]');
         expect(navigation.compareDocumentPosition(coach) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { collectTextNodes, findQuoteRange, rangesForHighlights, normaliseText } from './highlights.js';
+import { collectTextNodes, findQuoteRange, rangesForHighlights, normaliseText, selectionContext } from './highlights.js';
 
 function build(html) {
   const root = document.createElement('div');
@@ -43,6 +43,36 @@ describe('highlight anchoring', () => {
     expect(ranges[0].overlapping).toBe(true);
     // Both marks are still accounted for, so neither is reported as missing from the text.
     expect(ranges[0].ids).toEqual(['1', '2']);
+  });
+
+  it('anchors the second occurrence to the actual selection', () => {
+    const root = build('<p>First idea belongs here. Another idea belongs there.</p>');
+    const node = root.querySelector('p').firstChild;
+    const range = document.createRange();
+    const at = node.textContent.lastIndexOf('idea');
+    range.setStart(node, at); range.setEnd(node, at + 4);
+    const context = selectionContext(root, range);
+    const { text, nodes } = collectTextNodes(root);
+    expect(findQuoteRange(nodes, text, { quote: 'idea', context }).start).toBe(at);
+  });
+  it('does not insert spaces inside words split by formatting', () => {
+    const root = build('<p>Inter<strong>net</strong>work connections.</p>');
+    const { text, nodes } = collectTextNodes(root);
+    expect(text).toBe('Internetwork connections.');
+    expect(findQuoteRange(nodes, text, { quote: 'Internetwork' })).not.toBeNull();
+  });
+
+  it('keeps an exact selection across inline formatting and repeated phrases', () => {
+    const root = build('<p>First related logic example.</p><p>Second <strong>related</strong> logic example.</p>');
+    const startNode = root.querySelector('strong').firstChild;
+    const endNode = root.querySelectorAll('p')[1].lastChild;
+    const selection = document.createRange();
+    selection.setStart(startNode, 0); selection.setEnd(endNode, 6);
+    const context = selectionContext(root, selection);
+    const { text, nodes } = collectTextNodes(root);
+    const anchor = findQuoteRange(nodes, text, { quote: normaliseText(selection.toString()), context });
+    expect(text.slice(anchor.start, anchor.end)).toBe('related logic');
+    expect(anchor.start).toBe(text.lastIndexOf('related logic'));
   });
 
   it('normalises whitespace', () => {
