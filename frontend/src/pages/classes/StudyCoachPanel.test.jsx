@@ -128,3 +128,12 @@ it('provides a keyboard-focusable scroll region isolated from book page turns', 
   await click('Review this module');
   expect(coach.hasAttribute('data-no-page-turn')).toBe(true);
 });
+
+it('shows students how to access Study Coach when their teacher has disabled it', async () => {
+  await mount();
+  await act(async () => root.render(<MemoryRouter><StudyCoachPanel lessonId="lesson-1" lessonTitle="Networking" enabledForStudents={false} /></MemoryRouter>));
+  expect(container.querySelector('[aria-label="Module Study Coach"]')).not.toBeNull();
+  expect(container.textContent).toContain('Ask your teacher to enable');
+  expect(container.textContent).not.toContain('Teacher preview');
+  expect(api.post).not.toHaveBeenCalled();
+});
