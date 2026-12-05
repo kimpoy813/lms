@@ -326,6 +326,8 @@ describe('grading and returning', () => {
     const a = await create(teacher, cls, { rubricId: rubric.body.data.id, points: 100 });
     expect(a.body.data.points).toBe(30); // an assignment is worth what its rubric is worth
     const id = a.body.data.id;
+    const submissionsPage = await teacher.get(`/api/assignments/${id}/submissions`);
+    expect(submissionsPage.body.data.assignment.rubric.criteria.map((criterion) => criterion.id)).toEqual([content.id, grammar.id]);
     await submit(students[0], id);
     expect((await grade(teacher, id, students[0], { rubricScores: { [content.id]: { points: 21 }, [grammar.id]: { points: 5 } } })).status).toBe(422);
     expect((await grade(teacher, id, students[0], { rubricScores: { [content.id]: { points: 18 } } })).status).toBe(422);

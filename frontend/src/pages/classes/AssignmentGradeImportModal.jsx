@@ -6,8 +6,8 @@ import { api } from '../../lib/api.js';
 import { formatScore, plural } from '../../lib/format.js';
 import { gradeImportTemplate, parseGradeImport } from './assignmentGradeImport.js';
 
-function downloadTemplate(students) {
-  const blob = new Blob([`\ufeff${gradeImportTemplate(students)}`], { type: 'text/csv;charset=utf-8' });
+function downloadTemplate(students, rubric) {
+  const blob = new Blob([`\ufeff${gradeImportTemplate(students, rubric)}`], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
@@ -33,7 +33,8 @@ export default function AssignmentGradeImportModal({ assignment, students, inval
   const [isImporting, setIsImporting] = useState(false);
   const [progress, setProgress] = useState(null);
   const [finished, setFinished] = useState(false);
-  const parsed = useMemo(() => csv ? parseGradeImport(csv, students, assignment.points) : { rows: [], errors: [] }, [csv, students, assignment.points]);
+  const rubric = assignment.rubric ?? null;
+  const parsed = useMemo(() => csv ? parseGradeImport(csv, students, assignment.points, rubric) : { rows: [], errors: [] }, [csv, students, assignment.points, rubric]);
 
   const chooseFile = async (event) => {
     const file = event.target.files?.[0];
@@ -62,7 +63,7 @@ export default function AssignmentGradeImportModal({ assignment, students, inval
     for (const row of parsed.rows) {
       try {
         await api.put(`/assignments/${assignment.id}/submissions/${row.studentId}/grade`, {
-          score: row.score,
+          ...(row.rubricScores ? { rubricScores: row.rubricScores } : { score: row.score }),
           ...(row.feedback ? { feedback: plainFeedbackHtml(row.feedback) } : {}),
           return: false,
         });
@@ -94,16 +95,16 @@ export default function AssignmentGradeImportModal({ assignment, students, inval
       description={`Upload a CSV of scores for “${assignment.title}” (out of ${formatScore(assignment.points)}).`} footer={footer}>
       <div className="space-y-4">
         <Alert tone="info">
-          Download the template, give it and the answer files to your AI, and ask it to fill in the score column while keeping each student ID unchanged. Then upload its CSV here. Scores are checked first and saved as private grades; review them before returning them to students. Use only AI services your school approves—the template includes student names and may include student numbers.
+          Download the template, give it and the answer files to your AI, and ask it to fill in the score fields while keeping each student ID and column header unchanged. {rubric ? 'Fill every rubric criterion column; the assignment total is calculated automatically.' : 'Fill the score column.'} Then upload its CSV here. Scores are checked first and saved as private grades; review them before returning them to students. Use only AI services your school approves—the template includes student names and may include student numbers.
         </Alert>
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="secondary" size="sm" icon={Download} onClick={() => downloadTemplate(students)}>Download CSV template</Button>
+          <Button variant="secondary" size="sm" icon={Download} onClick={() => downloadTemplate(students, rubric)}>Download CSV template</Button>
           <Button variant="secondary" size="sm" icon={FileSpreadsheet} onClick={() => fileRef.current?.click()} disabled={isImporting}>Choose completed CSV</Button>
           <input ref={fileRef} type="file" accept=".csv,text/csv" hidden onChange={chooseFile} />
           {fileName && <span className="max-w-full truncate text-xs text-soft">{fileName}</span>}
         </div>
         {fileError && <Alert tone="bad">{fileError}</Alert>}
-        {csv && (
+        {csv && !finished && (
           <>
             {parsed.errors.length > 0 ? (
               <Alert tone="bad"><p className="font-medium">Fix these CSV issues before saving:</p><ul className="mt-1 list-inside list-disc">{parsed.errors.slice(0, 12).map((error, index) => <li key={`${index}-${error}`}>{error}</li>)}</ul>{parsed.errors.length > 12 && <p className="mt-1">And {parsed.errors.length - 12} more issue(s).</p>}</Alert>
@@ -113,9 +114,14 @@ export default function AssignmentGradeImportModal({ assignment, students, inval
             {parsed.rows.length > 0 && (
               <div className="max-h-64 overflow-auto rounded-xl border border-line">
                 <table className="w-full text-left text-sm">
-                  <thead className="sticky top-0 bg-raised text-xs text-faint"><tr><th className="px-3 py-2 font-medium">Student</th><th className="px-3 py-2 font-medium">Score</th><th className="px-3 py-2 font-medium">Feedback</th></tr></thead>
+                  <thead className="sticky top-0 bg-raised text-xs text-faint"><tr><th className="px-3 py-2 font-medium">Student</th>{rubric ? rubric.criteria.map((criterion) => <th key={criterion.id} className="px-3 py-2 font-medium">{criterion.title} / {formatScore(criterion.maxPoints)}</th>) : <th className="px-3 py-2 font-medium">Score</th>}{rubric && <th className="px-3 py-2 font-medium">Total</th>}<th className="px-3 py-2 font-medium">Feedback</th></tr></thead>
                   <tbody className="divide-y divide-line">
-                    {parsed.rows.map((row) => <tr key={row.studentId}><td className="px-3 py-2 font-medium text-ink">{row.studentName}</td><td className="px-3 py-2 tabular-nums">{formatScore(row.score)} / {formatScore(assignment.points)}</td><td className="max-w-64 truncate px-3 py-2 text-soft">{row.feedback || '—'}</td></tr>)}
+                    {parsed.rows.map((row) => <tr key={row.studentId}>
+                      <td className="px-3 py-2 font-medium text-ink">{row.studentName}</td>
+                      {rubric ? rubric.criteria.map((criterion) => <td key={criterion.id} className="px-3 py-2 tabular-nums" title={row.rubricScores[criterion.id].comment || undefined}>{formatScore(row.rubricScores[criterion.id].points)}</td>) : <td className="px-3 py-2 tabular-nums">{formatScore(row.score)} / {formatScore(assignment.points)}</td>}
+                      {rubric && <td className="px-3 py-2 tabular-nums">{formatScore(row.score)} / {formatScore(assignment.points)}</td>}
+                      <td className="max-w-64 truncate px-3 py-2 text-soft">{row.feedback || '—'}</td>
+                    </tr>)}
                   </tbody>
                 </table>
               </div>
