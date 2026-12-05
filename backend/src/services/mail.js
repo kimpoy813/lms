@@ -14,7 +14,12 @@ const outbox = [];
 let transporter = null;
 
 if (env.smtp) {
-  transporter = nodemailer.createTransport(env.smtp);
+  transporter = nodemailer.createTransport({
+    ...env.smtp,
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 20_000,
+  });
 }
 
 export const mailConfigured = () => Boolean(transporter);
@@ -72,11 +77,20 @@ export async function sendMail({ to, subject, text, title, paragraphs = [], acti
 
   if (transporter) {
     try {
-      await transporter.sendMail({ from: env.mailFrom, to, subject, text: fullText, html });
+      logger.info({ event: 'email.send_started' }, 'e-mail send started');
+      const result = await transporter.sendMail({ from: env.mailFrom, to, subject, text: fullText, html });
+      if (result.rejected?.length || (Array.isArray(result.accepted) && result.accepted.length === 0)) {
+        logger.error({ event: 'email.send_failed', code: 'RECIPIENT_REJECTED' }, 'e-mail recipient rejected by SMTP');
+        return { delivered: false, reason: 'RECIPIENT_REJECTED' };
+      }
+      logger.info({ event: 'email.smtp_accepted' }, 'e-mail accepted by SMTP; inbox delivery is not guaranteed');
       return { delivered: true };
     } catch (err) {
-      logger.error({ err, to, subject }, 'e-mail delivery failed');
-      return { delivered: false };
+      logger.error({ event: 'email.send_failed', code: err.code, responseCode: err.responseCode }, 'e-mail delivery failed');
+      const reason = err.code === 'EAUTH' ? 'AUTHENTICATION_FAILED'
+        : ['ETIMEDOUT', 'ECONNECTION', 'ECONNREFUSED', 'EDNS', 'ESOCKET'].includes(err.code) ? 'CONNECTION_FAILED'
+          : 'SEND_FAILED';
+      return { delivered: false, reason };
     }
   }
   if (!mailAvailable()) {

@@ -403,12 +403,12 @@ adminUsersRouter.post('/:userId/send-invite', validate({ params: idParams('userI
   const target = await loadTarget(req);
   // Nothing is created or logged as "sent" when no message can leave this server.
   if (!mailAvailable()) throw conflict('This server cannot send e-mail, so a link cannot be sent. Use “Reset password” to give the user a temporary password instead.', 'EMAIL_NOT_AVAILABLE');
-  await sendInviteEmail(target, fullName(req.user));
+  const delivery = await sendInviteEmail(target, fullName(req.user));
   await audit(req, { action: 'user.invite_sent', entityType: 'User', entityId: target.id, summary: `Sent a set-password link to ${fullName(target)}` });
   ok(res, {
-    delivered: mailConfigured(),
-    message: mailConfigured()
-      ? 'A link to choose a password was e-mailed to the user.'
+    delivered: delivery.delivered,
+    message: delivery.delivered
+      ? 'The mail server accepted the set-password email. Ask the user to check their inbox and spam folder.'
       : 'The message is in the development mailbox (GET /api/dev/mailbox): this server has no SMTP settings.',
   });
 });
