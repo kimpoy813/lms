@@ -1,11 +1,12 @@
 // Grading: the class list on the left, one student's work and the grading form on the right.
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, ArrowRight, CalendarClock, CheckCircle2, ChevronLeft, Download, Inbox, RotateCcw, Send, Sparkles } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CalendarClock, CheckCircle2, ChevronLeft, Download, Inbox, RotateCcw, Send, Sparkles, Upload } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { useAuth } from '../../auth/AuthContext.jsx';
 import { FileList } from '../../components/Files.jsx';
 import LazyEditor from '../../components/LazyEditor.jsx';
+import AssignmentGradeImportModal from './AssignmentGradeImportModal.jsx';
 import RichText from '../../components/RichText.jsx';
 import { toast } from '../../components/toast.jsx';
 import { Alert, Avatar, Badge, Button, Card, Checkbox, cn, EmptyState, Field, Input, Modal, PageLoader, QueryState, Segmented, Select, Textarea } from '../../components/ui.jsx';
@@ -38,6 +39,7 @@ export default function Submissions() {
 
   const returnAll = useAction(() => api.post(`/assignments/${assignmentId}/return`, {}), { invalidate, success: (r) => (r.returned > 0 ? `${plural(r.returned, 'grade')} returned to students.` : 'There were no graded submissions waiting to be returned.') });
   const [downloading, setDownloading] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const download = async () => {
     setDownloading(true);
     try {
@@ -71,6 +73,7 @@ export default function Submissions() {
               <Link to={`${base}/assignments/${a.id}`} className="inline-flex items-center gap-1 text-sm font-medium text-soft hover:text-brand"><ChevronLeft className="size-4" aria-hidden="true" />Assignment</Link>
               <h2 className="min-w-0 flex-1 basis-60 truncate text-lg font-semibold text-ink">{a.title}</h2>
               {can('submissions.download') && <Button variant="secondary" size="sm" icon={Download} loading={downloading} onClick={download}>Download all</Button>}
+              {data.students.length > 0 && <Button variant="secondary" size="sm" icon={Upload} disabled={cls.status === 'ARCHIVED'} title={cls.status === 'ARCHIVED' ? 'Archived classes cannot be graded.' : undefined} onClick={() => setImportOpen(true)}>Import scores</Button>}
               <Button size="sm" icon={Send} loading={returnAll.isPending} disabled={gradedNotReturned === 0} onClick={() => returnAll.mutate()}>Return {gradedNotReturned > 0 ? `${gradedNotReturned} graded` : 'grades'}</Button>
             </div>
             {data.students.length === 0 ? <Card><EmptyState icon={Inbox} title="No students are enrolled yet" /></Card> : (
@@ -117,6 +120,7 @@ export default function Submissions() {
                 </div>
               </div>
             )}
+            {importOpen && <AssignmentGradeImportModal assignment={a} students={data.students} invalidate={invalidate} onClose={() => setImportOpen(false)} />}
           </>
         );
       }}
