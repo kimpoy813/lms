@@ -397,6 +397,31 @@ describe('grading and returning', () => {
     expect(await prisma.auditLog.count({ where: { classId: cls.id, action: 'submissions.download' } })).toBe(1);
   });
 
+  it('uses the selected roster filter when downloading answers and excludes graded work from To grade', async () => {
+    const { teacher, cls, students } = await classroom(3);
+    const id = (await create(teacher, cls, { dueAt: iso(60) })).body.data.id;
+    await submit(students[0], id, { textContent: '<p>Needs grading.</p>' });
+    await submit(students[1], id, { textContent: '<p>Already graded.</p>' });
+    await submit(students[2], id, { textContent: '<p>Returned already.</p>' });
+    await grade(teacher, id, students[1], { score: 30 });
+    await grade(teacher, id, students[2], { score: 25, return: true });
+
+    const pending = await teacher.get(`/api/assignments/${id}/submissions-archive?filter=TO_GRADE`).buffer(true).parse(binary);
+    expect(pending.status).toBe(200);
+    const pendingNames = Object.keys(unzipSync(new Uint8Array(pending.body)));
+    expect(pendingNames).toHaveLength(1);
+    expect(pendingNames[0]).toMatch(/answer\.html$/);
+    const pendingAnswer = new TextDecoder().decode(unzipSync(new Uint8Array(pending.body))[pendingNames[0]]);
+    expect(pendingAnswer).toContain('Needs grading.');
+    expect(pendingAnswer).not.toContain('Already graded.');
+    expect(pendingAnswer).not.toContain('Returned already.');
+
+    const graded = await teacher.get(`/api/assignments/${id}/submissions-archive?filter=GRADED`).buffer(true).parse(binary);
+    expect(graded.status).toBe(200);
+    expect(Object.keys(unzipSync(new Uint8Array(graded.body)))).toHaveLength(2);
+    expect((await teacher.get(`/api/assignments/${id}/submissions-archive?filter=MISSING`)).status).toBe(409);
+  });
+
   it('reminds students who have not submitted, once', async () => {
     const { teacher, cls, students } = await classroom(2);
     const id = (await create(teacher, cls, { title: 'Due tomorrow', dueAt: iso(60 * 20) })).body.data.id;
