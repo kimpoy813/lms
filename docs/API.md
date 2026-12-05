@@ -265,7 +265,7 @@ In the tables, `name?` marks an optional field and `= value` a default.
 | PUT | `/api/assignments/:assignmentId/submissions/:studentId/grade` | signed in |  | `score?`: number \| null<br>`rubricScores?`: object<br>`feedback?`: string \| null<br>`waivePenalty?`: boolean<br>`return?`: boolean = false |
 | POST | `/api/assignments/:assignmentId/return` | signed in |  | `studentIds?`: string[] |
 | POST | `/api/assignments/:assignmentId/submissions/:studentId/reopen` | signed in |  | `until`: date-time<br>`note?`: string |
-| GET | `/api/assignments/:assignmentId/submissions-archive` | signed in |  |  |
+| GET | `/api/assignments/:assignmentId/submissions-archive` | signed in | `filter?`: "ALL" \| "TO_GRADE" \| "GRADED" \| "MISSING" = "ALL" |  |
 
 ## Rubrics
 

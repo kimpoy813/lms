@@ -43,7 +43,7 @@ export default function Submissions() {
   const download = async () => {
     setDownloading(true);
     try {
-      await api.download(`/assignments/${assignmentId}/submissions-archive`, null, 'submissions.zip');
+      await api.download(`/assignments/${assignmentId}/submissions-archive`, { filter }, `submissions-${filter.toLowerCase()}.zip`);
     } catch (err) {
       toast.error(err.message);
     } finally {
@@ -61,27 +61,42 @@ export default function Submissions() {
     setParams({ student: first.student.id }, { replace: true });
   }, [students, studentId, setParams]);
 
+  useEffect(() => {
+    if (!studentId || shown.length === 0 || shown.some((s) => s.student.id === studentId)) return;
+    setParams({ student: shown[0].student.id }, { replace: true });
+  }, [shown, studentId, setParams]);
+
   if (!canManage) return <EmptyState title="Only the teacher can see submissions" />;
   return (
     <QueryState query={query}>
       {(data) => {
         const a = data.assignment;
         const gradedNotReturned = data.students.filter((s) => s.status === 'GRADED').length;
+        const archiveStatuses = filter === 'TO_GRADE' ? ['SUBMITTED', 'UNDER_REVIEW'] : filter === 'GRADED' ? ['GRADED', 'RETURNED'] : filter === 'ALL' ? ['SUBMITTED', 'UNDER_REVIEW', 'GRADED', 'RETURNED'] : [];
+        const downloadableCount = data.students.filter((s) => archiveStatuses.includes(s.status)).length;
+        const downloadLabel = filter === 'ALL' ? 'Download all' : filter === 'TO_GRADE' ? 'Download to grade' : filter === 'GRADED' ? 'Download graded' : 'No answers to download';
         return (
           <>
             <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2">
               <Link to={`${base}/assignments/${a.id}`} className="inline-flex items-center gap-1 text-sm font-medium text-soft hover:text-brand"><ChevronLeft className="size-4" aria-hidden="true" />Assignment</Link>
               <h2 className="min-w-0 flex-1 basis-60 truncate text-lg font-semibold text-ink">{a.title}</h2>
-              {can('submissions.download') && <Button variant="secondary" size="sm" icon={Download} loading={downloading} onClick={download}>Download all</Button>}
+              {can('submissions.download') && <Button variant="secondary" size="sm" icon={Download} loading={downloading} disabled={downloadableCount === 0} onClick={download}>{downloadLabel}</Button>}
               {data.students.length > 0 && <Button variant="secondary" size="sm" icon={Upload} disabled={cls.status === 'ARCHIVED'} title={cls.status === 'ARCHIVED' ? 'Archived classes cannot be graded.' : undefined} onClick={() => setImportOpen(true)}>Import scores</Button>}
               <Button size="sm" icon={Send} loading={returnAll.isPending} disabled={gradedNotReturned === 0} onClick={() => returnAll.mutate()}>Return {gradedNotReturned > 0 ? `${gradedNotReturned} graded` : 'grades'}</Button>
             </div>
             {data.students.length === 0 ? <Card><EmptyState icon={Inbox} title="No students are enrolled yet" /></Card> : (
               <div className="grid grid-cols-1 gap-5 lg:grid-cols-[19rem_minmax(0,1fr)]">
                 <aside className="lg:sticky lg:top-32 lg:self-start">
-                  <div className="lg:hidden">
+                  <div className="space-y-2 lg:hidden">
+                    <Select aria-label="Filter students" value={filter} onChange={(e) => setFilter(e.target.value)}>
+                      <option value="ALL">All answers</option>
+                      <option value="TO_GRADE">To grade — excludes graded</option>
+                      <option value="GRADED">Already graded</option>
+                      <option value="MISSING">Missing / not submitted</option>
+                    </Select>
                     <Select aria-label="Choose a student" value={studentId ?? ''} onChange={(e) => setParams({ student: e.target.value })}>
-                      {data.students.map((s) => <option key={s.student.id} value={s.student.id}>{s.student.lastName}, {s.student.firstName} — {ROSTER_STATUS[s.status]?.label}</option>)}
+                      {shown.length === 0 && <option value="">No students in this filter</option>}
+                      {shown.map((s) => <option key={s.student.id} value={s.student.id}>{s.student.lastName}, {s.student.firstName} — {ROSTER_STATUS[s.status]?.label}</option>)}
                     </Select>
                   </div>
                   <Card padded={false} className="hidden lg:block">

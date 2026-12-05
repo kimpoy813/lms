@@ -913,15 +913,25 @@ assignmentsRouter.post(
   },
 );
 
-/** All submitted work as one ZIP, a folder per student. */
-assignmentsRouter.get('/:assignmentId/submissions-archive', validate({ params: assignmentParams }), async (req, res) => {
+/** Submitted work as one ZIP, scoped to the selected submissions filter. */
+assignmentsRouter.get('/:assignmentId/submissions-archive', validate({
+  params: assignmentParams,
+  query: z.object({ filter: z.enum(['ALL', 'TO_GRADE', 'GRADED', 'MISSING']).default('ALL') }),
+}), async (req, res) => {
   const { assignment, cls } = await loadManaged(req, { writable: false });
   await assertPermission(req.user, 'submissions.download');
+  const filter = req.valid.query.filter;
+  if (filter === 'MISSING') throw conflict('There are no submitted answers in the Missing filter.', 'NOTHING_TO_DOWNLOAD');
+  const submissionStatuses = filter === 'TO_GRADE'
+    ? { in: ['SUBMITTED', 'UNDER_REVIEW'] }
+    : filter === 'GRADED'
+      ? { in: ['GRADED', 'RETURNED'] }
+      : { not: 'DRAFT' };
   const submissions = await prisma.assignmentSubmission.findMany({
-    where: { assignmentId: assignment.id, status: { not: 'DRAFT' } },
+    where: { assignmentId: assignment.id, status: submissionStatuses },
     include: { files: { where: { deletedAt: null } }, student: { select: { firstName: true, lastName: true, studentProfile: { select: { studentNumber: true } } } } },
   });
-  if (submissions.length === 0) throw conflict('Nobody has submitted this assignment yet.', 'NOTHING_TO_DOWNLOAD');
+  if (submissions.length === 0) throw conflict('No submitted answers match the selected filter.', 'NOTHING_TO_DOWNLOAD');
   const total = submissions.reduce((sum, s) => sum + s.files.reduce((x, f) => x + f.sizeBytes, 0), 0);
   if (total > MAX_ARCHIVE_BYTES) throw new AppError(413, 'ARCHIVE_TOO_LARGE', 'These submissions are too large to download together. Download them student by student.');
 
@@ -947,7 +957,9 @@ assignmentsRouter.get('/:assignmentId/submissions-archive', validate({ params: a
       }
     }
   }
-  await audit(req, { action: 'submissions.download', entityType: 'Assignment', entityId: assignment.id, classId: cls.id, summary: `Downloaded ${submissions.length} submission(s) of "${assignment.title}"` });
+  const auditFilter = filter === 'TO_GRADE' ? 'ungraded ' : filter === 'GRADED' ? 'graded ' : '';
+  await audit(req, { action: 'submissions.download', entityType: 'Assignment', entityId: assignment.id, classId: cls.id, summary: `Downloaded ${submissions.length} ${auditFilter}submission(s) of "${assignment.title}"` });
   // Most uploads (PDF, DOCX, images) are already compressed, so the archive is stored, not deflated.
-  sendBuffer(res, Buffer.from(zipSync(entries, { level: 0 })), `${safeFilename(`${cls.course.code}-${assignment.title}`)}-submissions.zip`, 'application/zip');
+  const archiveSuffix = filter === 'TO_GRADE' ? 'submissions-to-grade' : filter === 'GRADED' ? 'submissions-graded' : 'submissions';
+  sendBuffer(res, Buffer.from(zipSync(entries, { level: 0 })), `${safeFilename(`${cls.course.code}-${assignment.title}`)}-${archiveSuffix}.zip`, 'application/zip');
 });
