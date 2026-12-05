@@ -124,10 +124,7 @@ export function parseGradeImport(text, students, maxScore, rubric = null) {
       continue;
     }
     const { student } = match;
-    if (['GRADED', 'RETURNED'].includes(match.status)) {
-      errors.push(`Line ${line}: ${student.firstName} ${student.lastName} already has a grade. Remove this row to avoid changing it.`);
-      continue;
-    }
+    const alreadyGraded = ['GRADED', 'RETURNED'].includes(match.status);
     if (seen.has(student.id)) {
       errors.push(`Line ${line}: ${student.firstName} ${student.lastName} appears more than once.`);
       continue;
@@ -186,7 +183,7 @@ export function parseGradeImport(text, students, maxScore, rubric = null) {
       continue;
     }
     seen.add(student.id);
-    rows.push({ studentId: student.id, studentName: `${student.firstName} ${student.lastName}`, score, ...(rubricScores ? { rubricScores } : {}), feedback });
+    rows.push({ studentId: student.id, studentName: `${student.firstName} ${student.lastName}`, score, ...(alreadyGraded ? { alreadyGraded: true, wasReturned: match.status === 'RETURNED' } : {}), ...(rubricScores ? { rubricScores } : {}), feedback });
   }
 
   if (rows.length === 0 && errors.length === 0) errors.push(`No scores found. Fill in ${rubric ? 'the rubric score fields' : 'the score column'} for at least one student.`);

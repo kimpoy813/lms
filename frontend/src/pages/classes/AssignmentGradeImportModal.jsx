@@ -33,13 +33,19 @@ export default function AssignmentGradeImportModal({ assignment, students, inval
   const [isImporting, setIsImporting] = useState(false);
   const [progress, setProgress] = useState(null);
   const [finished, setFinished] = useState(false);
+  const [allowRegrade, setAllowRegrade] = useState(false);
   const rubric = assignment.rubric ?? null;
   const parsed = useMemo(() => csv ? parseGradeImport(csv, students, assignment.points, rubric) : { rows: [], errors: [] }, [csv, students, assignment.points, rubric]);
+  const rowsToReplace = parsed.rows.filter((row) => row.alreadyGraded);
+  const returnedToReplace = rowsToReplace.filter((row) => row.wasReturned).length;
+  const requiresRegrade = rowsToReplace.length > 0;
+  const canSave = parsed.rows.length > 0 && parsed.errors.length === 0 && (!requiresRegrade || allowRegrade);
 
   const chooseFile = async (event) => {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
+    setAllowRegrade(false);
     if (file.size > 2 * 1024 * 1024) {
       setCsv(''); setFileName(''); setFileError('The CSV is too large. Choose a file under 2 MB.');
       return;
@@ -84,8 +90,8 @@ export default function AssignmentGradeImportModal({ assignment, students, inval
   ) : (
     <>
       {!isImporting && <Button variant="secondary" onClick={onClose}>Cancel</Button>}
-      <Button icon={Upload} loading={isImporting} disabled={!parsed.rows.length || parsed.errors.length > 0} onClick={importScores}>
-        {isImporting ? `Saving ${progress?.done ?? 0} of ${progress?.total ?? parsed.rows.length}…` : `Save ${parsed.rows.length ? plural(parsed.rows.length, 'score') : 'scores'}`}
+      <Button icon={Upload} loading={isImporting} disabled={!canSave} onClick={importScores}>
+        {isImporting ? `Saving ${progress?.done ?? 0} of ${progress?.total ?? parsed.rows.length}…` : `${requiresRegrade ? 'Save and replace' : 'Save'} ${parsed.rows.length ? plural(parsed.rows.length, 'score') : 'scores'}`}
       </Button>
     </>
   );
@@ -108,16 +114,25 @@ export default function AssignmentGradeImportModal({ assignment, students, inval
           <>
             {parsed.errors.length > 0 ? (
               <Alert tone="bad"><p className="font-medium">Fix these CSV issues before saving:</p><ul className="mt-1 list-inside list-disc">{parsed.errors.slice(0, 12).map((error, index) => <li key={`${index}-${error}`}>{error}</li>)}</ul>{parsed.errors.length > 12 && <p className="mt-1">And {parsed.errors.length - 12} more issue(s).</p>}</Alert>
+            ) : requiresRegrade ? (
+              <Alert tone="warn">
+                <p>{plural(rowsToReplace.length, 'student')} already {rowsToReplace.length === 1 ? 'has' : 'have'} a saved grade. Importing will replace {rowsToReplace.length === 1 ? 'it' : 'those grades'}{returnedToReplace ? `; ${plural(returnedToReplace, 'returned grade')} may notify the student when changed` : ''}.</p>
+                <label className="mt-2 flex cursor-pointer items-start gap-2 text-sm">
+                  <input type="checkbox" checked={allowRegrade} onChange={(event) => setAllowRegrade(event.target.checked)} className="mt-0.5 accent-current" />
+                  <span>I reviewed these rows and want to update the existing grades.</span>
+                </label>
+              </Alert>
             ) : (
-              <Alert tone="ok">Ready to save {plural(parsed.rows.length, 'score')}. Existing graded or returned work is protected from accidental changes.</Alert>
+              <Alert tone="ok">Ready to save {plural(parsed.rows.length, 'score')} as private grades.</Alert>
             )}
             {parsed.rows.length > 0 && (
               <div className="max-h-64 overflow-auto rounded-xl border border-line">
                 <table className="w-full text-left text-sm">
-                  <thead className="sticky top-0 bg-raised text-xs text-faint"><tr><th className="px-3 py-2 font-medium">Student</th>{rubric ? rubric.criteria.map((criterion) => <th key={criterion.id} className="px-3 py-2 font-medium">{criterion.title} / {formatScore(criterion.maxPoints)}</th>) : <th className="px-3 py-2 font-medium">Score</th>}{rubric && <th className="px-3 py-2 font-medium">Total</th>}<th className="px-3 py-2 font-medium">Feedback</th></tr></thead>
+                  <thead className="sticky top-0 bg-raised text-xs text-faint"><tr><th className="px-3 py-2 font-medium">Student</th><th className="px-3 py-2 font-medium">Status</th>{rubric ? rubric.criteria.map((criterion) => <th key={criterion.id} className="px-3 py-2 font-medium">{criterion.title} / {formatScore(criterion.maxPoints)}</th>) : <th className="px-3 py-2 font-medium">Score</th>}{rubric && <th className="px-3 py-2 font-medium">Total</th>}<th className="px-3 py-2 font-medium">Feedback</th></tr></thead>
                   <tbody className="divide-y divide-line">
                     {parsed.rows.map((row) => <tr key={row.studentId}>
                       <td className="px-3 py-2 font-medium text-ink">{row.studentName}</td>
+                      <td className="px-3 py-2 text-xs text-soft">{row.wasReturned ? 'Returned — will update' : row.alreadyGraded ? 'Graded — will replace' : 'New grade'}</td>
                       {rubric ? rubric.criteria.map((criterion) => <td key={criterion.id} className="px-3 py-2 tabular-nums" title={row.rubricScores[criterion.id].comment || undefined}>{formatScore(row.rubricScores[criterion.id].points)}</td>) : <td className="px-3 py-2 tabular-nums">{formatScore(row.score)} / {formatScore(assignment.points)}</td>}
                       {rubric && <td className="px-3 py-2 tabular-nums">{formatScore(row.score)} / {formatScore(assignment.points)}</td>}
                       <td className="max-w-64 truncate px-3 py-2 text-soft">{row.feedback || '—'}</td>
