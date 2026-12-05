@@ -102,25 +102,30 @@ export function parseGradeImport(text, students, maxScore, rubric = null) {
     });
     if (rubric ? !hasAnyCriterionScore : !scoreText) continue;
 
-    let match;
     const studentId = cell(cells, 'studentId');
     const studentNumber = cell(cells, 'studentNumber');
     const studentName = cell(cells, 'studentName');
-    if (studentId) match = byId.get(studentId);
-    else if (studentNumber) {
-      const found = byNumber.get(key(studentNumber)) ?? [];
-      if (found.length > 1) errors.push(`Line ${line}: student number “${studentNumber}” matches more than one student.`);
-      else [match] = found;
-    } else if (studentName) {
-      const found = byName.get(key(studentName)) ?? [];
-      if (found.length > 1) errors.push(`Line ${line}: “${studentName}” is not unique; include their student ID or number.`);
-      else [match] = found;
-    } else {
-      errors.push(`Line ${line}: add a student ID, student number, or student name.`);
+    const idMatch = studentId ? byId.get(studentId) : null;
+    const numberMatches = studentNumber ? byNumber.get(key(studentNumber)) ?? [] : [];
+    const numberMatch = numberMatches.length === 1 ? numberMatches[0] : null;
+    const nameMatches = studentName ? byName.get(key(studentName)) ?? [] : [];
+    const nameMatch = nameMatches.length === 1 ? nameMatches[0] : null;
+    const matchedCandidates = [idMatch, numberMatch, nameMatch].filter(Boolean);
+    if (new Set(matchedCandidates.map((candidate) => candidate.student.id)).size > 1) {
+      errors.push(`Line ${line}: the student ID, number, and name point to different students. Check the row identifiers.`);
       continue;
     }
+    const match = idMatch ?? numberMatch ?? nameMatch;
     if (!match) {
-      errors.push(`Line ${line}: student could not be matched to this class. Check the ID, number, or exact name.`);
+      if (!studentId && !studentNumber && !studentName) {
+        errors.push(`Line ${line}: add a student ID, student number, or student name.`);
+      } else if (!idMatch && numberMatches.length > 1) {
+        errors.push(`Line ${line}: student number “${studentNumber}” matches more than one student.`);
+      } else if (!idMatch && !numberMatch && nameMatches.length > 1) {
+        errors.push(`Line ${line}: “${studentName}” is not unique; include their student ID or number.`);
+      } else {
+        errors.push(`Line ${line}: student could not be matched to this class using the supplied ID, number, or exact name.`);
+      }
       continue;
     }
     const { student } = match;

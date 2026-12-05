@@ -88,6 +88,18 @@ describe('assignment grade CSV import', () => {
     expect(result.errors.join(' ')).toContain('appears more than once');
   });
 
+  it('falls back to a unique exact name when a supplied student number is not in the roster', () => {
+    const result = parseGradeImport('student_id,student_number,student_name,score\n,wrong-number,Ana Santos,7', students, 10);
+    expect(result.errors).toEqual([]);
+    expect(result.rows[0]).toMatchObject({ studentId: 'student-1', studentName: 'Ana Santos', score: 7 });
+  });
+
+  it('rejects rows whose known identifiers point to different students', () => {
+    const result = parseGradeImport('student_number,student_name,score\n2024-01,Ben Reyes,7', students, 10);
+    expect(result.rows).toEqual([]);
+    expect(result.errors[0]).toContain('point to different students');
+  });
+
   it('requires a matching identifier but permits an intentional re-import of saved grades', () => {
     expect(parseGradeImport('name,score\nNobody,5', students, 10).errors[0]).toContain('exact name');
     const graded = [{ ...students[0], status: 'GRADED' }];
