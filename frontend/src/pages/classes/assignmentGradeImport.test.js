@@ -5,6 +5,12 @@ const students = [
   { student: { id: 'student-1', firstName: 'Ana', lastName: 'Santos', studentNumber: '2024-01' }, status: 'SUBMITTED' },
   { student: { id: 'student-2', firstName: 'Ben', lastName: 'Reyes', studentNumber: null }, status: 'MISSING' },
 ];
+const rubric = {
+  criteria: [
+    { id: 'criterion-1', title: 'Reasoning', maxPoints: 4 },
+    { id: 'criterion-2', title: 'Evidence', maxPoints: 6 },
+  ],
+};
 
 describe('assignment grade CSV import', () => {
   it('creates a template with exact student IDs and blank score and feedback fields', () => {
@@ -14,6 +20,12 @@ describe('assignment grade CSV import', () => {
       'student-2,,Ben Reyes,,',
       '',
     ].join('\r\n'));
+  });
+
+  it('adds one stable score and comment column per rubric criterion to the template', () => {
+    const rows = gradeImportTemplate(students.slice(0, 1), rubric).trimEnd().split('\r\n');
+    expect(rows[0]).toBe('student_id,student_number,student_name,criterion[criterion-1] Reasoning (max 4),criterion_comment[criterion-1] Reasoning feedback,criterion[criterion-2] Evidence (max 6),criterion_comment[criterion-2] Evidence feedback,feedback');
+    expect(rows[1]).toBe('student-1,2024-01,Ana Santos,,,,,');
   });
 
   it('matches by ID and number, skips blank template scores, and parses feedback', () => {
@@ -28,6 +40,37 @@ describe('assignment grade CSV import', () => {
       { studentId: 'student-1', studentName: 'Ana Santos', score: 8.5, feedback: 'Good work, Ana' },
       { studentId: 'student-2', studentName: 'Ben Reyes', score: 7, feedback: '' },
     ]);
+  });
+
+  it('imports criterion points and per-criterion comments as rubric score objects', () => {
+    const csv = [
+      'student_id,student_number,student_name,criterion[criterion-1] Reasoning (max 4),criterion_comment[criterion-1] Reasoning feedback,criterion[criterion-2] Evidence (max 6),criterion_comment[criterion-2] Evidence feedback,feedback',
+      'student-1,2024-01,Ana Santos,3.5,"Clear logic",5,"Good support",Overall note',
+    ].join('\n');
+    const result = parseGradeImport(csv, students, 10, rubric);
+    expect(result.errors).toEqual([]);
+    expect(result.rows[0]).toEqual({
+      studentId: 'student-1',
+      studentName: 'Ana Santos',
+      score: 8.5,
+      rubricScores: {
+        'criterion-1': { points: 3.5, comment: 'Clear logic' },
+        'criterion-2': { points: 5, comment: 'Good support' },
+      },
+      feedback: 'Overall note',
+    });
+  });
+
+  it('requires valid scores for every rubric criterion and enforces each criterion maximum', () => {
+    const csv = [
+      'student_id,criterion[criterion-1] Reasoning,criterion[criterion-2] Evidence',
+      'student-1,5,',
+    ].join('\n');
+    const result = parseGradeImport(csv, students, 10, rubric);
+    expect(result.rows).toEqual([]);
+    expect(result.errors).toHaveLength(2);
+    expect(result.errors.join(' ')).toContain('Reasoning” must be scored from 0 to 4');
+    expect(result.errors.join(' ')).toContain('enter a numeric score for “Evidence”');
   });
 
   it('flags unknown students, out-of-range scores, and duplicate score rows before applying anything', () => {

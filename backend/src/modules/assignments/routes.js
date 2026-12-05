@@ -731,7 +731,7 @@ async function roster(assignment) {
 
 assignmentsRouter.get('/:assignmentId/submissions', validate({ params: assignmentParams }), async (req, res) => {
   const { assignment } = await loadManaged(req, { writable: false });
-  ok(res, { assignment: { ...baseView(assignment), ...manageFields(assignment, new Date()) }, students: await roster(assignment) });
+  ok(res, { assignment: { ...baseView(assignment), rubric: assignment.rubric ? rubricView(assignment.rubric) : null, ...manageFields(assignment, new Date()) }, students: await roster(assignment) });
 });
 
 assignmentsRouter.get('/:assignmentId/submissions/:studentId', validate({ params: idParams('assignmentId', 'studentId') }), async (req, res) => {
