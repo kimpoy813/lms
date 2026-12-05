@@ -72,7 +72,7 @@ export async function sendVerificationEmail(user) {
 
 export async function sendInviteEmail(user, invitedByName) {
   const token = await issueAuthToken(user.id, 'ACCOUNT_INVITE');
-  await sendMail({
+  const delivery = await sendMail({
     to: user.email,
     subject: 'Your Discenda account is ready',
     title: 'Set up your Discenda account',
@@ -80,7 +80,17 @@ export async function sendInviteEmail(user, invitedByName) {
     paragraphs: [`Hello ${user.firstName},`, `An Discenda account was created for you${invitedByName ? ` by ${invitedByName}` : ''}. Choose a password to start using it. The link is valid for 7 days.`],
     action: { label: 'Choose a password', url: `${env.appUrl}/accept-invite?token=${token}` },
   });
-  return token;
+  if (!delivery.delivered && !delivery.captured) {
+    // Failed links must not remain usable; never claim an invitation was sent.
+    await prisma.authToken.updateMany({ where: { tokenHash: sha256(token), usedAt: null }, data: { usedAt: new Date() } });
+    const guidance = {
+      AUTHENTICATION_FAILED: 'The mail server rejected the sender login. Check SMTP_USER (the full email address) and SMTP_PASS (the provider app password) in the hosting settings.',
+      CONNECTION_FAILED: 'The app could not connect to the mail server. Check SMTP_HOST, SMTP_PORT, SMTP_SECURE and the provider connection settings.',
+      RECIPIENT_REJECTED: 'The mail server rejected the recipient. Check the user email address and the sender account permissions.',
+    };
+    throw new AppError(503, 'EMAIL_DELIVERY_FAILED', `${guidance[delivery.reason] || 'The mail server did not accept the message.'} Use Reset password to give the user a temporary password while email is unavailable.`);
+  }
+  return delivery;
 }
 
 async function sessionPayload(user, csrfToken) {
