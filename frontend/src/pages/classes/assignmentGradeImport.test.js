@@ -88,10 +88,16 @@ describe('assignment grade CSV import', () => {
     expect(result.errors.join(' ')).toContain('appears more than once');
   });
 
-  it('requires a matching identifier and will not overwrite grades already saved or returned', () => {
+  it('requires a matching identifier but permits an intentional re-import of saved grades', () => {
     expect(parseGradeImport('name,score\nNobody,5', students, 10).errors[0]).toContain('exact name');
     const graded = [{ ...students[0], status: 'GRADED' }];
-    expect(parseGradeImport('student_id,score\nstudent-1,5', graded, 10).errors[0]).toContain('already has a grade');
+    const gradeUpdate = parseGradeImport('student_id,score\nstudent-1,5', graded, 10);
+    expect(gradeUpdate.errors).toEqual([]);
+    expect(gradeUpdate.rows[0]).toMatchObject({ studentId: 'student-1', score: 5, alreadyGraded: true, wasReturned: false });
+
+    const returned = [{ ...students[0], status: 'RETURNED' }];
+    const returnedUpdate = parseGradeImport('student_id,score\nstudent-1,6', returned, 10);
+    expect(returnedUpdate.rows[0]).toMatchObject({ alreadyGraded: true, wasReturned: true });
   });
 
   it('rejects ambiguous names and malformed scores', () => {

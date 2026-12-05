@@ -79,6 +79,29 @@ describe('assignment score import modal', () => {
     cleanup();
   });
 
+  it('requires explicit confirmation before replacing existing grades, then allows resaving them', async () => {
+    const gradedStudents = [{ ...initialStudents[0], status: 'GRADED', rawScore: 5, finalScore: 5 }];
+    const { cleanup } = mount({ students: gradedStudents });
+    const file = { name: 'replacement-scores.csv', size: 150, text: async () => 'student_id,score\nstudent-1,8' };
+    const input = document.body.querySelector('input[type="file"]');
+    await act(async () => {
+      Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    expect(document.body.textContent).toContain('already has a saved grade');
+    const save = [...document.body.querySelectorAll('button')].find((button) => button.textContent.includes('Save and replace'));
+    expect(save.disabled).toBe(true);
+    const confirm = document.body.querySelector('input[type="checkbox"]');
+    await act(async () => confirm.click());
+    expect(save.disabled).toBe(false);
+    await act(async () => save.click());
+
+    expect(mockPut).toHaveBeenCalledWith('/assignments/assignment-1/submissions/student-1/grade', { score: 8, return: false });
+    expect(document.body.textContent).toContain('Saved 1 grade');
+    cleanup();
+  });
+
   it('shows a successful completion instead of revalidating imported rows against the refreshed graded roster', async () => {
     const { render, cleanup } = mount();
     const file = { name: 'ai-scores.csv', size: 150, text: async () => 'student_id,score\nstudent-1,8' };
