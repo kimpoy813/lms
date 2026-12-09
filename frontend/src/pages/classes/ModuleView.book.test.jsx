@@ -414,7 +414,8 @@ describe('Module book-like reader & outline CTA', () => {
     unmount();
   });
 
-  it('keeps the teacher progress matrix scrollable with student names pinned on small screens', async () => {
+  it('offers expandable mobile progress cards while preserving the desktop comparison matrix', async () => {
+    setViewport(390, 800);
     mockClassContext.canManage = true;
     mockClassContext.user = { id: 'teacher-1', role: 'TEACHER' };
     mockGet.mockImplementation(async (url) => {
@@ -423,6 +424,7 @@ describe('Module book-like reader & outline CTA', () => {
         modules: [
           { id: 'mod-1', title: 'Module 1: Software Design & Architecture', lessonCount: 2 },
           { id: 'mod-2', title: 'Module 2: Data Structures', lessonCount: 3 },
+          { id: 'mod-empty', title: 'Upcoming module', lessonCount: 0 },
         ],
         totalLessons: 5,
         students: [{ id: 'stu-1', name: 'Avery Student', percent: 40, modules: { 'mod-1': 2, 'mod-2': 0 } }],
@@ -446,6 +448,24 @@ describe('Module book-like reader & outline CTA', () => {
     expect(tableScroller.querySelector('tbody td').className).toContain('sticky');
     expect(tableScroller.textContent).toContain('Module 1: Software Design & Architecture');
     expect(tableScroller.textContent).toContain('Avery Student');
+
+    expect(tableScroller.parentElement.className).toBe('hidden sm:block');
+    const cards = document.body.querySelector('section[aria-label="Student progress cards"]');
+    expect(cards.className).toContain('sm:hidden');
+    expect(cards.textContent).toContain('1 student');
+    expect(cards.textContent).toContain('5 published lessons');
+    const student = cards.querySelector('details');
+    expect(student.open).toBe(false);
+    expect(student.querySelector('summary').textContent).toContain('Avery Student');
+    expect(student.querySelector('summary').textContent).toContain('40%');
+    expect(student.querySelector('summary').textContent).toContain('In progress');
+    act(() => student.querySelector('summary').click());
+    expect(student.open).toBe(true);
+    expect(student.querySelector('ul').textContent).toContain('2/2');
+    expect(student.querySelector('ul').textContent).toContain('0/3');
+    expect(student.querySelector('ul').textContent).toContain('No published lessons');
+    expect(student.querySelector('[aria-label="Avery Student overall progress"]').getAttribute('aria-valuenow')).toBe('40');
+    expect(student.querySelector('[aria-label="Avery Student: Upcoming module, 0 of 0 lessons completed"]').getAttribute('aria-valuenow')).toBe('0');
 
     unmount();
   });
