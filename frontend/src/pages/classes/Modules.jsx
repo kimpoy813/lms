@@ -316,38 +316,73 @@ function ProgressDialog({ onClose }) {
       <QueryState query={query}>
         {(data) => data.students.length === 0 || data.totalLessons === 0 ? <EmptyState compact icon={Users} title={data.totalLessons === 0 ? 'No published lessons yet' : 'No students yet'} /> : (
           <>
-            <p className="mb-2 text-xs text-faint sm:hidden">Scroll sideways to see each module. Student names stay in view.</p>
-            <Table
-              className="max-h-[65dvh] overflow-y-auto overscroll-contain shadow-none"
-              tableClassName="min-w-[44rem]"
-              scrollLabel="Student progress by module. Scroll horizontally to see all modules."
-            >
-              <thead className="sticky top-0 z-20">
-                <tr>
-                  <Th className="sticky left-0 z-30 min-w-[12rem]">Student</Th>
-                  <Th className="min-w-[14rem]">Overall</Th>
-                  {data.modules.map((m) => (
-                    <Th key={m.id} className="min-w-[8rem] max-w-[11rem] text-center" title={m.title}>
-                      <span className="block line-clamp-2 whitespace-normal break-words leading-tight" title={m.title}>{m.title}</span>
-                    </Th>
+            <section aria-label="Student progress cards" className="space-y-3 sm:hidden">
+              <p className="text-xs text-soft">{plural(data.students.length, 'student')} · {plural(data.totalLessons, 'published lesson')}. Tap a student for module details.</p>
+              {data.students.map((s) => (
+                <details key={s.id} className="group min-w-0 rounded-xl border border-line bg-surface open:border-brand/40">
+                  <summary className="cursor-pointer list-none rounded-xl p-4 outline-none focus-visible:ring-2 focus-visible:ring-brand [&::-webkit-details-marker]:hidden">
+                    <div className="flex items-start justify-between gap-3">
+                      <span className="min-w-0 break-words font-semibold text-ink">{s.name}</span>
+                      <span className={cn('shrink-0 rounded-full px-2 py-1 text-xs font-semibold tabular-nums', s.percent === 100 ? 'bg-ok/10 text-ok' : 'bg-brand/10 text-brand')}>{s.percent}%</span>
+                    </div>
+                    <ProgressBar value={s.percent} tone={s.percent === 100 ? 'ok' : s.percent < 34 ? 'warn' : 'brand'} label={`${s.name} overall progress`} className="mt-3 h-2" />
+                    <div className="mt-2 flex items-center justify-between gap-2 text-xs text-soft">
+                      <span>{s.percent === 100 ? 'Completed' : s.percent === 0 ? 'Not started' : 'In progress'}</span>
+                      <span className="flex shrink-0 items-center gap-1 text-brand">Modules <ChevronDown aria-hidden="true" size={16} className="transition-transform group-open:rotate-180" /></span>
+                    </div>
+                  </summary>
+                  <ul className="space-y-4 border-t border-line p-4">
+                    {data.modules.map((m) => {
+                      const completed = s.modules[m.id] ?? 0;
+                      const percent = m.lessonCount > 0 ? Math.round(completed / m.lessonCount * 100) : 0;
+                      return (
+                        <li key={m.id} className="min-w-0">
+                          <div className="flex items-start justify-between gap-3 text-sm">
+                            <span className="min-w-0 break-words text-ink">{m.title}</span>
+                            <span className="shrink-0 text-xs tabular-nums text-soft">{completed}/{m.lessonCount}</span>
+                          </div>
+                          <ProgressBar value={percent} tone={percent === 100 ? 'ok' : 'brand'} label={`${s.name}: ${m.title}, ${completed} of ${m.lessonCount} lessons completed`} className="mt-2 h-1.5" />
+                          {m.lessonCount === 0 && <p className="mt-1 text-xs text-faint">No published lessons</p>}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </details>
+              ))}
+            </section>
+            <div className="hidden sm:block">
+              <Table
+                className="max-h-[65dvh] overflow-y-auto overscroll-contain shadow-none"
+                tableClassName="min-w-[44rem]"
+                scrollLabel="Student progress by module. Scroll horizontally to see all modules."
+              >
+                <thead className="sticky top-0 z-20">
+                  <tr>
+                    <Th className="sticky left-0 z-30 min-w-[12rem]">Student</Th>
+                    <Th className="min-w-[14rem]">Overall</Th>
+                    {data.modules.map((m) => (
+                      <Th key={m.id} className="min-w-[8rem] max-w-[11rem] text-center" title={m.title}>
+                        <span className="block line-clamp-2 whitespace-normal break-words leading-tight" title={m.title}>{m.title}</span>
+                      </Th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.students.map((s) => (
+                    <Tr key={s.id} className="group">
+                      <Td className="sticky left-0 z-10 min-w-[12rem] bg-surface font-medium group-hover:bg-raised/40">{s.name}</Td>
+                      <Td>
+                        <div className="flex min-w-[11rem] items-center gap-2.5">
+                          <ProgressBar value={s.percent} tone={s.percent === 100 ? 'ok' : s.percent < 34 ? 'warn' : 'brand'} label={`${s.name} overall progress`} className="h-1.5" />
+                          <span className="w-9 shrink-0 text-right text-xs tabular-nums text-soft">{s.percent}%</span>
+                        </div>
+                      </Td>
+                      {data.modules.map((m) => <Td key={m.id} className="min-w-[8rem] text-center tabular-nums text-soft">{s.modules[m.id] ?? 0}/{m.lessonCount}</Td>)}
+                    </Tr>
                   ))}
-                </tr>
-              </thead>
-              <tbody>
-                {data.students.map((s) => (
-                  <Tr key={s.id} className="group">
-                    <Td className="sticky left-0 z-10 min-w-[12rem] bg-surface font-medium group-hover:bg-raised/40">{s.name}</Td>
-                    <Td>
-                      <div className="flex min-w-[11rem] items-center gap-2.5">
-                        <ProgressBar value={s.percent} tone={s.percent === 100 ? 'ok' : s.percent < 34 ? 'warn' : 'brand'} label={`${s.name} overall progress`} className="h-1.5" />
-                        <span className="w-9 shrink-0 text-right text-xs tabular-nums text-soft">{s.percent}%</span>
-                      </div>
-                    </Td>
-                    {data.modules.map((m) => <Td key={m.id} className="min-w-[8rem] text-center tabular-nums text-soft">{s.modules[m.id] ?? 0}/{m.lessonCount}</Td>)}
-                  </Tr>
-                ))}
-              </tbody>
-            </Table>
+                </tbody>
+              </Table>
+            </div>
           </>
         )}
       </QueryState>
