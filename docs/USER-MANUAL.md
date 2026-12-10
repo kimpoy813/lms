@@ -210,7 +210,7 @@ You may bookmark learning items for later and highlight text with a private note
 ## 3.4 Submit an assignment
 
 1. Open **Assignments** and select the assignment. Read the full instructions, allowed submission types, attempts, deadline, late policy and any rubric before starting.
-2. Choose **Start** or **Submit**. Enter text if text is allowed and/or attach the requested files. On phones, photos may be resized before upload.
+2. Choose **Start** or **Submit**. Enter text if text is allowed and/or attach the requested files. On phones, photos may be resized before upload. If the connection drops while a file is being sent, the app tries again by itself; a file that still does not arrive stays on the page with **Try again**, so you never have to find the file again.
 3. Review the submission and select **Submit**. Wait for the confirmation/status change; do not assume a file uploaded if it is not listed.
 4. Before the deadline, you may be able to replace or resubmit work if the teacher permits it. Check the attempt/status information on the assignment page.
 5. After grading, open the returned work to see the score, teacher feedback, rubric details and any late penalty. A saved teacher score may not be visible until work is returned.
@@ -755,7 +755,7 @@ Strict quiz controls can detect some browser events, but cannot reliably detect 
 | I cannot sign in | Check e-mail spelling and password case. Use password reset if configured; otherwise contact the administrator. Wait if the account is temporarily locked. |
 | My class is missing | Check you are signed in to the correct account. A join request may still be pending; ask the teacher/admin to confirm enrollment. |
 | I cannot open a lesson or assessment | It may be a draft, scheduled for later, restricted by a prerequisite, outside its availability dates, or in a read-only archived class. Contact the teacher if the expected release date has passed. |
-| My upload is missing | Check file type/size and connection. Wait for upload completion and confirm the filename appears before submitting. Retry only after checking the submission status. |
+| My upload is missing | Check file type/size and connection. Wait for upload completion and confirm the filename appears before submitting. A file that did not arrive stays on the page with **Try again** — the app has already retried a dropped connection a few times, so use that button rather than choosing the file again. Retry only after checking the submission status. |
 | A submission is late or not accepted | Check deadline, close date and allowed file/text types. Contact the teacher with the assignment title and submission time. |
 | Attendance QR or GPS check-in fails | Confirm the session is open; use typed code if offered; allow camera/location; use HTTPS and retry for an accurate GPS fix. Ask the teacher to verify the session or mark attendance manually. |
 | Quiz ended unexpectedly | Do not start a duplicate attempt. Contact the teacher promptly with the quiz name, approximate time and what happened. The teacher can inspect the recorded timeline and decide whether to reopen. |

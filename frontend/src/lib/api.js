@@ -109,6 +109,65 @@ async function json(method, path, options) {
   return { data: payload.data, meta: payload.meta ?? null };
 }
 
+// ── Uploads over a phone network ─────────────────────────────────────────────
+// A student on mobile data is the usual uploader, and mobile data drops: the request ends with
+// no answer at all, which the browser reports as a failed fetch ("Could not reach the server"),
+// and the file is gone from the page. Uploading again by hand is easy to get wrong — the family
+// with the file may already be closed, and the person does not know how much was sent — so a
+// dropped upload is retried here, from the start of the file, a few times with a growing pause.
+// Only failures that say nothing was done are retried: a refused file (too large, not allowed)
+// and a refused session are answers, and asking again would change nothing.
+
+/** How long one attempt may take before it is treated as stalled and tried again. */
+const UPLOAD_ATTEMPT_MS = 120_000;
+/** Pauses between attempts, in milliseconds: after the first, second, third and fourth try. */
+const UPLOAD_RETRY_PAUSES = [1_000, 3_000, 8_000, 20_000];
+/** Failures worth another attempt: no answer at all, a gateway, or the platform timing out. */
+const RETRYABLE_UPLOAD = new Set([0, 408, 502, 503, 504]);
+
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * One file, one request — repeated while the failure says the request never arrived.
+ * @param {File} file
+ * @param {string} path
+ * @param {string} field
+ */
+async function uploadOne(file, path, field) {
+  for (let attempt = 0; ; attempt += 1) {
+    const form = new FormData();
+    form.append(field, file, file.name);
+    // A request that stops moving (the phone changed network, the tunnel died) is cut off
+    // instead of leaving the page saying "Uploading…" for ever.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), UPLOAD_ATTEMPT_MS);
+    try {
+      return (await json('POST', path, { form, signal: controller.signal })).data;
+    } catch (err) {
+      const stalled = err?.name === 'AbortError';
+      const status = stalled ? 0 : err?.status ?? 0;
+      const pauseMs = UPLOAD_RETRY_PAUSES[attempt];
+      const offline = navigator.onLine === false;
+      if (!offline && RETRYABLE_UPLOAD.has(status) && pauseMs !== undefined) {
+        await pause(pauseMs);
+        continue;
+      }
+      // An answer from the server (not allowed, too large, not signed in) already says what is
+      // wrong: pass it on as it is. Only a failure with no answer needs a message of its own.
+      if (status !== 0) throw err;
+      // Nothing was stored, so the person can simply choose the file again — say so plainly.
+      const reason = offline
+        ? 'You are offline, so it was not sent.'
+        : stalled
+          ? 'The connection stopped responding, so it was not sent.'
+          : `The server could not be reached, so it was not sent.`;
+      throw new ApiError(status, stalled ? 'UPLOAD_TIMEOUT' : 'NETWORK', `“${file.name}” could not be uploaded. ${reason} Check your connection and try again.`);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
 async function saveDownload(res, fallbackName) {
   const blob = await res.blob();
   const disposition = res.headers.get('Content-Disposition') ?? '';
@@ -151,7 +210,8 @@ export const api = {
    * Each file travels in its own request: some hosts cap the size of a request, and several
    * files in one would add up. A file over the server's limit is refused here, before any bytes
    * are sent — a host that enforces the cap answers with an error page, not a useful message.
-   * If a later file fails, the error carries the ones already stored as `err.saved`.
+   * If a later file fails, the error carries the ones already stored as `err.saved` (and the name
+   * of the file that did not make it, as `err.fileName`, so the person can choose to try again).
    */
   async upload(files, path = '/files', field = 'files') {
     const { files: list, reduced } = await reducePhotos([...files], { threshold: photoThreshold, limit: uploadLimit ?? 0 });
@@ -162,12 +222,11 @@ export const api = {
     }
     const saved = [];
     for (const file of list) {
-      const form = new FormData();
-      form.append(field, file, file.name);
       try {
-        saved.push(...(await json('POST', path, { form })).data);
+        saved.push(...(await uploadOne(file, path, field)));
       } catch (err) {
         err.saved = saved;
+        err.fileName = file.name;
         throw err;
       }
     }
