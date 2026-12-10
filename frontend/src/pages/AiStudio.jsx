@@ -14,6 +14,7 @@ import { toast } from '../components/toast.jsx';
 import { Alert, Badge, Button, Card, CardHeader, Checkbox, EmptyState, Field, Input, PageHeader, QueryState, Select, Switch, Tabs, Textarea } from '../components/ui.jsx';
 import { api } from '../lib/api.js';
 import { formatScore, plural, relativeTime } from '../lib/format.js';
+import { newRequestId } from '../lib/requestId.js';
 import { useAction } from '../lib/query.js';
 import AiDraftReview from './ai/DraftReview.jsx';
 import QuestionDrafts from './ai/QuestionDrafts.jsx';
@@ -104,7 +105,7 @@ function ModuleTool({ ready, onDone, onOpen }) {
   const [pastedResponse, setPastedResponse] = useState('');
   const [externalError, setExternalError] = useState(null);
   // One id per filled-in form: pressing the button twice returns the same draft instead of two.
-  const [requestId, setRequestId] = useState(() => crypto.randomUUID());
+  const [requestId, setRequestId] = useState(() => newRequestId());
   const set = (name) => (e) => setV((s) => ({ ...s, [name]: e.target.value }));
   const modulePayload = () => ({
     topic: v.topic.trim(), title: v.title.trim() || null, classId: v.classId || null,
@@ -114,8 +115,8 @@ function ModuleTool({ ready, onDone, onOpen }) {
   });
   const generate = useAction(() => api.post('/ai/modules/generate', { clientRequestId: requestId, ...modulePayload() }), {
     invalidate: [['ai', 'requests']],
-    onSuccess: (request) => { onDone(); setRequestId(crypto.randomUUID()); if (request.generated) { toast.success('Draft ready. Review it before using it.'); onOpen(request.generated.id); } },
-    onError: (err) => { if (err.code !== 'AI_IN_PROGRESS') setRequestId(crypto.randomUUID()); return aiError(err, setError); },
+    onSuccess: (request) => { onDone(); setRequestId(newRequestId()); if (request.generated) { toast.success('Draft ready. Review it before using it.'); onOpen(request.generated.id); } },
+    onError: (err) => { if (err.code !== 'AI_IN_PROGRESS') setRequestId(newRequestId()); return aiError(err, setError); },
   });
   const buildPrompt = useAction(() => api.post('/ai/modules/prompt', modulePayload()), {
     onSuccess: (res) => { setExternalPrompt(res.prompt); setExternalError(null); setPastedResponse(''); toast.success('Prompt ready. Copy it into any AI platform.'); },
@@ -123,8 +124,8 @@ function ModuleTool({ ready, onDone, onOpen }) {
   });
   const importDraft = useAction(() => api.post('/ai/modules/import', { clientRequestId: requestId, pastedResponse: pastedResponse.trim(), ...modulePayload() }), {
     invalidate: [['ai', 'requests']],
-    onSuccess: (request) => { onDone(); setRequestId(crypto.randomUUID()); setPastedResponse(''); if (request.generated) { toast.success('Draft created from the AI response. Review it before using it.'); onOpen(request.generated.id); } },
-    onError: (err) => { if (err.code !== 'AI_IN_PROGRESS') setRequestId(crypto.randomUUID()); setExternalError(err.fields?.pastedResponse ?? err.message ?? 'Could not read the pasted response.'); return true; },
+    onSuccess: (request) => { onDone(); setRequestId(newRequestId()); setPastedResponse(''); if (request.generated) { toast.success('Draft created from the AI response. Review it before using it.'); onOpen(request.generated.id); } },
+    onError: (err) => { if (err.code !== 'AI_IN_PROGRESS') setRequestId(newRequestId()); setExternalError(err.fields?.pastedResponse ?? err.message ?? 'Could not read the pasted response.'); return true; },
   });
   const copyPrompt = async () => {
     try {

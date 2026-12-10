@@ -16,9 +16,16 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <title>Discenda — Learning Management System</title>
     <!-- Applies the saved colour scheme before first paint (an external file: the CSP forbids inline scripts). -->
+    <script src="/compat.js"></script>
     <script src="/theme-init.js"></script>
   </head>
   <body>
+    <div id="boot-status" role="status" aria-live="polite" style="max-width: 42rem; margin: 12vh auto; padding: 1.5rem; font: 16px/1.5 system-ui, sans-serif; color: #202a35">
+      <strong>Discenda is starting…</strong>
+      <p>If this page stays blank, reload it and try the latest Safari or Chrome. If it still does not open, turn off content blockers for this site or try another network, then tell your school which device and browser you used.</p>
+      <button id="boot-retry" type="button" style="padding: .6rem 1rem; font: inherit; cursor: pointer">Reload Discenda</button>
+    </div>
+    <script src="/boot-status.js"></script>
     <div id="root"></div>
     <noscript>Discenda needs JavaScript to run.</noscript>
     <script type="module" src="/src/main.jsx"></script>

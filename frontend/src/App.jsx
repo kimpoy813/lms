@@ -173,6 +173,10 @@ function QuizGuardRelay() {
 }
 
 export default function App() {
+  useEffect(() => {
+    window.discendaAppStarted?.();
+  }, []);
+
   return (
     <>
     <QuizGuardRelay />

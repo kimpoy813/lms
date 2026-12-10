@@ -48,7 +48,9 @@ export default defineConfig({
   server: { host: '0.0.0.0', port: 5173, strictPort: true, allowedHosts: ['localhost', '127.0.0.1', ...extraHosts], proxy },
   preview: { host: '0.0.0.0', port: 5173, strictPort: true, allowedHosts: ['localhost', '127.0.0.1', ...extraHosts], proxy },
   build: {
-    target: 'es2022',
+    // Support older school-issued devices (iOS Safari 14 and Chromium 87-era laptops).
+    // compat.js supplies Array.prototype.at, which is an API esbuild cannot transpile.
+    target: ['safari14', 'chrome87'],
     chunkSizeWarningLimit: 900,
     rollupOptions: {
       output: {
