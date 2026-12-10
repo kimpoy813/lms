@@ -185,7 +185,7 @@ function JoinDialog({ onClose }) {
 
 function CreateClassDialog({ onClose }) {
   const navigate = useNavigate();
-  const { isAdmin, can } = useAuth();
+  const { user, isAdmin, can } = useAuth();
   const semesters = useQuery({ queryKey: ['catalog', 'semesters'], queryFn: () => api.get('/catalog/semesters') });
   const courses = useQuery({ queryKey: ['catalog', 'courses'], queryFn: () => api.get('/catalog/courses') });
   const sections = useQuery({ queryKey: ['catalog', 'sections'], queryFn: () => api.get('/catalog/sections') });
@@ -210,6 +210,9 @@ function CreateClassDialog({ onClose }) {
   });
 
   const v = form.values;
+  const selectedTeacher = isAdmin ? (teachers.data?.find((t) => t.id === v.teacherId) ?? null) : user;
+  const departmentId = isAdmin ? selectedTeacher?.teacherProfile?.departmentId : user.teacherProfile?.departmentId;
+  const visibleCourses = (courses.data ?? []).filter((c) => c.isActive && (!departmentId || !c.departmentId || c.departmentId === departmentId));
   const semesterId = v.semesterId || semesters.data?.find((s) => s.isCurrent)?.id || semesters.data?.[0]?.id || '';
   const submit = (e) => {
     e.preventDefault();
@@ -237,10 +240,10 @@ function CreateClassDialog({ onClose }) {
         <form id="class-form" onSubmit={submit} className="space-y-4">
           {error && <Alert tone="bad">{error}</Alert>}
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Course" required error={form.errors.courseId}>
+            <Field label="Course" required error={form.errors.courseId} hint={departmentId ? 'Showing courses from the assigned department and shared courses.' : undefined}>
               <Select {...form.bind('courseId')} required>
                 <option value="">Choose a course…</option>
-                {(courses.data ?? []).filter((c) => c.isActive).map((c) => <option key={c.id} value={c.id}>{c.code} — {c.title}</option>)}
+                {visibleCourses.map((c) => <option key={c.id} value={c.id}>{c.code} — {c.title}</option>)}
                 {mayAddCatalog && <option value="new">＋ Add a new course…</option>}
               </Select>
             </Field>
@@ -272,9 +275,9 @@ function CreateClassDialog({ onClose }) {
           {v.sectionId === 'new' && <Field label="Room" optional><Input {...form.bind('room')} placeholder="Room 204" /></Field>}
           {isAdmin && (
             <Field label="Teacher" required error={form.errors.teacherId}>
-              <Select {...form.bind('teacherId')} required>
+              <Select value={v.teacherId} onChange={(e) => { form.set('teacherId', e.target.value); form.set('courseId', ''); }} required>
                 <option value="">Choose a teacher…</option>
-                {(teachers.data ?? []).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                {(teachers.data ?? []).map((t) => <option key={t.id} value={t.id}>{t.name}{t.teacherProfile?.department?.name ? ` · ${t.teacherProfile.department.name}` : ''}</option>)}
               </Select>
             </Field>
           )}

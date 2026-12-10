@@ -214,11 +214,16 @@ classesRouter.post('/', requireRole('TEACHER', 'ADMIN'), validate({ body: classB
   assertNoScheduleOverlap(body.schedules);
 
   let teacherId = req.user.id;
+  let teacherDepartmentId = req.user.role === 'TEACHER' ? req.user.teacherProfile?.departmentId ?? null : null;
   if (req.user.role === 'ADMIN') {
     if (!body.teacherId) throw fieldErrors({ teacherId: 'Choose the teacher for this class.' });
-    const teacher = await prisma.user.findFirst({ where: { id: body.teacherId, role: 'TEACHER', status: 'ACTIVE' }, select: { id: true } });
+    const teacher = await prisma.user.findFirst({
+      where: { id: body.teacherId, role: 'TEACHER', status: 'ACTIVE' },
+      select: { id: true, teacherProfile: { select: { departmentId: true } } },
+    });
     if (!teacher) throw fieldErrors({ teacherId: 'Choose an active teacher account.' });
     teacherId = teacher.id;
+    teacherDepartmentId = teacher.teacherProfile?.departmentId ?? null;
   }
   const semester = await prisma.semester.findUnique({ where: { id: body.semesterId } });
   if (!semester) throw fieldErrors({ semesterId: 'Choose a semester.' });
@@ -227,14 +232,23 @@ classesRouter.post('/', requireRole('TEACHER', 'ADMIN'), validate({ body: classB
   const cls = await prisma.$transaction(async (tx) => {
     let courseId = body.courseId;
     if (courseId) {
-      const course = await tx.course.findFirst({ where: { id: courseId, isActive: true }, select: { id: true } });
+      const course = await tx.course.findFirst({ where: { id: courseId, isActive: true }, select: { id: true, departmentId: true } });
       if (!course) throw fieldErrors({ courseId: 'Choose a course from the list.' });
+      if (teacherDepartmentId && course.departmentId && course.departmentId !== teacherDepartmentId) {
+        throw fieldErrors({ courseId: 'Choose a course from your assigned department.' });
+      }
     } else {
       const code = plainText(body.newCourse.code, 20).toUpperCase().replace(/\s+/g, ' ');
       const title = plainText(body.newCourse.title, 150);
       if (!code || !title) throw fieldErrors({ 'newCourse.code': 'Enter a subject code and title.' });
       const existing = await tx.course.findFirst({ where: { code: { equals: code, mode: 'insensitive' } } });
-      courseId = existing ? existing.id : (await tx.course.create({ data: { code, title, units: body.newCourse.units } })).id;
+      courseId = existing ? existing.id : (await tx.course.create({ data: { code, title, units: body.newCourse.units, departmentId: teacherDepartmentId } })).id;
+      if (existing && teacherDepartmentId) {
+        const existingCourse = await tx.course.findUnique({ where: { id: existing.id }, select: { departmentId: true } });
+        if (existingCourse?.departmentId && existingCourse.departmentId !== teacherDepartmentId) {
+          throw fieldErrors({ newCourse: 'This course code is already used by a different department.' });
+        }
+      }
     }
 
     let sectionId = body.sectionId ?? null;

@@ -233,10 +233,16 @@ describe('self-registration', () => {
     expect(closed.status).toBe(403);
     await setSetting('registration.allowTeacherSelfSignup', true);
     try {
-      const body = form({ role: 'TEACHER', studentNumber: undefined });
+      const missingDepartment = await anonymous().post('/api/auth/register').send(form({ role: 'TEACHER', studentNumber: undefined }));
+      expect(missingDepartment.status).toBe(422);
+      expect(missingDepartment.body.error.details.fields.departmentId).toBeTruthy();
+      const department = await prisma.department.create({ data: { code: uid('DEP').toUpperCase(), name: 'Teacher Signup Department' } });
+      const body = form({ role: 'TEACHER', studentNumber: undefined, departmentId: department.id });
       const open = await anonymous().post('/api/auth/register').send(body);
       expect(open.status).toBe(201);
       expect(open.body.data.requiresApproval).toBe(true);
+      const createdTeacher = await prisma.user.findUnique({ where: { email: body.email }, include: { teacherProfile: true } });
+      expect(createdTeacher.teacherProfile.departmentId).toBe(department.id);
       const login = await anonymous().post('/api/auth/login').send({ email: body.email, password: body.password });
       expect(login.body.error.code).toBe('ACCOUNT_PENDING');
     } finally {
@@ -341,6 +347,18 @@ describe('changing the password', () => {
 });
 
 describe('profile', () => {
+  it('lets a teacher choose an active department on their profile', async () => {
+    const teacher = await actor('TEACHER');
+    const department = await prisma.department.create({ data: { code: uid('DEP').toUpperCase(), name: 'Profile Department' } });
+    const updated = await teacher.patch('/api/auth/profile', { teacherProfile: { departmentId: department.id } });
+    expect(updated.status).toBe(200);
+    expect(updated.body.data.teacherProfile.departmentId).toBe(department.id);
+    const inactive = await prisma.department.create({ data: { code: uid('DEP').toUpperCase(), name: 'Inactive Department', isActive: false } });
+    const rejected = await teacher.patch('/api/auth/profile', { teacherProfile: { departmentId: inactive.id } });
+    expect(rejected.status).toBe(422);
+    expect(rejected.body.error.details.fields['teacherProfile.departmentId']).toMatch(/active department/);
+  });
+
   it('lets a user edit their own details but not their role or e-mail', async () => {
     const student = await actor('STUDENT');
     const res = await student.patch('/api/auth/profile', { firstName: '<b>Ana</b>', role: 'ADMIN', email: 'x@y.z', emailNotifications: true });

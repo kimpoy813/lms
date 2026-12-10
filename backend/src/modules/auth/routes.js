@@ -123,10 +123,16 @@ authRouter.get('/config', async (req, res) => {
       .filter((u) => (perRole[u.role] += 1) <= 4)
       .map((u) => ({ email: u.email, role: u.role, name: `${u.firstName} ${u.lastName}` }));
   }
+  const departments = await prisma.department.findMany({
+    where: { isActive: true },
+    select: { id: true, code: true, name: true },
+    orderBy: { code: 'asc' },
+  });
   ok(res, {
     institutionName: settings['institution.name'],
     allowStudentSelfSignup: settings['registration.allowStudentSelfSignup'],
     allowTeacherSelfSignup: settings['registration.allowTeacherSelfSignup'],
+    departments,
     // Without e-mail there are no reset links: the sign-in pages say whom to ask instead.
     emailEnabled: mailAvailable(),
     // Demo accounts are a development convenience and never exist in production.
@@ -236,6 +242,7 @@ const registerSchema = z.object({
   email: zEmail,
   password: z.string().max(200),
   studentNumber: z.string().trim().max(40).optional(),
+  departmentId: zId.optional(),
   acceptPrivacyNotice: z.literal(true, { error: 'You must accept the privacy notice to create an account.' }),
 });
 
@@ -254,6 +261,11 @@ authRouter.post('/register', authLimiter, validate({ body: registerSchema }), as
   const policy = passwordPolicyError(body.password, { email: body.email, firstName, lastName });
   if (policy) errors.password = policy;
   if (body.role === 'STUDENT' && !body.studentNumber) errors.studentNumber = 'Enter your student number.';
+  if (body.role === 'TEACHER' && !body.departmentId) errors.departmentId = 'Choose your assigned department.';
+  if (body.role === 'TEACHER' && body.departmentId) {
+    const department = await prisma.department.findFirst({ where: { id: body.departmentId, isActive: true }, select: { id: true } });
+    if (!department) errors.departmentId = 'Choose an active department from the list.';
+  }
   if (!firstName) errors.firstName = 'Required';
   if (!lastName) errors.lastName = 'Required';
   if (Object.keys(errors).length > 0) throw fieldErrors(errors);
@@ -279,7 +291,7 @@ authRouter.post('/register', authLimiter, validate({ body: registerSchema }), as
       passwordChangedAt: new Date(),
       ...(body.role === 'STUDENT'
         ? { studentProfile: { create: { studentNumber: plainText(body.studentNumber, 40) } } }
-        : { teacherProfile: { create: {} } }),
+        : { teacherProfile: { create: { departmentId: body.departmentId } } }),
     },
     include: userInclude,
   });
@@ -435,6 +447,7 @@ const profileSchema = z.object({
   avatarFileId: zId.nullable().optional(),
   teacherProfile: z
     .object({
+      departmentId: zId.nullable().optional(),
       position: z.string().trim().max(120).nullable().optional(),
       specialization: z.string().trim().max(200).nullable().optional(),
       consultationHours: z.string().trim().max(300).nullable().optional(),
@@ -465,6 +478,13 @@ authRouter.patch('/profile', requireAuth, validate({ body: profileSchema }), asy
   if (body.teacherProfile && req.user.role === 'TEACHER') {
     const t = body.teacherProfile;
     const profile = {};
+    if (t.departmentId !== undefined) {
+      if (t.departmentId) {
+        const department = await prisma.department.findFirst({ where: { id: t.departmentId, isActive: true }, select: { id: true } });
+        if (!department) throw fieldErrors({ 'teacherProfile.departmentId': 'Choose an active department from the list.' });
+      }
+      profile.departmentId = t.departmentId;
+    }
     for (const key of ['position', 'specialization', 'consultationHours', 'bio']) {
       if (t[key] !== undefined) profile[key] = t[key] ? plainText(t[key], key === 'bio' ? 2000 : 300) : null;
     }

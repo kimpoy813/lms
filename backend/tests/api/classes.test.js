@@ -31,6 +31,18 @@ describe('creating a class', () => {
     expect(await prisma.auditLog.count({ where: { action: 'class.create', entityId: res.body.data.id } })).toBe(1);
   });
 
+  it('limits a teacher to courses from their assigned department', async () => {
+    const teacher = await actor('TEACHER');
+    const department = await prisma.department.create({ data: { code: uid('DEP').toUpperCase(), name: 'Assigned department' } });
+    const otherDepartment = await prisma.department.create({ data: { code: uid('DEP').toUpperCase(), name: 'Other department' } });
+    await prisma.teacherProfile.update({ where: { userId: teacher.user.id }, data: { departmentId: department.id } });
+    const course = await prisma.course.create({ data: { code: uid('CRS').toUpperCase(), title: 'Other department course', departmentId: otherDepartment.id } });
+    const semester = await createSemester();
+    const res = await teacher.post('/api/classes', { courseId: course.id, semesterId: semester.id, schedules: [] });
+    expect(res.status).toBe(422);
+    expect(res.body.error.details.fields.courseId).toMatch(/assigned department/);
+  });
+
   it('refuses a duplicate class and invalid schedules', async () => {
     const teacher = await actor('TEACHER');
     const semester = await createSemester();
