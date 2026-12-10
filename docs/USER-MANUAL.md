@@ -1,9 +1,9 @@
 # Discenda User Manual
 
 **A practical guide for students, teachers and administrators**  
-Version 1.0 · 10 December 2026
+Version 1.2 · 10 December 2026
 
-> This manual describes the Discenda web application. Your school may rename the institution, restrict features, or leave optional services (such as e-mail, AI authoring, or an external code judge) unconfigured. Menus also vary by role and class permissions.
+> This manual describes the Discenda web application. Screenshots are genuine captures of the running application using seeded demo accounts; names, classes, dates, counts and scores are sample data. Your school may rename the institution, restrict features, or leave optional services (such as e-mail, AI authoring, or an external code judge) unconfigured. Menus also vary by role and class permissions.
 
 ## Contents
 
@@ -25,6 +25,24 @@ Discenda is a learning management system for schools and colleges. It brings tog
 - **Teacher** — manages assigned classes and learning activities, evaluates work, manages attendance and gradebooks, and communicates with students.
 - **Administrator** — manages the institution's accounts, academic catalogue, enrolment, settings and permissions. Administrators can also access class-management functions.
 
+### Choose your quick-start path
+
+- **Student:** sign in → open **My classes** → accept an invitation or join with a class code → open a class → check announcements and due work → study a lesson or submit an assignment.
+- **Teacher:** sign in → open **Classes** → check class **Settings** and **People** → publish lessons/resources → create assignments/quizzes → plan attendance and gradebook release.
+- **Administrator:** sign in → review the setup checklist on the **Dashboard** → build the academic catalogue → add users → create classes/enrol students → review **Settings** and **Permissions**.
+
+If you're looking for one task, use the **Quick reference** at the end. Feature availability depends on your account role and permissions.
+
+### The words used in this guide
+
+- **Institution** — the school or college using Discenda.
+- **Course** — the catalogue subject (for example, Introduction to Computing). A **class** is a particular course offering for a term/section, with a teacher, roster and schedule.
+- **Enrollment** — membership of a student in a class. An invitation or pending join request is not yet active enrollment.
+- **Module and lesson** — a module groups related lessons; a lesson is an individual learning page.
+- **Draft, scheduled and published** — a draft is private to its author/teacher; scheduled content becomes available at its release time; published content is available to its audience subject to dates and prerequisites.
+- **Points and weights** — points measure performance on one item; weights determine how categories or grading periods contribute to a final grade.
+- **Returned and released** — returned work gives a student access to feedback/score; released grades make a grading period's grade visible. A teacher may save a score before returning it.
+
 ## 1.2 Sign in and account setup
 
 1. Open the Discenda address supplied by your school. Use the current browser version and, for QR/GPS attendance, a secure HTTPS connection.
@@ -36,6 +54,10 @@ Discenda is a learning management system for schools and colleges. It brings tog
 
 An account may be temporarily locked after repeated unsuccessful sign-ins. Wait for the displayed period or ask an administrator for help; do not repeatedly retry guessed passwords.
 
+![Discenda sign-in page.](manual-assets/account-sign-in.png)
+
+*Figure 1. Discenda sign-in page. This genuine application screenshot contains illustrative demo data.*
+
 ## 1.3 First sign-in checklist
 
 - Open **Profile and security** from your account menu. Confirm your name and contact details, add an avatar if desired, and review password/security options.
@@ -44,9 +66,25 @@ An account may be temporarily locked after repeated unsuccessful sign-ins. Wait 
 - Use the global search (magnifying-glass button) to find classes and available learning items.
 - On a phone, use the menu button to open the same navigation as the desktop sidebar. The layout adapts to smaller screens.
 
-## 1.4 Installation and sign-out
+## 1.4 Profile, security and notifications
 
-On supported browsers, **Install app** in the account menu adds Discenda to the device's home screen or app launcher. It is still the same account and web application. Use **Sign out** when sharing a device. A session can also be revoked from profile/security settings if that option is available.
+Open **Profile and security** from the account menu. You can update personal details that your role is allowed to edit and upload/remove a profile picture. E-mail and school ID numbers are usually managed by the administrator. Teachers may also maintain position, specialization, consultation hours and a short biography.
+
+Use the **Password** section to change your password; changing it signs out other devices. In **Where you are signed in**, review active sessions and sign out a device you do not recognize. Turn on e-mail notifications only if the institution has working e-mail. Use the push-notification card to opt in on a supported device; browser permission and a configured push service are required. Notifications still appear inside Discenda.
+
+The **Your data** area links to the privacy notice. Ask the school's registrar/data protection contact about record correction, export or deletion requests.
+
+![Profile and security settings](manual-assets/student-profile-security.png)
+
+*Figure 2. Student profile and security settings. Account options vary by role and institution.*
+
+![In-app notifications](manual-assets/student-notifications.png)
+
+*Figure 3. Notification history and filters.*
+
+## 1.5 Installation and sign-out
+
+On supported browsers, **Install app** in the account menu adds Discenda to the device's home screen or app launcher. It is still the same account and web application. Use **Sign out** when sharing a device.
 
 # 2. Using the application
 
@@ -56,24 +94,54 @@ The role-specific sidebar is the main way to move around. The top bar contains s
 
 Most lists provide search, filters, status badges, menus for actions and pagination. Forms show validation errors beside the field that needs attention. Save or Post confirms a change; Cancel closes a form without saving. Destructive actions use a confirmation step. If something appears out of date after an action, refresh the page or revisit the item; changes may take a moment to sync.
 
+### Where features live
+
+| Role | Main navigation | Inside a class |
+|---|---|---|
+| Student | Dashboard, My classes, Check in, Grades, Coding practice; Announcements, Messages, Calendar, Consultations | Overview, Lessons, Assignments, Quizzes, Attendance, Grades, Discussions, Resources, Announcements, People (if visible) |
+| Teacher | Dashboard, Classes, Question banks, Rubrics, Coding problems, AI studio; Announcements, Messages, Calendar, Consultations | Overview, Lessons, Assignments, Quizzes, Attendance, Gradebook, Discussions, Resources, Announcements, People, Analytics, Settings |
+| Administrator | Dashboard, Users, Classes, Enrolment, Academic catalogue; Announcements, Messages, Calendar; Permissions, Settings, Audit log | Administrators can also open and manage classes, subject to their permissions. |
+
+The notification bell opens recent alerts and **Notifications**; **Profile and security** and **Sign out** are in the account menu. Your exact menu can be shorter if a feature is disabled or you lack permission. On a phone, open the menu button to see the same role-specific pages.
+
 ## 2.2 Dashboard
 
 The dashboard is a role-aware summary, not a substitute for the detailed class pages. Students see class and study reminders, upcoming or overdue work, recent announcements and grade-related items. Teachers see a summary of their classes and the work, requests or attendance items that need attention. Administrators see institution-level activity and setup information. Select a card or link to open the corresponding record.
 
 ![Student dashboard showing classes, to-do items, today's schedule, recent grades and announcements](manual-assets/student-dashboard.png)
 
-*Figure 1. Student dashboard in the Discenda demo environment. The counts and names are sample data; your view reflects your own account.*
+*Figure 4. Student dashboard in the Discenda demo environment. The counts and names are sample data; your view reflects your own account.*
+
+![Teacher dashboard with class activity and items needing attention.](manual-assets/teacher-dashboard.png)
+
+*Figure 5. Teacher dashboard with class activity and items needing attention. The interface and sample data may differ at your school.*
+
+![Administrator dashboard and institutional setup guide.](manual-assets/admin-dashboard-setup.png)
+
+*Figure 6. Administrator dashboard and institutional setup guide. The interface and sample data may differ at your school.*
 
 ## 2.3 Notifications
 
-The bell shows recent alerts and an unread count. Selecting an alert marks it read and opens the linked announcement, grade, request, quiz attempt or other item when a link is provided. Choose **See all notifications** to search the full notification list, or **Mark all as read** to clear the unread state. Real-time alerts can appear while the app is open. Web push and e-mail depend on device/browser permissions and institutional configuration; in-app notifications remain the primary record.
+The bell shows recent alerts and an unread count. Selecting an alert marks it read and opens the linked announcement, grade, request, quiz attempt or other item when a link is provided. Choose **See all notifications** to browse the history, filter to unread items, mark all as read, or delete an item. Real-time alerts can appear while the app is open. Web push and e-mail depend on device/browser permissions and institutional configuration; in-app notifications remain the primary record.
 
 ## 2.4 Search, calendar and messages
 
 - **Search** finds items you are allowed to access, such as classes, modules, lessons, assignments, quizzes, announcements, resources and people. Results respect role and class access.
-- **Calendar** brings together dated items relevant to your role, such as class schedules, deadlines and appointments. Open an item to go to its source. Calendar items reflect the dates entered by the teacher or institution; confirm important dates with the class page.
+- **Calendar** shows class meetings, assignment due dates, quiz closing dates, consultations and events in a month view. Select a day to see its items, use **Today** or the arrows to move around, and export the visible date range as an `.ics` file for another calendar app. Times use the school's configured time zone. Everyone can add personal events; teachers can also add events for one class or affected classes; administrators may also post institution-wide events. Students see events relevant to their classes or the whole school. A teacher's leave notice can notify affected students. Check the source assignment/class for the latest instructions.
 - **Messages** supports direct conversations. Open a conversation to read and reply; unread conversations are indicated in navigation. Use class discussions for questions meant for the class rather than private messages.
-- **Consultations** supports teacher/student appointment booking. Teachers publish availability; students select an available slot and manage their requests. The exact actions shown depend on the consultation status and the user's role.
+- **Consultations** supports teacher/student appointment booking. Teachers publish dated slots with a time, place/note and capacity. Students choose an available slot and may add a topic; canceling a booking notifies the teacher. Teachers can remove a slot, which notifies students who booked it. The exact actions shown depend on the slot status and the user's role.
+
+![Student calendar with class events and deadlines.](manual-assets/student-calendar.png)
+
+*Figure 7. Student calendar with class events and deadlines. The interface and sample data may differ at your school.*
+
+![Student direct-message inbox.](manual-assets/student-messages.png)
+
+*Figure 8. Student direct-message inbox. The interface and sample data may differ at your school.*
+
+![Student consultation slots and booking status.](manual-assets/student-consultations.png)
+
+*Figure 9. Student consultation slots and booking status. The interface and sample data may differ at your school.*
 
 # 3. Student guide
 
@@ -83,9 +151,17 @@ There are two common ways to join:
 
 1. Go to **My classes** and choose the join action. Enter the class enrollment code shared by the teacher, if joining by code is enabled.
 2. If the class requires approval, the request appears as pending. Wait for the teacher or administrator to approve it; a pending request does not grant access to course content.
-3. Alternatively, an administrator or teacher can add your account directly or send an invitation to your e-mail address. Accept an invitation and finish account setup.
+3. Alternatively, an administrator or teacher can add your account directly or send an invitation to your e-mail address. Open **My classes**, review the invitation and choose **Accept** or **Decline**. Accept it and finish account setup; contact the teacher/admin if the invite belongs to the wrong account.
 
 If a code is rejected, check that it is current and typed exactly. Teachers can disable or regenerate codes. Contact the class teacher or school administrator if you are unsure which class to join.
+
+![Student My classes page, including available classes and invitations.](manual-assets/student-classes-and-invitations.png)
+
+*Figure 10. Student My classes page, including available classes and invitations. The interface and sample data may differ at your school.*
+
+![Join-by-code dialog; the school may require teacher approval.](manual-assets/student-join-with-code.png)
+
+*Figure 11. Join-by-code dialog; the school may require teacher approval. The interface and sample data may differ at your school.*
 
 ## 3.2 Open a class
 
@@ -105,7 +181,11 @@ Archived classes may remain visible as a record but are read-only.
 
 ![Student class overview with continue learning, progress, schedule, announcements and teacher contact](manual-assets/student-class-overview.png)
 
-*Figure 2. A class overview. The available shortcuts and details depend on the class and your role.*
+*Figure 12. A class overview. The available shortcuts and details depend on the class and your role.*
+
+![Student class Lessons tab showing published modules.](manual-assets/student-lessons-and-modules.png)
+
+*Figure 13. Student class Lessons tab showing published modules. This genuine application screenshot contains illustrative demo data.*
 
 ## 3.3 Study lessons and modules
 
@@ -113,11 +193,19 @@ A **module** groups lessons by topic, unit or week. Open a published module, the
 
 For long modules, choose the book/reader view where available. It presents the module as a sequence of chapters and includes reading controls such as typography or page layout where supported. Return to the module outline to switch lessons or review your progress.
 
-You may bookmark learning items for later and highlight text with a private note. Bookmarks and highlights are personal: other students and teachers do not see your private highlights. Remove or recolour a highlight from the reader controls. If a module has **AI Study Coach**, use it after finishing the published chapters to review takeaways, flashcards and ungraded recall questions. It is a study aid, not a submitted assessment or official grade.
+You may bookmark learning items for later and highlight text with a private note. Bookmarks and highlights are personal: other students and teachers do not see your private highlights. Remove or recolour a highlight from the reader controls. After you complete the final published chapter in a module, **AI Study Coach** appears if your teacher has enabled it for students. Use it to review takeaways, flashcards and ungraded recall questions. If it is disabled, ask your teacher; the coach is a study aid, not a submitted assessment or official grade.
 
 ![Student lessons tab showing a module outline and Read as book control](manual-assets/student-lessons.png)
 
-*Figure 3. Published module and lesson outline from the student view.*
+*Figure 14. Published module and lesson outline from the student view.*
+
+![Module opened in the book-style reader.](manual-assets/student-book-reader.png)
+
+*Figure 15. Module opened in the book-style reader. The interface and sample data may differ at your school.*
+
+![Final lesson and Study Coach state. Availability depends on completion and the teacher setting.](manual-assets/student-reader-and-study-coach.png)
+
+*Figure 16. Final lesson and Study Coach state. Availability depends on completion and the teacher setting. The interface and sample data may differ at your school.*
 
 ## 3.4 Submit an assignment
 
@@ -129,19 +217,39 @@ You may bookmark learning items for later and highlight text with a private note
 
 If a deadline has passed, the assignment may still accept late work depending on its settings. A late penalty, when enabled, appears alongside the raw score. Ask the teacher before submitting a duplicate if the first submission is shown as received.
 
+![Student assignment list and due/status information.](manual-assets/student-assignments.png)
+
+*Figure 17. Student assignment list and due/status information. The interface and sample data may differ at your school.*
+
+![Assignment detail with instructions, submission and feedback areas.](manual-assets/student-assignment-details.png)
+
+*Figure 18. Assignment detail with instructions, submission and feedback areas. The interface and sample data may differ at your school.*
+
 ## 3.5 Take a quiz or examination
 
 1. Open the quiz and review availability, time limit, number of attempts, instructions and any fairness/strict rules before starting.
 2. Start only when ready. A timed quiz uses a server-enforced timer; keep the page open and your connection stable. Answers are autosaved, but wait for save indicators and final submission confirmation.
-3. Work through each part and question. Depending on the quiz, you may see multiple choice, true/false, multiple response, matching, ordering, short-answer, essay, file upload, code or other question types. Some quizzes draw questions randomly from a pool.
+3. Work through each part and question. Discenda supports multiple choice, multiple response, true/false, modified true/false, identification, short answer, fill in the blanks, matching, ordering, essay, file upload and programming questions. Some quizzes draw questions randomly from a pool. Use the navigation and part names to keep your place; question shuffling does not change the teacher's part sequence.
 4. Review unanswered questions if time permits, then submit. The attempt is marked automatically where an answer key exists; essays and some files may wait for teacher marking.
 5. Results become available according to the teacher's release settings. Do not expect correct answers or scores to appear immediately if results are being held.
+
+### How quiz marking works
+
+Most answer-key questions are marked when you submit. Multiple response and fill-in-the-blank/matching questions can award partial credit. Modified true/false questions may award part of the points for identifying a false statement and the remainder for an accepted correction. Short answers are checked against the teacher's accepted answers; sentence answers may be compared by key ideas rather than exact wording. Essays and file uploads need teacher marking. A short answer with no answer key may also wait for the teacher. If the result is marked pending, wait for the teacher rather than resubmitting another attempt.
 
 ### Strict quiz rules
 
 If strict rules are enabled, read the quiz's on-screen instructions before accepting and starting. Depending on configuration, leaving the quiz page or window, copying/pasting question text, screenshots or printing can trigger a warning or end the attempt. The warning count is set by the teacher. Keep the quiz tab in front, close unrelated apps/tabs, disable interruptions, charge the device and avoid reloading. If a technical interruption or a mistaken violation ends an attempt, contact the teacher; only the teacher/administrator can reopen or decide what to do with an ended attempt.
 
 Strict rules are browser-based safeguards, not foolproof proctoring. They may react to device/browser interruptions, and they cannot reliably detect every form of cheating or a second device. See the quiz instructions and the school's assessment policy.
+
+![Student quiz list showing availability and status.](manual-assets/student-quizzes.png)
+
+*Figure 19. Student quiz list showing availability and status. The interface and sample data may differ at your school.*
+
+![Quiz information and pre-attempt details.](manual-assets/student-quiz-details.png)
+
+*Figure 20. Quiz information and pre-attempt details. The interface and sample data may differ at your school.*
 
 ## 3.6 Attend class and check in
 
@@ -150,6 +258,14 @@ When your teacher opens a session, use **Check in** or the class **Attendance** 
 If a QR scan is not working, use the typed code if offered. For location errors, confirm HTTPS, allow location permission, enable device location and try near a window or outdoors briefly if safe. A vague/inaccurate GPS fix may be rejected. Do not share a code; rotating QR codes expire quickly.
 
 Review your attendance record. If it is incorrect, submit a correction request from the attendance page and include a clear explanation. The teacher decides whether to approve it. The app uses location only at check-in when required; coordinates are not retained, though a distance/accuracy result and refused attempt may be retained for the school's configured period.
+
+![Student check-in screen; QR and typed-code options depend on the session.](manual-assets/student-check-in.png)
+
+*Figure 21. Student check-in screen; QR and typed-code options depend on the session. The interface and sample data may differ at your school.*
+
+![Student attendance history and correction-request area.](manual-assets/student-attendance-history.png)
+
+*Figure 22. Student attendance history and correction-request area. The interface and sample data may differ at your school.*
 
 ## 3.7 View grades and ask for review
 
@@ -161,7 +277,11 @@ If anonymous class ranking is enabled when grades are released, the grade page m
 
 ![Student class grade view showing a released grading period and grade computation](manual-assets/student-released-grades.png)
 
-*Figure 4. Student grade page for a sample class with a released period. A class with unreleased grades instead explains that no class grades have been released yet.*
+*Figure 23. Student grade page for a sample class with a released period. A class with unreleased grades instead explains that no class grades have been released yet.*
+
+![Student grade overview.](manual-assets/student-grades.png)
+
+*Figure 24. Student grade overview. This genuine application screenshot contains illustrative demo data.*
 
 ## 3.8 Discussions, announcements, resources and messages
 
@@ -170,9 +290,33 @@ If anonymous class ranking is enabled when grades are released, the grade page m
 - **Resources:** search or filter shared readings, links, files and videos. Open or download only resources you are authorized to access.
 - **Messages:** use direct messages for private questions. For questions that benefit everyone, use a class discussion instead.
 
+![Student discussion thread and reply area.](manual-assets/student-discussion-thread.png)
+
+*Figure 25. Student discussion thread and reply area. The interface and sample data may differ at your school.*
+
+![Student announcement feed.](manual-assets/student-announcements.png)
+
+*Figure 26. Student announcement feed. The interface and sample data may differ at your school.*
+
+![Student class resources.](manual-assets/student-resources.png)
+
+*Figure 27. Student class resources. The interface and sample data may differ at your school.*
+
+![Student class discussion list.](manual-assets/student-discussions.png)
+
+*Figure 28. Student class discussion list. This genuine application screenshot contains illustrative demo data.*
+
 ## 3.9 Coding practice
 
 Open **Coding practice** to browse problems and select one. Read the problem statement, input/output format, examples and constraints. Write your program in the editor, choose the language offered and run it against visible examples. Use **Check/Submit** to run the judge tests when enabled. Hidden tests are not shown. A local Python run may happen in your own browser; final judging can require the institution's optional sandbox/judge service. If the judge is unavailable, save your code and contact the teacher. Code in a quiz is governed by the quiz's assessment rules.
+
+![Student coding-practice list.](manual-assets/student-coding-practice.png)
+
+*Figure 29. Student coding-practice list. The interface and sample data may differ at your school.*
+
+![Coding problem workspace; execution availability depends on the configured judge.](manual-assets/student-coding-problem.png)
+
+*Figure 30. Coding problem workspace; execution availability depends on the configured judge. The interface and sample data may differ at your school.*
 
 # 4. Teacher guide
 
@@ -188,6 +332,22 @@ Open **Classes** and choose a class you teach. Review its overview and **Setting
 
 At term end, archive the class to preserve its records while making it read-only. Restore it only when edits are needed. A class rollover can create a new term's class with copied setup and draft copies of learning content; it does not copy students or grades. Confirm all copied material before publishing.
 
+![New class form; course/term choices depend on the institution catalogue.](manual-assets/teacher-new-class-form.png)
+
+*Figure 31. New class form; course/term choices depend on the institution catalogue. The interface and sample data may differ at your school.*
+
+![Teacher class roster and enrollment controls.](manual-assets/teacher-people-roster.png)
+
+*Figure 32. Teacher class roster and enrollment controls. The interface and sample data may differ at your school.*
+
+![Class settings, including enrollment and student-facing options.](manual-assets/teacher-class-settings.png)
+
+*Figure 33. Class settings, including enrollment and student-facing options. The interface and sample data may differ at your school.*
+
+![Teacher class list and class creation entry point.](manual-assets/teacher-classes.png)
+
+*Figure 34. Teacher class list and class creation entry point. This genuine application screenshot contains illustrative demo data.*
+
 ## 4.2 Build and publish modules and lessons
 
 1. In **Lessons**, create a module with a clear title, description/objectives and optional availability/status settings.
@@ -198,6 +358,18 @@ At term end, archive the class to preserve its records while making it read-only
 
 Module/lesson actions may include edit, reorder, duplicate/copy to other classes, publish/schedule, view progress and delete. When distributing into other classes, review class-specific links, dates and attachments after copying. If enabled in **Class Settings**, students can use AI Study Coach after they complete published chapters.
 
+![Teacher module list and authoring controls.](manual-assets/teacher-modules.png)
+
+*Figure 35. Teacher module list and authoring controls. The interface and sample data may differ at your school.*
+
+![Module/lesson editor. Save drafts and preview before publishing.](manual-assets/teacher-module-editor.png)
+
+*Figure 36. Module/lesson editor. Save drafts and preview before publishing. The interface and sample data may differ at your school.*
+
+![Teacher preview of the module Study Coach; student access is controlled in Class Settings.](manual-assets/teacher-study-coach-preview.png)
+
+*Figure 37. Teacher preview of the module Study Coach; student access is controlled in Class Settings. The interface and sample data may differ at your school.*
+
 ## 4.3 Create assignments, collect submissions and grade
 
 1. Open **Assignments** and choose **New assignment**. Add a concise title, instructions, points, availability/deadline/close date and late-work policy.
@@ -206,9 +378,23 @@ Module/lesson actions may include edit, reorder, duplicate/copy to other classes
 4. Review submissions from the assignment or **Submissions** view. Open each response, assess the text/files and leave feedback. Score directly or use the rubric; verify the final total and penalty.
 5. Save grades. Return work when ready for students to see scores and feedback. Use bulk download/export where available for offline review, then upload or enter final grades through the appropriate tool.
 
+**Optional CSV score import:** from the assignment's **Submissions** view, choose **Import scores**, download the template, fill the score (or each rubric criterion) and optional feedback columns, then upload the completed CSV. Keep the student ID/number/name columns and headers unchanged. Review the matched students, totals and validation errors before saving. The import saves private grades; it does not return them. Replacing an existing grade requires an explicit confirmation. The file includes student identifiers, so store it securely and do not send it to an unapproved AI service.
+
 A late penalty may be none, a flat percentage or a percentage per late day with a cap. The system retains the raw score and shows the penalty separately. Assignment grade columns can flow into the class gradebook automatically. Review late, missing and resubmitted work before returning scores.
 
 Assignments may be copied to additional classes. Confirm each target class, due date, rubric, category and attachments before publishing the copies.
+
+![Teacher assignment list.](manual-assets/teacher-assignment-list.png)
+
+*Figure 38. Teacher assignment list. The interface and sample data may differ at your school.*
+
+![Assignment creation form.](manual-assets/teacher-assignment-builder.png)
+
+*Figure 39. Assignment creation form. The interface and sample data may differ at your school.*
+
+![Submission review, grading and feedback.](manual-assets/teacher-submissions-and-grading.png)
+
+*Figure 40. Submission review, grading and feedback. The interface and sample data may differ at your school.*
 
 ## 4.4 Build question banks, quizzes and examinations
 
@@ -220,7 +406,7 @@ Use **Question banks** to store reusable questions. Organize, search, edit and s
 
 1. In a class's **Quizzes** tab, choose **New quiz**.
 2. Set title, instructions, points, availability, time limit, attempts and result release behavior.
-3. Add questions manually, from a question bank, or from a random pool. Discenda supports varied types including multiple choice, true/false, multiple response, matching, ordering, identification/short answer, essay, file upload and programming questions.
+3. Add questions manually, from a question bank, or from a random pool. Discenda supports multiple choice, multiple response, true/false, modified true/false, identification, short answer, fill in the blanks, matching, ordering, essay, file upload and programming questions.
 4. Set points and answer keys. Preview each item. For supported short-answer questions, use accepted answers/keywords and the **Try an answer** helper to check likely marking behavior.
 5. Configure quiz parts and shuffling. Questions are taken part by part; shuffling randomizes within a part rather than changing the teacher's part order.
 6. Configure **Fairness** rules for a quiz/examination if appropriate, including strict rules and warning count. Practice quizzes can be configured differently. Read the strict-rule manual and school policy before using these controls in a high-stakes exam.
@@ -236,6 +422,34 @@ Most objective questions with answer keys are marked automatically on submission
 
 If an attempt is flagged under strict rules, review the recorded timeline and answers before acting. You may reopen the attempt, count/submit the answers as they stand, or remove it with a reason. An ended attempt remains failed until a teacher/administrator makes a decision. Reopening can restore time and set a must-continue-by deadline; the timer begins when the student continues.
 
+![Question-bank library.](manual-assets/teacher-question-banks.png)
+
+*Figure 41. Question-bank library. The interface and sample data may differ at your school.*
+
+![Questions in a selected bank.](manual-assets/teacher-question-bank-detail.png)
+
+*Figure 42. Questions in a selected bank. The interface and sample data may differ at your school.*
+
+![Question import preview/source dialog. Review all parsed questions before saving.](manual-assets/teacher-question-import.png)
+
+*Figure 43. Question import preview/source dialog. Review all parsed questions before saving. The interface and sample data may differ at your school.*
+
+![Teacher quiz list.](manual-assets/teacher-quizzes.png)
+
+*Figure 44. Teacher quiz list. The interface and sample data may differ at your school.*
+
+![New quiz settings form.](manual-assets/teacher-new-quiz-form.png)
+
+*Figure 45. New quiz settings form. The interface and sample data may differ at your school.*
+
+![Quiz builder with question and assessment controls.](manual-assets/teacher-quiz-builder.png)
+
+*Figure 46. Quiz builder with question and assessment controls. The interface and sample data may differ at your school.*
+
+![Quiz results and marking workflow.](manual-assets/teacher-quiz-results.png)
+
+*Figure 47. Quiz results and marking workflow. The interface and sample data may differ at your school.*
+
 ## 4.5 Attendance management
 
 From the class **Attendance** tab:
@@ -248,6 +462,14 @@ From the class **Attendance** tab:
 6. Review class summaries and export records when needed.
 
 Use QR plus GPS together when presence matters, but understand the limits of browser-based geofencing: indoor GPS can be inaccurate, and reported locations can be spoofed. Provide the typed code/manual fallback for accessibility and device issues. Discenda does not continuously track students; location is requested only for an enabled check-in.
+
+![Teacher attendance page and session history.](manual-assets/teacher-attendance-session.png)
+
+*Figure 48. Teacher attendance page and session history. The interface and sample data may differ at your school.*
+
+![Session setup dialog: choose roll call, typed code or QR, and optional location verification.](manual-assets/teacher-attendance-open-session.png)
+
+*Figure 49. Session setup dialog: choose roll call, typed code or QR, and optional location verification. The interface and sample data may differ at your school.*
 
 ## 4.6 Gradebook and grade release
 
@@ -267,35 +489,123 @@ Discenda calculates category results from points earned/possible, then applies c
 
 ![Teacher gradebook showing period tabs, category columns, gradebook controls and final-grade action](manual-assets/teacher-gradebook.png)
 
-*Figure 5. Teacher gradebook in a demo class. The example roster and scores are sample data; the page also includes setup, ranking, appeals and release-history areas.*
+*Figure 50. Teacher gradebook in a demo class. The example roster and scores are sample data; the page also includes setup, ranking, appeals and release-history areas.*
 
 ### Publish, lock and finalize
 
 Publish a period when students may see it. Lock a period to prevent score changes during review; unlocking requires a reason. Submit/finalize final grades only after checking completeness. Finalized grades cannot be changed until reopened with a reason; these actions are recorded. Optional anonymous ranking can be enabled at release/finalization. Choose whether rank displays scores as well as private codes.
 
+![Gradebook weights and settings.](manual-assets/teacher-gradebook-setup.png)
+
+*Figure 51. Gradebook weights and settings. The interface and sample data may differ at your school.*
+
+![Ranking view, when enabled.](manual-assets/teacher-gradebook-ranking.png)
+
+*Figure 52. Ranking view, when enabled. The interface and sample data may differ at your school.*
+
+![Grade review/appeal requests.](manual-assets/teacher-gradebook-appeals.png)
+
+*Figure 53. Grade review/appeal requests. The interface and sample data may differ at your school.*
+
+![Grade release and change history.](manual-assets/teacher-gradebook-release-log.png)
+
+*Figure 54. Grade release and change history. The interface and sample data may differ at your school.*
+
 ## 4.7 Resources, discussions, announcements and communication
 
-- **Resources:** add files, links, videos or reading materials for the class. Organize and verify student access. Removed or deleted uploads may no longer be available to students.
-- **Discussions:** create a topic with a clear title, prompt and optional attachments. Reply, edit or moderate according to class permissions. Use a discussion for shared questions and learning conversations.
+- **Resources:** add files, links, videos or reading materials for the class. Organize them in the class library or place them in a module/lesson. Students can search and filter; they can bookmark resources for later. Verify the student view and link/file access. Removing a resource can make it unavailable to students.
+- **Discussions:** create a topic with a clear title, prompt and optional attachments. Reply to a thread or a specific reply. Teachers can pin a thread, close it to replies, hide it from students or moderate replies when their controls and permissions allow. Use a discussion for shared questions and learning conversations.
 - **Class announcements:** post to one class from its **Announcements** tab. Choose whole class or selected students, priority, attachments, comments, pinning and publication/schedule status as available.
 - **Multiple-class announcements:** from the main **Announcements** page, select one or more classes and create one message. Discenda creates a separate class-scoped announcement for each selected class and notifies each audience. Multi-class posts are for the whole class; selected-student audience is available for a single class only. Review the selected class list before posting.
 
 ![Teacher announcement composer with a multi-class checkbox selector](manual-assets/teacher-multi-class-announcement.png)
 
-*Figure 6. The main announcement composer. Select the target classes before writing and posting the announcement.*
+*Figure 55. The main announcement composer. Select the target classes before writing and posting the announcement.*
 - **Messages:** use direct messages for individual conversations. Keep sensitive class-wide instructions in the relevant class area rather than a private chat.
 - **Calendar:** check class events and deadlines; dates associated with assignments, quizzes or class schedules feed into the calendar.
 - **Consultations:** set available appointment slots and manage student bookings/requests. Keep availability current and respond to changes.
+
+![Teacher class resource library.](manual-assets/teacher-resources.png)
+
+*Figure 56. Teacher class resource library. The interface and sample data may differ at your school.*
+
+![Teacher discussion list.](manual-assets/teacher-discussions.png)
+
+*Figure 57. Teacher discussion list. The interface and sample data may differ at your school.*
+
+![Thread view with teacher moderation controls.](manual-assets/teacher-discussion-moderation.png)
+
+*Figure 58. Thread view with teacher moderation controls. The interface and sample data may differ at your school.*
+
+![Class announcement page.](manual-assets/teacher-class-announcements.png)
+
+*Figure 59. Class announcement page. The interface and sample data may differ at your school.*
+
+![Main announcement composer for selecting multiple classes.](manual-assets/teacher-multi-class-announcement.png)
+
+*Figure 60. Main announcement composer for selecting multiple classes. The interface and sample data may differ at your school.*
+
+![Teacher calendar.](manual-assets/teacher-calendar.png)
+
+*Figure 61. Teacher calendar. The interface and sample data may differ at your school.*
+
+![Teacher consultation schedule and booking management.](manual-assets/teacher-consultations.png)
+
+*Figure 62. Teacher consultation schedule and booking management. The interface and sample data may differ at your school.*
+
+![Teacher direct-message inbox.](manual-assets/teacher-messages.png)
+
+*Figure 63. Teacher direct-message inbox. The interface and sample data may differ at your school.*
+
+![Announcement composition page and audience settings.](manual-assets/teacher-announcement-composer.png)
+
+*Figure 64. Announcement composition page and audience settings. This genuine application screenshot contains illustrative demo data.*
 
 ## 4.8 Class analytics
 
 Open **Analytics** in a class to review overall participation, assignment/quiz submissions, average assessment scores and students who may need attention. Search/filter the roster and open a student to review relevant progress. An at-risk indicator is a prompt for human follow-up, not a diagnosis or final judgment. Use the underlying work, attendance and conversation before deciding on an intervention.
 
+![Class analytics with participation and assessment summaries.](manual-assets/teacher-analytics.png)
+
+*Figure 65. Class analytics with participation and assessment summaries. The interface and sample data may differ at your school.*
+
 ## 4.9 Coding problems and AI Studio
 
 - **Coding problems:** teachers can create problems with instructions, language constraints, visible examples and hidden judge tests. Test the problem and expected results before assigning it. Avoid putting sensitive information in test output. Student code execution depends on the configured judge service; their local Python practice runs in the browser.
-- **AI Studio:** where an AI provider is configured, generate draft modules, quizzes/examinations, rubrics or assignments from a topic, document or selected module. Review every generated item for accuracy, bias, accessibility, answer keys and curriculum fit. AI output remains a draft until a teacher edits and publishes it. Do not enter confidential student data or sensitive personal information into prompts.
+- **AI Studio:** tools can draft a module, quiz/exam questions, an assignment, a rubric, a coding problem or provide writing help. Use the configured built-in AI provider for direct generation, or use the external-prompt workflow where offered and bring the response back for review. Some tools can use a selected module or reference files. The service may have a daily request limit. Review every draft for accuracy, bias, accessibility, answer keys and curriculum fit before saving or publishing. AI output is not student-facing until a teacher approves it. Do not enter confidential student data or sensitive personal information into prompts.
 - **Rubrics:** create reusable criteria and performance levels. Check point totals and descriptors before attaching a rubric to work. Rubrics can be used to score submissions consistently.
+
+![Teacher coding-problem editor.](manual-assets/teacher-coding-problem-builder.png)
+
+*Figure 66. Teacher coding-problem editor. The interface and sample data may differ at your school.*
+
+![Reusable rubric list and editor.](manual-assets/teacher-rubrics.png)
+
+*Figure 67. Reusable rubric list and editor. The interface and sample data may differ at your school.*
+
+![AI Studio overview and available drafting tools.](manual-assets/teacher-ai-studio.png)
+
+*Figure 68. AI Studio overview and available drafting tools. The interface and sample data may differ at your school.*
+
+![AI quiz/question drafting form.](manual-assets/teacher-ai-quiz-draft.png)
+
+*Figure 69. AI quiz/question drafting form. The interface and sample data may differ at your school.*
+
+![AI assignment drafting form.](manual-assets/teacher-ai-assignment-draft.png)
+
+*Figure 70. AI assignment drafting form. The interface and sample data may differ at your school.*
+
+![AI rubric drafting form.](manual-assets/teacher-ai-rubric-draft.png)
+
+*Figure 71. AI rubric drafting form. The interface and sample data may differ at your school.*
+
+![AI coding-problem drafting form.](manual-assets/teacher-ai-coding-draft.png)
+
+*Figure 72. AI coding-problem drafting form. The interface and sample data may differ at your school.*
+
+![AI writing-help form.](manual-assets/teacher-ai-writing-help.png)
+
+*Figure 73. AI writing-help form. The interface and sample data may differ at your school.*
 
 # 5. Administrator guide
 
@@ -312,6 +622,10 @@ Use the administrator **Setup guide** and complete the institution's chosen work
 
 Exact catalogue fields depend on the institution's setup. Validate that the current term and course/section combinations are correct before opening enrollment.
 
+![Administrator setup guide and start-of-term overview.](manual-assets/admin-dashboard-setup.png)
+
+*Figure 74. Administrator setup guide and start-of-term overview. The interface and sample data may differ at your school.*
+
 ## 5.2 Manage users
 
 Open **Users** to search and filter accounts, view role/status, create or invite users, edit appropriate account fields, approve pending teacher sign-ups, suspend/reactivate accounts or issue a password reset/temporary credential where supported. Use CSV import for bulk setup; follow the template/column guidance shown by the import flow. Resolve invalid rows and duplicates before repeating an import.
@@ -320,7 +634,11 @@ Assign the least privilege needed. Teacher roles can manage classes they own; ad
 
 ![Administrator users screen with status filters, account search, roles and approval controls](manual-assets/admin-users.png)
 
-*Figure 7. Administrator user management, including approval status and account filters.*
+*Figure 75. Administrator user management, including approval status and account filters.*
+
+![CSV account import form and template guidance.](manual-assets/admin-user-import.png)
+
+*Figure 76. CSV account import form and template guidance. The interface and sample data may differ at your school.*
 
 ## 5.3 Academic catalogue, classes and enrollment
 
@@ -330,6 +648,38 @@ Assign the least privilege needed. Teacher roles can manage classes they own; ad
 - Class codes and teacher approval can be controlled by the class settings. Direct enrollment is available to authorized staff.
 
 When making a structural change, consider existing class history and grade records. Prefer archiving completed classes rather than deleting them so the institution retains an academic record.
+
+![Academic catalogue school-year view.](manual-assets/admin-academic-catalogue.png)
+
+*Figure 77. Academic catalogue school-year view. The interface and sample data may differ at your school.*
+
+![Catalogue departments.](manual-assets/admin-catalogue-departments.png)
+
+*Figure 78. Catalogue departments. The interface and sample data may differ at your school.*
+
+![Catalogue programs.](manual-assets/admin-catalogue-programs.png)
+
+*Figure 79. Catalogue programs. The interface and sample data may differ at your school.*
+
+![Catalogue courses.](manual-assets/admin-catalogue-courses.png)
+
+*Figure 80. Catalogue courses. The interface and sample data may differ at your school.*
+
+![Catalogue sections.](manual-assets/admin-catalogue-sections.png)
+
+*Figure 81. Catalogue sections. The interface and sample data may differ at your school.*
+
+![Catalogue grading scales.](manual-assets/admin-catalogue-grading-scales.png)
+
+*Figure 82. Catalogue grading scales. The interface and sample data may differ at your school.*
+
+![Administrator class list and management.](manual-assets/admin-classes.png)
+
+*Figure 83. Administrator class list and management. The interface and sample data may differ at your school.*
+
+![Enrollment management.](manual-assets/admin-enrolment.png)
+
+*Figure 84. Enrollment management. The interface and sample data may differ at your school.*
 
 ## 5.4 Permissions and settings
 
@@ -348,13 +698,29 @@ Only enable services that have been configured and tested. The app indicates whe
 
 ![Administrator settings page with institution, attendance, grading and service settings](manual-assets/admin-settings.png)
 
-*Figure 8. Administrator settings. Available settings and values depend on the institution's configuration.*
+*Figure 85. Administrator settings. Available settings and values depend on the institution's configuration.*
+
+![Role and permission controls.](manual-assets/admin-permissions.png)
+
+*Figure 86. Role and permission controls. The interface and sample data may differ at your school.*
+
+![Optional service configuration and status.](manual-assets/admin-settings-services.png)
+
+*Figure 87. Optional service configuration and status. The interface and sample data may differ at your school.*
 
 ## 5.5 Audit log and privacy requests
 
 The **Audit log** records important administrative and academic actions, such as sensitive changes, grade overrides, finalization and certain attendance/assessment decisions. Use it to investigate a report or verify who changed a record. It is not a substitute for documenting decisions in the relevant class workflow.
 
 The **Privacy** page describes personal-data handling to users. Respond to access, correction and deletion requests according to institutional policy and applicable law. Before exporting data, confirm the requester is authorized, minimize the data, store files securely and remove temporary copies when no longer needed.
+
+![Administrative audit log.](manual-assets/admin-audit-log.png)
+
+*Figure 88. Administrative audit log. The interface and sample data may differ at your school.*
+
+![Privacy notice shown to users.](manual-assets/privacy-notice.png)
+
+*Figure 89. Privacy notice shown to users. The interface and sample data may differ at your school.*
 
 ## 5.6 Optional services and deployment boundaries
 
