@@ -1,10 +1,10 @@
 // Attachments: choosing files to upload, and listing files that can be opened or downloaded.
-import { Download, File as FileIcon, FileArchive, FileImage, FileSpreadsheet, FileText, FileVideo, Paperclip, Presentation, UploadCloud, X } from 'lucide-react';
+import { Download, File as FileIcon, FileArchive, FileImage, FileSpreadsheet, FileText, FileVideo, Paperclip, Presentation, RefreshCw, UploadCloud, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { api, fileUrl } from '../lib/api.js';
 import { formatBytes } from '../lib/format.js';
 import { toast } from './toast.jsx';
-import { cn, Spinner } from './ui.jsx';
+import { Button, cn, Spinner } from './ui.jsx';
 
 const iconFor = (file) => {
   const ext = (file.extension ?? file.name?.split('.').pop() ?? '').toLowerCase().replace('.', '');
@@ -52,28 +52,54 @@ export function FileUpload({ value = [], onChange, max = 10, accept, label = 'Ad
   const input = useRef(null);
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState(false);
+  // Files the server did not take, kept here (not in the file chooser, which is usually closed by
+  // then) so that one button can send them again without picking them all over.
+  const [failed, setFailed] = useState([]);
+  const [retrying, setRetrying] = useState(false);
   const room = max - value.length;
 
-  const add = async (list) => {
-    const files = [...list].slice(0, room);
+  const send = async (files, retrying) => {
     if (files.length === 0) return;
-    if (list.length > room) toast.warning(`Only ${max} file${max === 1 ? '' : 's'} can be attached.`);
-    setBusy(true);
+    if (retrying) setRetrying(true);
+    else setBusy(true);
     try {
       const saved = await api.upload(files);
       onChange([...value, ...saved]);
+      setFailed([]);
     } catch (err) {
-      // Files are sent one at a time; keep the ones that were stored before the failure.
+      // Files are sent one at a time: keep the ones that were stored before the failure, and keep
+      // the one that did not make it here, so that the person can send it again as it is.
       if (err.saved?.length) onChange([...value, ...err.saved]);
+      const kept = err.fileName ? files.filter((file) => file.name === err.fileName).slice(0, 1) : files.filter((file) => !err.saved?.some((stored) => stored.name === file.name));
+      setFailed(kept.slice(0, room));
       toast.error(err.message);
     } finally {
       setBusy(false);
+      setRetrying(false);
     }
+  };
+
+  const add = (list) => {
+    const files = [...list].slice(0, room);
+    if (files.length === 0) return undefined;
+    if (list.length > room) toast.warning(`Only ${max} file${max === 1 ? '' : 's'} can be attached.`);
+    setFailed([]);
+    return send(files, false);
   };
 
   return (
     <div>
       <FileList files={value} onRemove={disabled ? undefined : (f) => onChange(value.filter((x) => x.id !== f.id))} className="mb-2" compact={compact} />
+      {/* The toast already announced the failure: this only keeps the file, and a way to send it again. */}
+      {failed.length > 0 && !disabled && (
+        <div role="group" aria-label="Files that were not uploaded" className="mb-2 flex flex-wrap items-center gap-3 rounded-xl border border-bad/25 bg-bad-soft px-3.5 py-2.5 text-sm">
+          <span className="min-w-0 flex-1 text-ink">
+            {failed.length === 1 ? `“${failed[0].name}” was not uploaded. The file is still here.` : `${failed.length} files were not uploaded. They are still here.`}
+          </span>
+          <Button variant="secondary" size="sm" icon={RefreshCw} loading={retrying} disabled={busy} onClick={() => send(failed, true)}>Try again</Button>
+          <Button variant="ghost" size="sm" onClick={() => setFailed([])}>Dismiss</Button>
+        </div>
+      )}
       {room > 0 && !disabled && (
         <button type="button" onClick={() => { onBrowse?.(); input.current?.click(); }} disabled={busy}
           onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
