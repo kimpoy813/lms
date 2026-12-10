@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { actor, anonymous, classroom, createClass, minutesFromNow, prepare, prisma } from '../helpers/index.js';
+import { actor, anonymous, classroom, createClass, enroll, minutesFromNow, prepare, prisma } from '../helpers/index.js';
 import { publishScheduled } from '../../src/jobs/publishing.js';
 
 beforeAll(prepare);
@@ -477,6 +477,27 @@ describe('announcements', () => {
     expect(await prisma.notification.count({ where: { type: 'announcement.new', userId: students[0].user.id } })).toBe(2);
     const bad = await post(teacher, { classId: cls.id, audience: 'SELECTED', recipientIds: [outsider.user.id] });
     expect(bad.status).toBe(422);
+  });
+
+  it('posts one announcement to multiple classes and verifies access to every target', async () => {
+    const { teacher, cls, students } = await classroom(1);
+    const secondClass = await createClass(teacher.user);
+    const secondStudent = await actor('STUDENT');
+    await enroll(secondClass, secondStudent.user);
+
+    const posted = await post(teacher, { classId: cls.id, classIds: [cls.id, secondClass.id] });
+    expect(posted.status).toBe(201);
+    expect(posted.body.data.announcements).toHaveLength(2);
+    expect(posted.body.data.announcements.map((a) => a.classId)).toEqual([cls.id, secondClass.id]);
+    expect((await students[0].get(`/api/announcements?classId=${cls.id}`)).body.data.map((a) => a.title)).toContain('Quiz moved');
+    expect((await secondStudent.get(`/api/announcements?classId=${secondClass.id}`)).body.data.map((a) => a.title)).toContain('Quiz moved');
+    expect(await prisma.notification.count({ where: { userId: students[0].user.id, type: 'announcement.new' } })).toBe(1);
+    expect(await prisma.notification.count({ where: { userId: secondStudent.user.id, type: 'announcement.new' } })).toBe(1);
+
+    const unauthorizedClass = await createClass((await actor('TEACHER')).user);
+    const before = await prisma.announcement.count();
+    expect((await post(teacher, { classId: cls.id, classIds: [cls.id, unauthorizedClass.id] })).status).toBe(404);
+    expect(await prisma.announcement.count()).toBe(before);
   });
 
   it('keeps drafts and scheduled posts private until they are published', async () => {

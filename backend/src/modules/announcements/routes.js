@@ -10,7 +10,8 @@ import { requireAuth, requireRole } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
 import { audit } from '../../services/audit.js';
 import { enrolledStudentIds, notify } from '../../services/notifications.js';
-import { fileSummary, syncAttachments } from '../../services/storage.js';
+import { cloneFilesForParent, fileSummary, syncAttachments } from '../../services/storage.js';
+import { cleanupStoredFiles } from '../classes/distribute.js';
 import { assertClassWritable, classIdsFor, classLabel, loadClassAccess, requireClassManager } from '../classes/access.js';
 
 export const announcementsRouter = Router();
@@ -88,6 +89,7 @@ announcementsRouter.get('/', validate({ query: z.object({ classId: zId.optional(
 
 const body = z.object({
   classId: zId.nullable().optional(),
+  classIds: z.array(zId).max(50).optional(),
   title: zTitle,
   contentHtml: zHtml.refine((html) => excerpt(html, 10).length > 0 || /<(img|iframe)/i.test(html), 'Write the announcement'),
   priority: z.enum(['LOW', 'NORMAL', 'HIGH', 'URGENT']).default('NORMAL'),
@@ -130,33 +132,58 @@ export async function notifyAnnouncement(announcement) {
 
 announcementsRouter.post('/', requireRole('TEACHER', 'ADMIN'), validate({ body }), async (req, res) => {
   const b = req.valid.body;
-  let cls = null;
+  const requestedClassIds = b.classIds?.length ? [...new Set(b.classIds)] : (b.classId ? [b.classId] : []);
+  let classes = [];
   let audience = b.audience;
-  if (b.classId) {
-    cls = (await requireClassManager(req.user, b.classId)).cls;
-    assertClassWritable(cls);
+  if (requestedClassIds.length > 0) {
+    if (requestedClassIds.length > 1 && audience === 'SELECTED') {
+      throw fieldErrors({ audience: 'Selected students is only available when posting to one class.' });
+    }
+    classes = await Promise.all(requestedClassIds.map(async (id) => {
+      const { cls } = await requireClassManager(req.user, id);
+      assertClassWritable(cls);
+      return cls;
+    }));
   } else {
     if (req.user.role !== 'ADMIN') throw fieldErrors({ classId: 'Choose the class this announcement is for.' });
     audience = 'INSTITUTION';
   }
   const publication = resolvePublication(b, null);
   if (publication.error) throw fieldErrors({ publishAt: publication.error });
-  const recipients = cls ? await resolveRecipients(cls.id, audience, b.recipientIds) : [];
+  const recipients = classes.length ? await resolveRecipients(classes[0].id, audience, b.recipientIds) : [];
+  const createdStoredNames = [];
 
-  const announcement = await prisma.$transaction(async (tx) => {
-    const row = await tx.announcement.create({
-      data: {
-        classId: cls?.id ?? null, authorId: req.user.id, title: plainText(b.title, 200), contentHtml: sanitizeRichText(b.contentHtml),
-        priority: b.priority, audience, isPinned: b.isPinned, allowComments: b.allowComments, ...publication,
-        recipients: { create: recipients.map((studentId) => ({ studentId })) },
-      },
+  let announcements;
+  try {
+    announcements = await prisma.$transaction(async (tx) => {
+      const rows = [];
+      for (let index = 0; index < (classes.length || 1); index += 1) {
+        const cls = classes[index] ?? null;
+        const row = await tx.announcement.create({
+          data: {
+            classId: cls?.id ?? null, authorId: req.user.id, title: plainText(b.title, 200), contentHtml: sanitizeRichText(b.contentHtml),
+            priority: b.priority, audience, isPinned: b.isPinned, allowComments: b.allowComments, ...publication,
+            recipients: { create: index === 0 ? recipients.map((studentId) => ({ studentId })) : [] },
+          },
+        });
+        if (index === 0) {
+          await syncAttachments(tx, { fileIds: b.fileIds, ownerId: req.user.id, field: 'announcementId', parentId: row.id });
+        } else if (b.fileIds.length > 0) {
+          const sourceFiles = await tx.file.findMany({ where: { announcementId: rows[0].id, deletedAt: null } });
+          await cloneFilesForParent(tx, sourceFiles, { ownerId: req.user.id, field: 'announcementId', parentId: row.id, createdStoredNames });
+        }
+        if (!cls) await audit(req, { action: 'announcement.institution', entityType: 'Announcement', entityId: row.id, summary: `Posted institution-wide announcement "${row.title}"` }, tx);
+        rows.push(row);
+      }
+      return rows;
     });
-    await syncAttachments(tx, { fileIds: b.fileIds, ownerId: req.user.id, field: 'announcementId', parentId: row.id });
-    if (!cls) await audit(req, { action: 'announcement.institution', entityType: 'Announcement', entityId: row.id, summary: `Posted institution-wide announcement "${row.title}"` }, tx);
-    return row;
-  });
-  if (announcement.status === 'PUBLISHED') await notifyAnnouncement(announcement);
-  created(res, view(await prisma.announcement.findUnique({ where: { id: announcement.id }, include }), req.user));
+  } catch (error) {
+    await cleanupStoredFiles(createdStoredNames);
+    throw error;
+  }
+  if (announcements[0].status === 'PUBLISHED') await Promise.all(announcements.map(notifyAnnouncement));
+  const result = await Promise.all(announcements.map(async (announcement) => view(await prisma.announcement.findUnique({ where: { id: announcement.id }, include }), req.user)));
+  created(res, result.length === 1 ? result[0] : { announcements: result });
 });
 
 async function loadVisible(req) {
@@ -191,7 +218,7 @@ announcementsRouter.get('/:announcementId', validate({ params: idParams('announc
   ok(res, { ...v, comments: comments.map((c) => commentView(c, req.user, v.canManage)) });
 });
 
-announcementsRouter.patch('/:announcementId', validate({ params: idParams('announcementId'), body: patchOf(body.omit({ classId: true })) }), async (req, res) => {
+announcementsRouter.patch('/:announcementId', validate({ params: idParams('announcementId'), body: patchOf(body.omit({ classId: true, classIds: true })) }), async (req, res) => {
   const a = await loadManaged(req);
   const b = req.valid.body;
   const publication = resolvePublication({ status: b.status, publishAt: b.publishAt ?? a.publishAt }, a);

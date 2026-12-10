@@ -143,12 +143,22 @@ function Comments({ announcementId, readOnly }) {
 function AnnouncementDialog({ announcement: a, classId, classes, onClose }) {
   const { isAdmin } = useAuth();
   const [v, setV] = useState({
-    classId: a?.classId ?? classId ?? (isAdmin ? '' : classes?.[0]?.id ?? ''), title: a?.title ?? '', contentHtml: a?.contentHtml ?? '', priority: a?.priority ?? 'NORMAL',
+    classId: a?.classId ?? classId ?? (isAdmin ? '' : classes?.[0]?.id ?? ''),
+    classIds: a?.classId ? [a.classId] : classId ? [classId] : (isAdmin ? [] : classes?.[0]?.id ? [classes[0].id] : []),
+    title: a?.title ?? '', contentHtml: a?.contentHtml ?? '', priority: a?.priority ?? 'NORMAL',
     audience: a?.audience === 'SELECTED' ? 'SELECTED' : 'CLASS', recipientIds: a?.recipientIds ?? [], isPinned: a?.isPinned ?? false, allowComments: a?.allowComments ?? false,
     status: a?.status ?? 'PUBLISHED', publishAt: a?.publishAt ?? null, files: a?.attachments ?? [],
   });
   const [errors, setErrors] = useState({});
   const set = (name, value) => setV((s) => ({ ...s, [name]: value }));
+  const canChooseMultipleClasses = !a && !classId && !isAdmin && (classes?.length ?? 0) > 0;
+  const setTargets = (nextIds) => setV((s) => ({
+    ...s,
+    classIds: nextIds,
+    classId: nextIds[0] ?? '',
+    audience: nextIds.length > 1 ? 'CLASS' : s.audience,
+    recipientIds: nextIds.length === 1 && nextIds[0] !== s.classId ? [] : s.recipientIds,
+  }));
   const people = useQuery({ queryKey: ['class', v.classId, 'people'], queryFn: () => api.get(`/classes/${v.classId}/people`), enabled: Boolean(v.classId) && v.audience === 'SELECTED' });
   const students = (people.data?.students ?? []).filter((s) => s.status === 'ENROLLED');
 
@@ -157,7 +167,8 @@ function AnnouncementDialog({ announcement: a, classId, classes, onClose }) {
       title: v.title.trim(), contentHtml: v.contentHtml, priority: v.priority, isPinned: v.isPinned, allowComments: v.allowComments, status: v.status, publishAt: v.publishAt, fileIds: v.files.map((f) => f.id),
       ...(v.classId ? { audience: v.audience, recipientIds: v.audience === 'SELECTED' ? v.recipientIds : [] } : {}),
     };
-    return a ? api.patch(`/announcements/${a.id}`, body) : api.post('/announcements', { ...body, classId: v.classId || null });
+    if (a) return api.patch(`/announcements/${a.id}`, body);
+    return api.post('/announcements', { ...body, classId: v.classId || null, ...(v.classIds.length > 1 ? { classIds: v.classIds } : {}) });
   }, {
     invalidate: [['announcements'], ['dashboard']],
     success: a ? 'Announcement saved.' : v.status === 'PUBLISHED' ? 'Announcement posted.' : 'Announcement saved.',
@@ -168,14 +179,23 @@ function AnnouncementDialog({ announcement: a, classId, classes, onClose }) {
   return (
     <Modal open onClose={onClose} title={a ? 'Edit announcement' : 'New announcement'} size="lg">
       <form onSubmit={(e) => { e.preventDefault(); setErrors({}); save.mutate(); }} className="space-y-4">
-        {!a && !classId && (
+        {!a && !classId && (canChooseMultipleClasses ? (
+          <Field label="Post to classes" error={errors.classId}>
+            <div className="max-h-48 space-y-2 overflow-y-auto rounded-xl border border-line p-3">
+              {(classes ?? []).map((c) => (
+                <Checkbox key={c.id} checked={v.classIds.includes(c.id)} onChange={(e) => setTargets(e.target.checked ? [...v.classIds, c.id] : v.classIds.filter((id) => id !== c.id))} label={c.label} />
+              ))}
+            </div>
+            <p className="mt-1 text-xs text-faint">Select one or more classes. The same announcement will be posted separately to each selected class.</p>
+          </Field>
+        ) : (
           <Field label="Post to" error={errors.classId}>
             <Select value={v.classId} onChange={(e) => set('classId', e.target.value)}>
               {isAdmin && <option value="">Everyone in the institution</option>}
               {(classes ?? []).map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
             </Select>
           </Field>
-        )}
+        ))}
         <Field label="Title" error={errors.title}><Input value={v.title} onChange={(e) => set('title', e.target.value)} maxLength={200} required /></Field>
         <Field label="Message" error={errors.contentHtml}><LazyEditor value={v.contentHtml} onChange={(html) => set('contentHtml', html)} minHeight={160} placeholder="What should people know?" ariaLabel="Message" /></Field>
         <Field label="Attachments" optional error={errors.fileIds}><FileUpload value={v.files} onChange={(files) => set('files', files)} max={10} compact label="Attach files" /></Field>
@@ -183,13 +203,13 @@ function AnnouncementDialog({ announcement: a, classId, classes, onClose }) {
           <Field label="Priority" error={errors.priority}>
             <Select value={v.priority} onChange={(e) => set('priority', e.target.value)}><option value="LOW">Low — for your information</option><option value="NORMAL">Normal</option><option value="HIGH">Important</option><option value="URGENT">Urgent</option></Select>
           </Field>
-          {v.classId && (
+          {v.classId && v.classIds.length <= 1 && (
             <Field label="Who receives it" error={errors.audience}>
               <Segmented label="Audience" value={v.audience} onChange={(x) => set('audience', x)} className="w-full [&>button]:flex-1" options={[{ value: 'CLASS', label: 'Whole class' }, { value: 'SELECTED', label: 'Selected students' }]} />
             </Field>
           )}
         </div>
-        {v.classId && v.audience === 'SELECTED' && (
+        {v.classId && v.classIds.length <= 1 && v.audience === 'SELECTED' && (
           <Field label={`Students (${v.recipientIds.length} selected)`} error={errors.recipientIds}>
             <div className="max-h-44 space-y-1.5 overflow-y-auto rounded-xl border border-line p-3">
               {people.isPending ? <p className="text-sm text-faint">Loading the class list…</p> : students.length === 0 ? <p className="text-sm text-faint">No students are enrolled.</p> : students.map((s) => (
@@ -206,7 +226,7 @@ function AnnouncementDialog({ announcement: a, classId, classes, onClose }) {
         {v.status === 'SCHEDULED' && <p className="flex items-center gap-2 text-[13px] text-faint"><CalendarClock className="size-4" aria-hidden="true" />People are notified when it is published.</p>}
         <ModalActions>
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button type="submit" loading={save.isPending} disabled={!v.title.trim() || isEmptyHtml(v.contentHtml) || (v.audience === 'SELECTED' && v.classId && v.recipientIds.length === 0)}>{a ? 'Save' : v.status === 'PUBLISHED' ? 'Post' : 'Save'}</Button>
+          <Button type="submit" loading={save.isPending} disabled={!v.title.trim() || isEmptyHtml(v.contentHtml) || (!isAdmin && !v.classId) || (v.audience === 'SELECTED' && v.classId && v.recipientIds.length === 0)}>{a ? 'Save' : v.status === 'PUBLISHED' ? 'Post' : 'Save'}</Button>
         </ModalActions>
       </form>
     </Modal>
