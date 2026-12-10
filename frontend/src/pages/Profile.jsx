@@ -6,7 +6,7 @@ import { Link } from 'react-router';
 import { useAuth } from '../auth/AuthContext.jsx';
 import PushNotificationsCard from '../components/PushNotificationsCard.jsx';
 import { toast } from '../components/toast.jsx';
-import { Alert, Avatar, Badge, Button, Card, CardHeader, Field, Input, PageHeader, QueryState, Spinner, Switch, Textarea } from '../components/ui.jsx';
+import { Alert, Avatar, Badge, Button, Card, CardHeader, Field, Input, PageHeader, QueryState, Select, Spinner, Switch, Textarea } from '../components/ui.jsx';
 import { api } from '../lib/api.js';
 import { formatDateTime, relativeTime } from '../lib/format.js';
 import { useAction } from '../lib/query.js';
@@ -23,9 +23,15 @@ function describeDevice(ua = '') {
 
 export default function Profile() {
   const { user, refresh, runtime } = useAuth();
+  const departments = useQuery({
+    queryKey: ['catalog', 'departments'],
+    queryFn: () => api.get('/catalog/departments', { active: true }),
+    enabled: user.role === 'TEACHER',
+    staleTime: 60_000,
+  });
   const [v, setV] = useState({
     firstName: user.firstName, lastName: user.lastName, middleName: user.middleName ?? '', phone: user.phone ?? '',
-    position: user.teacherProfile?.position ?? '', specialization: user.teacherProfile?.specialization ?? '', consultationHours: user.teacherProfile?.consultationHours ?? '', bio: user.teacherProfile?.bio ?? '',
+    departmentId: user.teacherProfile?.departmentId ?? '', position: user.teacherProfile?.position ?? '', specialization: user.teacherProfile?.specialization ?? '', consultationHours: user.teacherProfile?.consultationHours ?? '', bio: user.teacherProfile?.bio ?? '',
   });
   const [errors, setErrors] = useState({});
   const [uploading, setUploading] = useState(false);
@@ -38,7 +44,7 @@ export default function Profile() {
   });
   const saveDetails = () => save.mutate({
     firstName: v.firstName.trim(), lastName: v.lastName.trim(), middleName: v.middleName.trim() || null, phone: v.phone.trim() || null,
-    ...(user.role === 'TEACHER' ? { teacherProfile: { position: v.position.trim() || null, specialization: v.specialization.trim() || null, consultationHours: v.consultationHours.trim() || null, bio: v.bio.trim() || null } } : {}),
+    ...(user.role === 'TEACHER' ? { teacherProfile: { departmentId: v.departmentId || null, position: v.position.trim() || null, specialization: v.specialization.trim() || null, consultationHours: v.consultationHours.trim() || null, bio: v.bio.trim() || null } } : {}),
   }, { onSuccess: () => toast.success('Profile saved.') });
 
   const changePicture = async (file) => {
@@ -91,6 +97,12 @@ export default function Profile() {
             <Field label="Mobile number" optional error={errors.phone} hint="Visible only to the administrator." className="max-w-xs"><Input value={v.phone} onChange={set('phone')} inputMode="tel" autoComplete="tel" placeholder="+63 9XX XXX XXXX" maxLength={30} /></Field>
             {user.role === 'TEACHER' && (
               <>
+                <Field label="Assigned department" required error={errors['teacherProfile.departmentId']} hint="Your class course list is filtered to this department." className="max-w-xl">
+                  <Select required value={v.departmentId} onChange={set('departmentId')} disabled={departments.isPending}>
+                    <option value="">Choose your department…</option>
+                    {(departments.data ?? []).map((d) => <option key={d.id} value={d.id}>{d.code} — {d.name}</option>)}
+                  </Select>
+                </Field>
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Field label="Position" optional error={errors['teacherProfile.position']}><Input value={v.position} onChange={set('position')} placeholder="e.g. Assistant Professor" maxLength={120} /></Field>
                   <Field label="Specialization" optional><Input value={v.specialization} onChange={set('specialization')} maxLength={200} /></Field>
@@ -99,7 +111,7 @@ export default function Profile() {
                 <Field label="About you" optional><Textarea rows={3} value={v.bio} onChange={set('bio')} maxLength={2000} /></Field>
               </>
             )}
-            <div className="flex justify-end"><Button icon={Save} loading={save.isPending} onClick={saveDetails}>Save details</Button></div>
+            <div className="flex justify-end"><Button icon={Save} loading={save.isPending} disabled={user.role === 'TEACHER' && !v.departmentId} onClick={saveDetails}>Save details</Button></div>
           </div>
         </Card>
 

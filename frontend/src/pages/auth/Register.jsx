@@ -2,13 +2,13 @@ import { useQuery } from '@tanstack/react-query';
 import { CheckCircle2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { Alert, Button, Checkbox, Field, Input, PasswordInput, PageLoader, Segmented, useForm } from '../../components/ui.jsx';
+import { Alert, Button, Checkbox, Field, Input, PasswordInput, PageLoader, Segmented, Select, useForm } from '../../components/ui.jsx';
 import { api } from '../../lib/api.js';
 import AuthLayout, { PasswordHints } from './AuthLayout.jsx';
 
 export default function Register() {
   const config = useQuery({ queryKey: ['auth', 'config'], queryFn: () => api.get('/auth/config'), staleTime: 300_000 });
-  const form = useForm({ role: 'STUDENT', firstName: '', lastName: '', email: '', password: '', studentNumber: '', acceptPrivacyNotice: false });
+  const form = useForm({ role: 'STUDENT', firstName: '', lastName: '', email: '', password: '', studentNumber: '', departmentId: '', acceptPrivacyNotice: false });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [done, setDone] = useState(null);
@@ -42,8 +42,12 @@ export default function Register() {
     setBusy(true);
     setError(null);
     try {
-      const { studentNumber, ...rest } = form.values;
-      setDone(await api.post('/auth/register', { ...rest, role, ...(role === 'STUDENT' ? { studentNumber: studentNumber.trim() } : {}) }));
+      const { studentNumber, departmentId, ...rest } = form.values;
+      setDone(await api.post('/auth/register', {
+        ...rest,
+        role,
+        ...(role === 'STUDENT' ? { studentNumber: studentNumber.trim() } : { departmentId }),
+      }));
     } catch (err) {
       if (!form.fail(err)) setError(err.message);
     } finally {
@@ -61,12 +65,21 @@ export default function Register() {
           </Field>
         )}
         {role === 'TEACHER' && <Alert tone="info">Teacher accounts are reviewed by an administrator before they can be used.</Alert>}
+        {role === 'TEACHER' && (config.data?.departments ?? []).length === 0 && <Alert tone="warn">Teacher registration is unavailable until the school administrator adds a department to the catalogue.</Alert>}
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="First name" error={form.errors.firstName}><Input autoComplete="given-name" required {...form.bind('firstName')} /></Field>
           <Field label="Last name" error={form.errors.lastName}><Input autoComplete="family-name" required {...form.bind('lastName')} /></Field>
         </div>
         {role === 'STUDENT' && (
           <Field label="Student number" error={form.errors.studentNumber} hint="As printed on your school ID."><Input required autoCapitalize="characters" {...form.bind('studentNumber')} placeholder="2026-00123" /></Field>
+        )}
+        {role === 'TEACHER' && (
+          <Field label="Assigned department" required error={form.errors.departmentId} hint="Your class course list will be limited to this department.">
+            <Select required {...form.bind('departmentId')}>
+              <option value="">Choose your department…</option>
+              {(config.data?.departments ?? []).map((d) => <option key={d.id} value={d.id}>{d.code} — {d.name}</option>)}
+            </Select>
+          </Field>
         )}
         <Field label="E-mail address" error={form.errors.email}><Input type="email" autoComplete="email" inputMode="email" autoCapitalize="none" required {...form.bind('email')} /></Field>
         <Field label="Password" error={form.errors.password} hint={<PasswordHints />}><PasswordInput autoComplete="new-password" required {...form.bind('password')} /></Field>
