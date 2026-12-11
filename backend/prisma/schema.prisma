@@ -1879,7 +1879,11 @@ model PushSubscription {
 model Conversation {
   id            String   @id @default(cuid())
   /// "<userIdA>:<userIdB>" with the ids sorted — guarantees one direct conversation per pair.
+  /// A support report has no single counterpart, so it carries a per-person key instead.
   directKey     String   @unique
+  /// A "report a problem" thread: one long-lived conversation between a person and whichever
+  /// administrators are on duty. Its participants change without starting a new thread.
+  isSupport     Boolean  @default(false)
   lastMessageAt DateTime @default(now()) @db.Timestamptz(3)
   createdAt     DateTime @default(now()) @db.Timestamptz(3)
 

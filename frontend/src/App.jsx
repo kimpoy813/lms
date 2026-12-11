@@ -63,6 +63,7 @@ const AiStudio = page(() => import('./pages/AiStudio.jsx'));
 
 // Administrators
 const AdminUsers = page(() => import('./pages/admin/Users.jsx'));
+const AdminSupport = page(() => import('./pages/admin/Support.jsx'));
 const AdminCatalog = page(() => import('./pages/admin/Catalog.jsx'));
 const AdminEnrollments = page(() => import('./pages/admin/Enrollments.jsx'));
 const AdminSettings = page(() => import('./pages/admin/Settings.jsx'));
@@ -245,6 +246,7 @@ export default function App() {
           <Route path="admin" element={<Only roles={['ADMIN']} />}>
             <Route index element={<Navigate to="/admin/users" replace />} />
             <Route path="users" element={<AdminUsers />} />
+            <Route path="reports" element={<AdminSupport />} />
             <Route path="catalog" element={<AdminCatalog />} />
             <Route path="enrollments" element={<AdminEnrollments />} />
             <Route path="settings" element={<AdminSettings />} />
