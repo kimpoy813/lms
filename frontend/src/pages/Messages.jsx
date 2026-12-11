@@ -1,13 +1,11 @@
 // Private messages between two people. Who may write to whom is decided by the server
-// (students ↔ their teachers by default; student ↔ student only if the administrator allows it;
-// everyone → administrators, which is how a problem report reaches somebody who can fix it).
+// (students ↔ their teachers by default; student ↔ student only if the administrator allows it).
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Check, CheckCheck, LifeBuoy, MessageSquare, MessageSquarePlus, Paperclip, Search, Send, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { FileList } from '../components/Files.jsx';
-import ReportProblem from '../components/ReportProblem.jsx';
 import { toast } from '../components/toast.jsx';
 import { Alert, Avatar, Badge, Button, cn, EmptyState, Input, Modal, PageHeader, Spinner, useDebounced } from '../components/ui.jsx';
 import { api } from '../lib/api.js';
@@ -37,9 +35,7 @@ export default function Messages() {
   const activeId = params.get('c');
   const to = params.get('to');
   const [picking, setPicking] = useState(false);
-  const [reporting, setReporting] = useState(false);
   const [filter, setFilter] = useState('');
-  const canReport = user.role !== 'ADMIN';
   // Without push from the server the list is refreshed on a timer.
   const conversations = useQuery({ queryKey: ['messages', 'conversations'], queryFn: () => api.get('/messages/conversations'), refetchInterval: useLiveInterval(30_000) });
 
@@ -64,7 +60,7 @@ export default function Messages() {
   return (
     <>
       <div className={cn(activeId && 'max-lg:hidden')}><PageHeader title="Messages" actions={<>
-        {canReport && <Button variant="secondary" icon={LifeBuoy} onClick={() => setReporting(true)}>Report a problem</Button>}
+        {user.role !== 'ADMIN' && <Button variant="secondary" icon={LifeBuoy} to="/reports">Report a problem</Button>}
         <Button icon={MessageSquarePlus} onClick={() => setPicking(true)}>New message</Button>
       </>} /></div>
       <div className="grid h-[calc(100dvh-16rem)] min-h-[24rem] grid-cols-1 overflow-hidden rounded-2xl border border-line bg-surface shadow-card max-lg:data-[open=true]:h-[calc(100dvh-6rem)] lg:h-[calc(100dvh-13.5rem)] lg:min-h-[26rem] lg:grid-cols-[20rem_minmax(0,1fr)]" data-open={Boolean(activeId)}>
@@ -74,7 +70,7 @@ export default function Messages() {
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto">
             {conversations.isPending ? <div className="grid place-items-center py-10"><Spinner /></div>
-              : list.length === 0 ? <EmptyState compact icon={MessageSquare} title={filter ? 'No conversation matches' : 'No messages yet'} description={filter ? null : (canReport ? 'Start a conversation with a teacher or a student of your classes, or report a problem to the administrators.' : 'Start a conversation with a student or teacher of your classes.')} />
+              : list.length === 0 ? <EmptyState compact icon={MessageSquare} title={filter ? 'No conversation matches' : 'No messages yet'} description={filter ? null : 'Start a conversation with a teacher or a student of your classes.'} />
                 : (
                   <ul>
                     {list.map((c) => (
@@ -83,10 +79,7 @@ export default function Messages() {
                           <Avatar name={c.with?.name} fileId={c.with?.avatarFileId} size={40} />
                           <span className="min-w-0 flex-1">
                             <span className="flex items-baseline justify-between gap-2">
-                              <span className={cn('flex min-w-0 items-center gap-1.5 truncate text-sm', c.unread > 0 ? 'font-bold text-ink' : 'font-semibold text-ink')}>
-                                {c.support && <LifeBuoy className="size-3.5 shrink-0 text-brand" aria-label="Problem report" />}
-                                <span className="truncate">{c.with?.name ?? 'Former user'}</span>
-                              </span>
+                              <span className={cn('truncate text-sm', c.unread > 0 ? 'font-bold text-ink' : 'font-semibold text-ink')}>{c.with?.name ?? 'Former user'}</span>
                               <span className="shrink-0 text-[11px] text-faint">{c.lastMessage ? relativeTime(c.lastMessage.createdAt).replace(' ago', '') : ''}</span>
                             </span>
                             <span className="flex items-center gap-2">
@@ -108,7 +101,6 @@ export default function Messages() {
         </section>
       </div>
       {picking && <ContactPicker onClose={() => setPicking(false)} onPick={(person) => { setPicking(false); setParams({ to: person.id }); }} />}
-      {reporting && <ReportProblem open onClose={() => setReporting(false)} />}
     </>
   );
 }

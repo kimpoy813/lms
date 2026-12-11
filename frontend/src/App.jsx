@@ -51,6 +51,7 @@ const Messages = page(() => import('./pages/Messages.jsx'));
 const Calendar = page(() => import('./pages/Calendar.jsx'));
 const Consultations = page(() => import('./pages/Consultations.jsx'));
 const Notifications = page(() => import('./pages/Notifications.jsx'));
+const MyReports = page(() => import('./pages/MyReports.jsx'));
 const Profile = page(() => import('./pages/Profile.jsx'));
 const Programming = page(() => import('./pages/Programming.jsx'));
 const ProblemView = page(() => import('./pages/ProblemView.jsx'));
@@ -63,7 +64,7 @@ const AiStudio = page(() => import('./pages/AiStudio.jsx'));
 
 // Administrators
 const AdminUsers = page(() => import('./pages/admin/Users.jsx'));
-const AdminSupport = page(() => import('./pages/admin/Support.jsx'));
+const AdminReports = page(() => import('./pages/admin/Reports.jsx'));
 const AdminCatalog = page(() => import('./pages/admin/Catalog.jsx'));
 const AdminEnrollments = page(() => import('./pages/admin/Enrollments.jsx'));
 const AdminSettings = page(() => import('./pages/admin/Settings.jsx'));
@@ -232,6 +233,7 @@ export default function App() {
           <Route path="calendar" element={<Calendar />} />
           <Route path="consultations" element={<Consultations />} />
           <Route path="notifications" element={<Notifications />} />
+          <Route path="reports" element={<MyReports />} />
           <Route path="profile" element={<Profile />} />
           <Route path="programming" element={<Programming />} />
           <Route path="programming/:problemId" element={<ProblemView />} />
@@ -246,7 +248,7 @@ export default function App() {
           <Route path="admin" element={<Only roles={['ADMIN']} />}>
             <Route index element={<Navigate to="/admin/users" replace />} />
             <Route path="users" element={<AdminUsers />} />
-            <Route path="reports" element={<AdminSupport />} />
+            <Route path="reports" element={<AdminReports />} />
             <Route path="catalog" element={<AdminCatalog />} />
             <Route path="enrollments" element={<AdminEnrollments />} />
             <Route path="settings" element={<AdminSettings />} />

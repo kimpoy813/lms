@@ -63,14 +63,8 @@ describe('direct messages', () => {
     const mate = await open(students[0], students[1]);
     expect(mate.status).toBe(403);
     expect(mate.body.error.code).toBe('MESSAGING_NOT_ALLOWED');
-    const contacts = (await students[0].get('/api/messages/contacts')).body.data;
-    // Administrators are always reachable so a student can report a problem; beyond them only their
-    // own teacher is, which is the limit this test is about.
-    expect(contacts.filter((c) => c.role !== 'ADMIN')).toHaveLength(1);
-    expect(contacts.map((c) => c.id)).toContain(teacher.user.id);
-    const admin = await actor('ADMIN');
-    const withAdmin = (await students[0].get('/api/messages/contacts')).body.data.map((c) => c.id);
-    expect(withAdmin).toContain(admin.user.id);
+    const contacts = (await students[0].get('/api/messages/contacts')).body.data.map((c) => c.id);
+    expect(contacts).toEqual([teacher.user.id]);
 
     // A teacher outside the student's classes may not write to the student either…
     expect((await open(stranger, students[0])).status).toBe(403);
@@ -79,8 +73,7 @@ describe('direct messages', () => {
     await teacher.post(`/api/messages/conversations/${id}/messages`, { body: 'Please see me.' });
     await setRolePermission('STUDENT', 'messaging.student_to_teacher', false);
     try {
-      // With the permission off only the administrators remain, for reporting a problem.
-      expect((await students[0].get('/api/messages/contacts')).body.data.filter((c) => c.role !== 'ADMIN')).toEqual([]);
+      expect((await students[0].get('/api/messages/contacts')).body.data).toEqual([]);
       expect((await students[0].post(`/api/messages/conversations/${id}/messages`, { body: 'Yes po.' })).status).toBe(201);
       expect((await open(students[1], teacher)).status).toBe(403);
     } finally {
@@ -452,94 +445,5 @@ describe('tasks and search', () => {
     const stranger = await actor('TEACHER');
     expect(people(await stranger.get(`/api/search?q=${encodeURIComponent(name)}`))).toEqual([]);
     expect((await teacher.get('/api/search?q=a')).status).toBe(422);
-  });
-});
-
-describe('reporting a problem to the administrators', () => {
-  it('lets any student reach an administrator, even with no classes and no permissions', async () => {
-    const admin = await actor('ADMIN');
-    const student = await actor('STUDENT');
-    // A brand-new student belongs to no class and every messaging permission that gates teacher or
-    // classmate contact is irrelevant: reporting a broken system must not depend on enrolment.
-    await setRolePermission('STUDENT', 'messaging.student_to_teacher', false);
-    try {
-      const contacts = (await student.get('/api/messages/contacts')).body.data;
-      expect(contacts.some((p) => p.role === 'ADMIN' && p.id === admin.user.id)).toBe(true);
-      // The contact carries no more than a name and a role — never an e-mail address.
-      expect(contacts.find((p) => p.role === 'ADMIN')).not.toHaveProperty('email');
-    } finally {
-      await setRolePermission('STUDENT', 'messaging.student_to_teacher', true);
-    }
-  });
-
-  it('stores a report, notifies the administrator, and answers back in the same thread', async () => {
-    const admin = await actor('ADMIN');
-    const student = await actor('STUDENT');
-
-    expect((await student.get('/api/messages/support')).body.data).toMatchObject({ available: true, conversationId: null });
-
-    const filed = await student.post('/api/messages/support', { body: 'The submit button on the quiz does nothing.', pageUrl: '/classes/x/quizzes/y' });
-    expect(filed.status).toBe(201);
-    const { conversationId } = filed.body.data;
-
-    // The report is in the administrator's queue, with the reporter named.
-    const inbox = (await admin.get('/api/messages/support/inbox')).body.data;
-    const entry = inbox.find((r) => r.id === conversationId);
-    expect(entry).toBeTruthy();
-    expect(entry.reporter.id).toBe(student.user.id);
-    expect(entry.unread).toBe(1);
-
-    // The page the person was on is kept for the administrator.
-    const trail = await prisma.auditLog.findFirst({ where: { action: 'support.report', entityId: conversationId }, orderBy: { createdAt: 'desc' } });
-    expect(trail?.after?.pageUrl).toBe('/classes/x/quizzes/y');
-
-    // The administrator answers; the student sees it and can carry on.
-    expect((await admin.post(`/api/messages/conversations/${conversationId}/messages`, { body: 'Thanks — which quiz was it?' })).status).toBe(201);
-    const thread = (await student.get(`/api/messages/conversations/${conversationId}`)).body.data;
-    expect(thread.messages.at(-1).body).toBe('Thanks — which quiz was it?');
-    expect(thread.canSend).toBe(true);
-    expect((await student.post(`/api/messages/conversations/${conversationId}/messages`, { body: 'Quiz 1 in IT 101.' })).status).toBe(201);
-  });
-
-  it('keeps one thread per person, however many times they report', async () => {
-    const student = await actor('STUDENT');
-    const first = await student.post('/api/messages/support', { body: 'The calendar page is blank on my phone.' });
-    const second = await student.post('/api/messages/support', { body: 'Still happening after a reload.' });
-    expect(first.status).toBe(201);
-    expect(second.body.data.conversationId).toBe(first.body.data.conversationId);
-    const rows = await prisma.conversation.count({ where: { isSupport: true, participants: { some: { userId: student.user.id } } } });
-    expect(rows).toBe(1);
-  });
-
-  it('shows the thread to every administrator on duty, including one added later', async () => {
-    const first = await actor('ADMIN');
-    const student = await actor('STUDENT');
-    const filed = await student.post('/api/messages/support', { body: 'Attendance check-in returns an error page.' });
-    const id = filed.body.data.conversationId;
-    expect((await first.get(`/api/messages/conversations/${id}`)).status).toBe(200);
-
-    // An administrator created afterwards inherits the report instead of it dying with the first.
-    const second = await actor('ADMIN');
-    const list = (await second.get('/api/messages/support/inbox')).body.data;
-    expect(list.some((r) => r.id === id)).toBe(true);
-    expect((await second.get(`/api/messages/conversations/${id}`)).status).toBe(200);
-  });
-
-  it('refuses a report from an administrator, and refuses an empty one from anyone else', async () => {
-    const admin = await actor('ADMIN');
-    const student = await actor('STUDENT');
-    const selfReport = await admin.post('/api/messages/support', { body: 'I broke it.' });
-    expect(selfReport.status).toBe(403);
-    expect(selfReport.body.error.code).toBe('ADMIN_CANNOT_REPORT');
-    expect((await student.post('/api/messages/support', { body: '   ' })).status).toBe(422);
-    expect((await anonymous().post('/api/messages/support', { body: 'Hello?' })).status).toBe(401);
-  });
-
-  it('keeps the report inbox to administrators', async () => {
-    const student = await actor('STUDENT');
-    const teacher = await actor('TEACHER');
-    const res = await student.get('/api/messages/support/inbox');
-    expect(res.status).toBe(403);
-    expect((await teacher.get('/api/messages/support/inbox')).status).toBe(403);
   });
 });

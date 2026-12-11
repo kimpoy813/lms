@@ -17,7 +17,6 @@ import { promptInstallPwa, subscribeInstallPrompt } from '../lib/pwa.js';
 import { useSocketEvent } from '../lib/socket.js';
 import { useTheme } from '../lib/theme.js';
 import { SearchDialog } from './SearchDialog.jsx';
-import ReportProblem from '../components/ReportProblem.jsx';
 
 const NAV = {
   STUDENT: [
@@ -33,6 +32,7 @@ const NAV = {
       { to: '/messages', label: 'Messages', icon: MessageSquare, badge: 'messages' },
       { to: '/calendar', label: 'Calendar', icon: CalendarDays },
       { to: '/consultations', label: 'Consultations', icon: Users },
+      { to: '/reports', label: 'My reports', icon: LifeBuoy },
     ] },
   ],
   TEACHER: [
@@ -49,6 +49,7 @@ const NAV = {
       { to: '/messages', label: 'Messages', icon: MessageSquare, badge: 'messages' },
       { to: '/calendar', label: 'Calendar', icon: CalendarDays },
       { to: '/consultations', label: 'Consultations', icon: Users },
+      { to: '/reports', label: 'My reports', icon: LifeBuoy },
     ] },
   ],
   ADMIN: [
@@ -212,9 +213,8 @@ function ProfileMenu() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [installable, setInstallable] = useState(false);
-  const [reporting, setReporting] = useState(false);
-  // Administrators answer reports rather than filing them; everyone else needs this reachable from
-  // anywhere, so it lives in the account menu and not only on the Messages page.
+  // Administrators read reports rather than filing them; everyone else needs this reachable from
+  // anywhere, so it lives in the account menu as well as on its own page.
   const canReport = user.role !== 'ADMIN';
 
   useEffect(() => subscribeInstallPrompt(setInstallable), []);
@@ -224,7 +224,6 @@ function ProfileMenu() {
     navigate('/login', { replace: true });
   };
   return (
-    <>
     <Menu trigger={({ toggle, props }) => (
       <button type="button" onClick={toggle} {...props} className="flex items-center gap-2.5 rounded-xl py-1 pl-1 pr-2 hover:bg-raised" aria-label="Account menu">
         <Avatar name={user.name} fileId={user.avatarFileId} size={34} />
@@ -242,15 +241,11 @@ function ProfileMenu() {
       <div className="pt-1.5">
         <MenuItem icon={UserRound} to="/profile">Profile and security</MenuItem>
         <MenuItem icon={Bell} to="/notifications">Notifications</MenuItem>
-        {canReport && <MenuItem icon={LifeBuoy} onClick={() => setReporting(true)}>Report a problem</MenuItem>}
+        {canReport && <MenuItem icon={LifeBuoy} to="/reports">Report a problem</MenuItem>}
         {installable && <MenuItem icon={Download} onClick={() => promptInstallPwa()}>Install app</MenuItem>}
         <MenuItem icon={LogOut} onClick={signOut} tone="danger">Sign out</MenuItem>
       </div>
     </Menu>
-    {/* Outside the Menu on purpose: the menu body is a portal that unmounts when it closes, which
-        would take an open dialog with it. */}
-    {reporting && <ReportProblem open onClose={() => setReporting(false)} />}
-    </>
   );
 }
 

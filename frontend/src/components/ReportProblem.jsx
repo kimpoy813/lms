@@ -1,27 +1,32 @@
-// "Report a problem": one step from wherever you are to a message the administrators actually read.
+// "Report a problem": a one-way note to the administrators.
 //
-// The report is a real conversation, not a fire-and-forget form: the person files it once, it opens
-// the support thread in Messages, and administrators answer there. The page they were on is sent
-// along, because "the grade table is wrong" is much easier to act on when you also know which
-// screen produced it — and it is the one piece of context people never think to include.
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Send } from 'lucide-react';
+// Deliberately not a conversation. A student or teacher who hits a broken screen wants it fixed —
+// not to be drawn into a discussion — so this sends and closes. They can see the outcome later on
+// /reports, which is the only thing that comes back. The screen they were on is sent along, because
+// "the grade table is wrong" is easier to act on when you also know which page produced it.
+import { Send } from 'lucide-react';
 import { useState } from 'react';
-import { useLocation, useNavigate } from 'react-router';
+import { useLocation } from 'react-router';
 import { toast } from './toast.jsx';
-import { Alert, Button, Field, Modal, ModalActions, Textarea } from './ui.jsx';
+import { Alert, Button, Field, Modal, ModalActions, Select, Textarea } from './ui.jsx';
 import { api } from '../lib/api.js';
+
+const CATEGORIES = [
+  { value: 'BUG', label: 'Something does not work' },
+  { value: 'CONTENT', label: 'Wrong or missing content' },
+  { value: 'ACCESS', label: 'I cannot get in' },
+  { value: 'PERFORMANCE', label: 'Slow or freezes' },
+  { value: 'OTHER', label: 'Something else' },
+];
 
 const MIN_LENGTH = 10;
 
 export default function ReportProblem({ open, onClose }) {
+  const [category, setCategory] = useState('BUG');
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const location = useLocation();
-  const navigate = useNavigate();
-  const client = useQueryClient();
-  const support = useQuery({ queryKey: ['messages', 'support'], queryFn: () => api.get('/messages/support'), enabled: open });
 
   const trimmed = text.trim();
   const ready = trimmed.length >= MIN_LENGTH && !busy;
@@ -39,17 +44,15 @@ export default function ReportProblem({ open, onClose }) {
     setBusy(true);
     setError(null);
     try {
-      const res = await api.post('/messages/support', {
+      const res = await api.post('/reports', {
         body: trimmed,
-        // Only the path: a query string can carry a token or a name we have no business storing.
+        category,
+        // Only the path: a query string can carry a name or a token we have no business storing.
         pageUrl: location.pathname,
       });
-      client.invalidateQueries({ queryKey: ['messages'] });
       setText('');
       onClose?.();
-      toast.success('Thanks — the administrators have your report. They will answer in Messages.');
-      // Take the person to the thread, so it is obvious where the answer will arrive.
-      navigate(`/messages?c=${res.conversationId}`);
+      toast.success(res.message ?? 'Thank you — the administrators have your report.');
     } catch (err) {
       setError(err.message ?? 'The report could not be sent. Please try again.');
     } finally {
@@ -57,26 +60,24 @@ export default function ReportProblem({ open, onClose }) {
     }
   };
 
-  const noAdmins = support.data && !support.data.available;
-
   return (
     <Modal
       open={open}
       onClose={close}
       title="Report a problem"
-      description="Something broken, missing, or showing the wrong thing? Tell the administrators. This starts a private conversation you can follow up in."
+      description="Tell the administrators about something broken or wrong in the app. This is a one-way report: they will look into it, and you can check the outcome on your reports page."
       size="md"
     >
       <form onSubmit={submit} className="space-y-4">
-        {noAdmins && (
-          <Alert tone="warn" title="No administrator is available right now">
-            A report still needs somebody to read it. Please tell your teacher or the school office as well.
-          </Alert>
-        )}
         {error && <Alert tone="bad">{error}</Alert>}
+        <Field label="What kind of problem is it?">
+          <Select value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Kind of problem">
+            {CATEGORIES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+          </Select>
+        </Field>
         <Field
-          label="What went wrong?"
-          hint="What you did, and what you expected to happen instead. If it is about a specific class, grade or file, say which."
+          label="What happened?"
+          hint="What you did, and what you expected instead. If it is about a class, grade or file, say which."
           required
         >
           <Textarea
@@ -88,17 +89,14 @@ export default function ReportProblem({ open, onClose }) {
             data-autofocus
           />
         </Field>
-        <p className="flex items-start gap-2 text-xs text-faint">
-          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-          <span>
-            The page you are on (<span className="font-medium text-soft">{location.pathname}</span>) is sent with the
-            report so the administrator can find the screen you mean. Please do not include passwords.
-          </span>
+        <p className="text-xs text-faint">
+          The page you are on (<span className="font-medium text-soft">{location.pathname}</span>) is sent with it so
+          the administrator can find the screen you mean. Please do not include your password.
         </p>
         <ModalActions>
           <Button type="button" variant="secondary" onClick={close} disabled={busy}>Cancel</Button>
           <Button type="submit" icon={Send} loading={busy} disabled={!ready}>
-            {trimmed.length > 0 && trimmed.length < MIN_LENGTH ? `Please add a little more detail` : 'Send the report'}
+            {trimmed.length > 0 && trimmed.length < MIN_LENGTH ? 'Please add a little more detail' : 'Send the report'}
           </Button>
         </ModalActions>
       </form>

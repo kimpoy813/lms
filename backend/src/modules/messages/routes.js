@@ -3,25 +3,19 @@
 // Who may write to whom:
 //   administrator → anyone
 //   teacher       → students of their classes, other teachers and administrators
-//   student       → administrators (always), teachers of classes they are enrolled in
-//                   (permission messaging.student_to_teacher), classmates where the class shows
-//                   its list (permission messaging.student_to_student)
+//   student       → teachers of classes they are enrolled in   (permission messaging.student_to_teacher)
+//                   classmates, where the class shows its list  (permission messaging.student_to_student)
 // A student can always answer a teacher or administrator who wrote to them first.
-//
-// Administrators are reachable by everyone on purpose and without a permission switch: reporting a
-// broken screen or a wrong grade should never depend on an enrolment, and the report is the one
-// conversation a person can open when something in the system has gone wrong.
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../../db/prisma.js';
 import { runInBackground } from '../../lib/background.js';
-import { conflict, fieldErrors, forbidden, notFound } from '../../lib/errors.js';
+import { fieldErrors, forbidden, notFound } from '../../lib/errors.js';
 import { created, fullName, idParams, noContent, ok, zId } from '../../lib/http.js';
 import { cleanText } from '../../lib/sanitize.js';
 import { requireAuth } from '../../middleware/auth.js';
 import { messageLimiter } from '../../middleware/rateLimit.js';
 import { validate } from '../../middleware/validate.js';
-import { audit } from '../../services/audit.js';
 import { hasPermission } from '../../services/permissions.js';
 import { pushConfigured, sendPushToUsers } from '../../services/push.js';
 import { emitToUser } from '../../services/realtime.js';
@@ -47,12 +41,6 @@ async function contactScope(user) {
   const [toTeacher, toStudent] = await Promise.all([hasPermission('STUDENT', 'messaging.student_to_teacher'), hasPermission('STUDENT', 'messaging.student_to_student')]);
   const enrollments = await prisma.enrollment.findMany({ where: { studentId: user.id, status: 'ENROLLED' }, select: { classId: true, class: { select: { teacherId: true, classmatesVisible: true } } } });
   const ids = new Set();
-  // Reporting a problem must work for every student, enrolled or not, so administrators are added
-  // before any of the permission-gated contacts.
-  if (user.role === 'STUDENT') {
-    const admins = await prisma.user.findMany({ where: { role: 'ADMIN', status: 'ACTIVE', anonymizedAt: null }, select: { id: true } });
-    for (const a of admins) ids.add(a.id);
-  }
   if (toTeacher) for (const e of enrollments) ids.add(e.class.teacherId);
   if (toStudent) {
     const visible = enrollments.filter((e) => e.class.classmatesVisible).map((e) => e.classId);
@@ -120,12 +108,7 @@ messagesRouter.get('/conversations', async (req, res) => {
     const other = c.participants.find((p) => p.userId !== req.user.id);
     const last = c.messages[0];
     return {
-      id: c.id,
-      // A support thread is flagged so both sides can label it: the person sees which administrator
-      // is on the other end, and the administrator sees who reported the problem.
-      ...(c.isSupport ? { support: true } : {}),
-      with: other ? personView(other.user) : null,
-      lastMessageAt: c.lastMessageAt, unread: unreadOf.get(c.id) ?? 0,
+      id: c.id, with: other ? personView(other.user) : null, lastMessageAt: c.lastMessageAt, unread: unreadOf.get(c.id) ?? 0,
       lastMessage: last ? { senderId: last.senderId, preview: last.deletedAt ? 'Message deleted' : last.body.slice(0, 120), createdAt: last.createdAt } : null,
     };
   }));
@@ -138,8 +121,6 @@ messagesRouter.get('/contacts', validate({ query: z.object({ search: z.string().
   if (scope && scope.size === 0) return ok(res, []);
   const users = await prisma.user.findMany({
     where: {
-      // A support report is addressed to whoever is on duty at the time, not to one named
-      // administrator, so those conversations never show up as a contact.
       id: scope ? { in: [...scope].filter((id) => id !== req.user.id) } : { not: req.user.id },
       status: 'ACTIVE', anonymizedAt: null,
       ...(search ? { OR: search.split(/\s+/).slice(0, 3).map((word) => ({ OR: [{ firstName: { contains: word, mode: 'insensitive' } }, { lastName: { contains: word, mode: 'insensitive' } }] })) } : {}),
@@ -230,158 +211,6 @@ messagesRouter.post(
     created(res, view);
   },
 );
-
-// ── Report a problem ───────────────────────────────────────────────────────
-// One long-lived support thread per person, shared by every administrator on duty. It is addressed
-// to the role rather than to a named administrator so that the report still lands when the person
-// they would have picked has left, and so a replaced administrator inherits the history.
-
-/** Administrators currently able to answer a report. */
-async function onDutyAdminIds() {
-  const rows = await prisma.user.findMany({
-    where: { role: 'ADMIN', status: 'ACTIVE', anonymizedAt: null },
-    select: { id: true },
-  });
-  return rows.map((r) => r.id);
-}
-
-/**
- * Make an administrator a participant of every open report they are not already in.
- * History is shared on purpose: the person reported a problem to the school, not to one person.
- */
-async function joinOpenReports(adminId) {
-  const reports = await prisma.conversation.findMany({
-    where: { isSupport: true, participants: { none: { userId: adminId } } },
-    select: { id: true },
-  });
-  if (reports.length === 0) return;
-  await prisma.conversationParticipant.createMany({
-    data: reports.map((r) => ({ conversationId: r.id, userId: adminId })),
-    skipDuplicates: true,
-  });
-}
-
-messagesRouter.get('/support', async (req, res) => {
-  const [conversation, admins] = await Promise.all([
-    prisma.conversation.findUnique({ where: { directKey: `support:${req.user.id}` } }),
-    onDutyAdminIds(),
-  ]);
-  ok(res, {
-    available: admins.length > 0,
-    conversationId: conversation?.id ?? null,
-    // A report is never blocked: if nobody is on duty it is still stored, and the desk sees it as
-    // soon as an administrator is active again.
-    administrators: admins.length,
-  });
-});
-
-messagesRouter.post(
-  '/support',
-  messageLimiter,
-  validate({
-    body: z.object({
-      body: z.string().trim().min(1, 'Describe what went wrong.').max(5000),
-      fileIds: z.array(zId).max(5).default([]),
-      pageUrl: z.string().max(500).optional(),
-    }),
-  }),
-  async (req, res) => {
-    if (req.user.role === 'ADMIN') throw forbidden('Administrators answer reports; they do not file them.', 'ADMIN_CANNOT_REPORT');
-    const admins = await onDutyAdminIds();
-    if (admins.length === 0) throw conflict('No administrator is currently active, so a report cannot be delivered. Please tell your teacher or the school office.', 'NO_ADMIN_AVAILABLE');
-    const text = cleanText(req.valid.body.body, 5000);
-    if (!text) throw fieldErrors({ body: 'Describe what went wrong.' });
-    const { fileIds, pageUrl } = req.valid.body;
-    const key = `support:${req.user.id}`;
-    const now = new Date();
-
-    const { conversation, message } = await prisma.$transaction(async (tx) => {
-      const existing = await tx.conversation.findUnique({ where: { directKey: key } });
-      const row = existing ?? await tx.conversation.create({
-        data: { directKey: key, isSupport: true, participants: { create: { userId: req.user.id, lastReadAt: now } } },
-      });
-      // Everyone on duty joins the same thread. New administrators inherit the earlier history;
-      // an administrator who has left keeps access to what they were already sent.
-      for (const adminId of admins) {
-        await tx.conversationParticipant.upsert({
-          where: { conversationId_userId: { conversationId: row.id, userId: adminId } },
-          create: { conversationId: row.id, userId: adminId },
-          update: {},
-        });
-      }
-      const created = await tx.message.create({ data: { conversationId: row.id, senderId: req.user.id, body: text } });
-      await attachFiles(tx, { fileIds, ownerId: req.user.id, field: 'messageId', parentId: created.id, max: 5 });
-      await tx.conversation.update({ where: { id: row.id }, data: { lastMessageAt: now } });
-      return { conversation: row, message: await tx.message.findUnique({ where: { id: created.id }, include: { attachments: true } }) };
-    });
-
-    // The page someone was on is the single most useful piece of context for an error report, so it
-    // is recorded for administrators without asking the person to describe where they were.
-    await audit(req, {
-      action: 'support.report',
-      entityType: 'Conversation',
-      entityId: conversation.id,
-      summary: `${fullName(req.user)} reported a problem`,
-      after: { pageUrl: pageUrl ?? null },
-    });
-
-    const view = messageView(message);
-    for (const adminId of admins) emitToUser(adminId, 'message:new', { ...view, from: { id: req.user.id, name: fullName(req.user) } });
-    emitToUser(req.user.id, 'message:sent', view);
-    if (pushConfigured()) {
-      runInBackground(
-        () => sendPushToUsers(admins, {
-          type: 'message.support',
-          title: `Problem report from ${fullName(req.user)}`,
-          body: text.slice(0, 220),
-          link: `/messages?c=${conversation.id}`,
-          tag: `support-${conversation.id}`,
-        }),
-        'delivering support report push',
-      );
-    }
-    created(res, { conversationId: conversation.id, message: view, administrators: admins.length });
-  },
-);
-
-// ── The administrators' report inbox ───────────────────────────────────────
-// Everything above is one person's thread; this is the view an administrator needs, where reports
-// from every person sit in one list.
-messagesRouter.get('/support/inbox', async (req, res) => {
-  if (req.user.role !== 'ADMIN') throw forbidden('Only administrators can see the report inbox.', 'FORBIDDEN');
-  // Joining is part of reading. An administrator appointed after a report was filed becomes a
-  // participant here, so the queue and the conversation behind it can never disagree — otherwise
-  // the report would be listed and then open onto "not found".
-  await joinOpenReports(req.user.id);
-  const rows = await prisma.conversation.findMany({
-    where: { isSupport: true, messages: { some: {} } },
-    include: {
-      participants: { include: { user: { select: person } } },
-      messages: { orderBy: { createdAt: 'desc' }, take: 1 },
-    },
-    orderBy: { lastMessageAt: 'desc' },
-    take: 200,
-  });
-  const ids = rows.map((r) => r.id);
-  const unread = ids.length === 0 ? [] : await prisma.$queryRaw`
-    SELECT m."conversationId" AS id, COUNT(*)::int AS count
-    FROM "Message" m
-    JOIN "ConversationParticipant" p ON p."conversationId" = m."conversationId" AND p."userId" = ${req.user.id}
-    WHERE m."senderId" <> ${req.user.id} AND m."deletedAt" IS NULL AND (p."lastReadAt" IS NULL OR m."createdAt" > p."lastReadAt")
-    GROUP BY m."conversationId"`;
-  const unreadOf = new Map(unread.map((u) => [u.id, u.count]));
-  ok(res, rows.map((c) => {
-    const reporter = c.participants.find((p) => p.user.role !== 'ADMIN');
-    const last = c.messages[0];
-    return {
-      id: c.id,
-      reporter: reporter ? personView(reporter.user) : null,
-      lastMessageAt: c.lastMessageAt,
-      unread: unreadOf.get(c.id) ?? 0,
-      lastMessage: last ? { senderId: last.senderId, preview: last.deletedAt ? 'Message deleted' : last.body.slice(0, 160), createdAt: last.createdAt } : null,
-    };
-  }));
-});
 
 messagesRouter.post('/conversations/:conversationId/read', validate({ params: idParams('conversationId') }), async (req, res) => {
   const { conversation, other } = await loadConversation(req.user, req.valid.params.conversationId);

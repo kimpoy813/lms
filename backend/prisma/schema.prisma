@@ -416,6 +416,8 @@ model User {
   announcementsReceived  AnnouncementRecipient[]
   announcementComments   AnnouncementComment[]
   notifications          Notification[]
+  problemReports         ProblemReport[]                @relation("ReportAuthor")
+  problemReportsHandled  ProblemReport[]                @relation("ReportHandler")
   conversations          ConversationParticipant[]
   messages               Message[]
   discussionThreads      DiscussionThread[]
@@ -1859,6 +1861,33 @@ model Notification {
   @@index([userId, createdAt])
 }
 
+/// A one-way problem report: somebody says what went wrong, an administrator reads it.
+/// Deliberately not a conversation — there is no reply thread. What the reporter gets back is the
+/// status of their own report, and optionally one short note from the administrator.
+model ProblemReport {
+  id         String        @id @default(cuid())
+  reporterId String
+  /// What was typed: what the person did and what happened instead.
+  body       String
+  /// The screen they were on, which is the context people never think to include.
+  pageUrl    String?
+  /// Narrower than free text, so reports can be counted and sorted without reading them.
+  category   String        @default("OTHER")
+  status     String        @default("OPEN")
+  /// One optional message back to the reporter. Not a thread: sending it closes the loop.
+  adminNote  String?
+  handledById String?
+  handledAt  DateTime?     @db.Timestamptz(3)
+  createdAt  DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt  DateTime      @updatedAt @db.Timestamptz(3)
+
+  reporter  User  @relation("ReportAuthor", fields: [reporterId], references: [id], onDelete: Cascade)
+  handledBy User? @relation("ReportHandler", fields: [handledById], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([reporterId, createdAt])
+}
+
 model PushSubscription {
   id        String   @id @default(cuid())
   userId    String
@@ -1879,11 +1908,7 @@ model PushSubscription {
 model Conversation {
   id            String   @id @default(cuid())
   /// "<userIdA>:<userIdB>" with the ids sorted — guarantees one direct conversation per pair.
-  /// A support report has no single counterpart, so it carries a per-person key instead.
   directKey     String   @unique
-  /// A "report a problem" thread: one long-lived conversation between a person and whichever
-  /// administrators are on duty. Its participants change without starting a new thread.
-  isSupport     Boolean  @default(false)
   lastMessageAt DateTime @default(now()) @db.Timestamptz(3)
   createdAt     DateTime @default(now()) @db.Timestamptz(3)
 
