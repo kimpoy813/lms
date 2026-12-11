@@ -192,6 +192,15 @@ function UserDialog({ userId, onClose }) {
               <div className="mt-3 flex justify-end gap-2"><Button variant="secondary" onClick={() => setStep(null)}>Cancel</Button><Button icon={KeyRound} loading={busy('reset-password')} onClick={() => act.mutate({ path: 'reset-password' })}>Replace the password</Button></div>
             </div>
           )}
+          {step === 'decline' && (
+            <div className="rounded-xl border border-bad/40 p-4">
+              <p className="mb-3 text-sm text-soft">
+                {u?.name ?? 'This person'} asked for an account and is waiting. Declining tells them the outcome and why, and they are not told they were approved.
+              </p>
+              <Field label="Reason (shown to them)" hint="Optional. Without one they are told to ask the school office."><Textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} data-autofocus /></Field>
+              <div className="mt-3 flex justify-end gap-2"><Button variant="secondary" onClick={() => setStep(null)}>Cancel</Button><Button variant="danger" loading={busy('deactivate')} onClick={() => act.mutate({ path: 'deactivate', body: reason.trim() ? { reason: reason.trim() } : {}, done: 'The request was declined and they were told.' })}>Decline the request</Button></div>
+            </div>
+          )}
           {step === 'suspend' && (
             <div className="rounded-xl border border-bad/40 p-4">
               <Field label="Reason for suspending this account" hint="Recorded in the audit log. The user is signed out everywhere and cannot sign in."><Textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} data-autofocus /></Field>
@@ -218,7 +227,8 @@ function UserDialog({ userId, onClose }) {
               <Menu align="left" trigger={({ toggle, props }) => <Button variant="secondary" icon={MoreHorizontal} onClick={toggle} {...props}>More</Button>}>
                 {(u.status === 'SUSPENDED' || u.status === 'DEACTIVATED') && <MenuItem icon={RotateCcw} onClick={() => act.mutate({ path: 'reactivate', done: 'The account is active again.' })}>Reactivate</MenuItem>}
                 {u.status !== 'SUSPENDED' && u.status !== 'DEACTIVATED' && !self && <MenuItem icon={Ban} tone="danger" onClick={() => setStep('suspend')}>Suspend…</MenuItem>}
-                {u.status !== 'DEACTIVATED' && !self && <MenuItem icon={UserX} tone="danger" onClick={() => setStep('deactivate')}>Deactivate…</MenuItem>}
+                {u.status === 'PENDING' && !self && <MenuItem icon={UserX} tone="danger" onClick={() => setStep('decline')}>Decline the request…</MenuItem>}
+                {u.status !== 'PENDING' && u.status !== 'DEACTIVATED' && !self && <MenuItem icon={UserX} tone="danger" onClick={() => setStep('deactivate')}>Deactivate…</MenuItem>}
                 {u.role !== 'ADMIN' && <MenuItem icon={ShieldAlert} tone="danger" onClick={() => setStep('anonymize')}>Erase personal data…</MenuItem>}
               </Menu>
             </div>

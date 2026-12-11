@@ -77,6 +77,30 @@ async function sendEmailCopies(userIds, notification) {
   }
 }
 
+/** Ids of every active administrator — the people who review account requests. */
+export async function activeAdminIds(db = prisma) {
+  const rows = await db.user.findMany({
+    where: { role: 'ADMIN', status: 'ACTIVE', anonymizedAt: null },
+    select: { id: true },
+  });
+  return rows.map((r) => r.id);
+}
+
+/**
+ * Notify every active administrator, e.g. that a teacher is waiting to be approved.
+ * Returns the number of administrators reached, so a caller can report it in a test or a log
+ * without a second query.
+ */
+export async function notifyAdmins(notification, options = {}) {
+  const db = options.db ?? prisma;
+  const ids = await activeAdminIds(db);
+  if (ids.length === 0) return 0;
+  // Ask on the same connection the caller gave us, so a transaction sees its own rows.
+  const { db: _db, ...rest } = options;
+  await notify(ids, notification, { ...rest, ...(db === prisma ? {} : { tx: db }) });
+  return ids.length;
+}
+
 /** Ids of students currently enrolled in a class. */
 export async function enrolledStudentIds(classId, db = prisma) {
   const rows = await db.enrollment.findMany({

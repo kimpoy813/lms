@@ -1,7 +1,7 @@
 // The signed-in frame: a sidebar tailored to the role, a top bar, and the page.
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Bell, BookOpen, CalendarDays, ClipboardCheck, Code2, Download, FileQuestion, GraduationCap, History, LayoutDashboard, Library, LogOut, Megaphone, Menu as MenuIcon,
+  Bell, BookOpen, CalendarDays, ClipboardCheck, Code2, Download, FileQuestion, GraduationCap, History, LayoutDashboard, Library, LifeBuoy, LogOut, Megaphone, Menu as MenuIcon,
   MessageSquare, Monitor, Moon, ScanLine, Search, Settings, ShieldCheck, Sparkles, Sun, Table2, UserCog, UserRound, Users, X,
 } from 'lucide-react';
 import { Suspense, useCallback, useEffect, useState } from 'react';
@@ -32,6 +32,7 @@ const NAV = {
       { to: '/messages', label: 'Messages', icon: MessageSquare, badge: 'messages' },
       { to: '/calendar', label: 'Calendar', icon: CalendarDays },
       { to: '/consultations', label: 'Consultations', icon: Users },
+      { to: '/reports', label: 'My reports', icon: LifeBuoy },
     ] },
   ],
   TEACHER: [
@@ -48,6 +49,7 @@ const NAV = {
       { to: '/messages', label: 'Messages', icon: MessageSquare, badge: 'messages' },
       { to: '/calendar', label: 'Calendar', icon: CalendarDays },
       { to: '/consultations', label: 'Consultations', icon: Users },
+      { to: '/reports', label: 'My reports', icon: LifeBuoy },
     ] },
   ],
   ADMIN: [
@@ -61,6 +63,7 @@ const NAV = {
     { section: 'Connect', items: [
       { to: '/announcements', label: 'Announcements', icon: Megaphone },
       { to: '/messages', label: 'Messages', icon: MessageSquare, badge: 'messages' },
+      { to: '/admin/reports', label: 'Problem reports', icon: LifeBuoy },
       { to: '/calendar', label: 'Calendar', icon: CalendarDays },
     ] },
     { section: 'System', items: [
@@ -210,6 +213,9 @@ function ProfileMenu() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [installable, setInstallable] = useState(false);
+  // Administrators read reports rather than filing them; everyone else needs this reachable from
+  // anywhere, so it lives in the account menu as well as on its own page.
+  const canReport = user.role !== 'ADMIN';
 
   useEffect(() => subscribeInstallPrompt(setInstallable), []);
 
@@ -235,6 +241,7 @@ function ProfileMenu() {
       <div className="pt-1.5">
         <MenuItem icon={UserRound} to="/profile">Profile and security</MenuItem>
         <MenuItem icon={Bell} to="/notifications">Notifications</MenuItem>
+        {canReport && <MenuItem icon={LifeBuoy} to="/reports">Report a problem</MenuItem>}
         {installable && <MenuItem icon={Download} onClick={() => promptInstallPwa()}>Install app</MenuItem>}
         <MenuItem icon={LogOut} onClick={signOut} tone="danger">Sign out</MenuItem>
       </div>

@@ -418,7 +418,12 @@ test('keeps long chapter text flowing across both pages of a two-page spread', a
   }
 });
 
-test('keeps the screenshot-derived chapter 9 spread populated at pages 155–156 of 165', async ({ page }) => {
+// The page numbers below follow the book's own pagination. PR #77 took the Study Coach out of the
+// column flow (it is now one module-level panel at the end of the book, not one panel per chapter),
+// which shortened the book from 165 pages to 158: chapter 9's objectives and reflection now land on
+// pages 149–150. The assertions that matter — both pages of the spread carrying text, and the
+// reported objectives and reflection being the visible content — are unchanged.
+test('keeps the screenshot-derived chapter 9 spread populated at the reported two-page boundary', async ({ page }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await signIn(page, 'teacher');
@@ -500,9 +505,9 @@ test('keeps the screenshot-derived chapter 9 spread populated at pages 155–156
     await expect(reader).toBeVisible();
     await expect(reader).toHaveAttribute('data-reader-layout', 'two');
     await expect(spread).toHaveAttribute('data-page-count', '2');
-    await expect(spread).toHaveAttribute('data-total-pages', '165');
+    await expect(spread).toHaveAttribute('data-total-pages', '158');
     await expect(navigation).toContainText('Chapter 9 of 10: Module Summary: Building a Security-Oriented Computing Mindset (continued)');
-    await expect(navigation).toContainText('Pages 155–156 of 165');
+    await expect(navigation).toContainText('Pages 149–150 of 158');
     await expect.poll(() => visibleSpreadHasTextInBothPages(page)).toEqual({ left: true, right: true });
     await expect.poll(() => visibleTextOnSpreadSide(page, 'Final Learning Reflection', 'left')).toBe(true);
     await expect.poll(() => visibleTextOnSpreadSide(page, 'Security note 10-1.', 'right')).toBe(true);

@@ -125,6 +125,19 @@ export function makeBookPageMap(chapters, chapterStarts = [], endStart = null) {
   return pages;
 }
 
+/**
+ * May the reader show the module's Study Coach yet?
+ *
+ * A teacher previews it on any module: their chapter summaries carry no per-student progress —
+ * `completed` and `locked` are only sent to students (backend/src/modules/content/summary.js,
+ * lessonSummary) — so asking them the completion question is always false and would hide the very
+ * panel they are reviewing. A student gets it once every chapter is complete and unlocked.
+ */
+export function canShowModuleStudyCoach(canManage, chapters = []) {
+  if (canManage) return true;
+  return chapters.length > 0 && chapters.every((chapter) => Boolean(chapter.completed) && !chapter.locked);
+}
+
 export function bookPageIndexForLocation(pageMap, location) {
   if (location?.type === 'end') return pageMap.length - 1;
   if (location?.type !== 'chapter' && location?.type !== 'cover') return 0;
@@ -2075,7 +2088,7 @@ function BookReader({ modSummary, prefs, immersive = false, canShowSpread: sprea
                 onNext={() => flipPage(Math.min(lastPage, navigationPageIndex + pageStep))}
                 position="bottom"
               />
-              {isPageVisible(endPageIndex) && chapters.length > 0 && (canManage || chapters.every((ch) => ch.completed && !ch.locked)) && (
+              {isPageVisible(endPageIndex) && canShowModuleStudyCoach(canManage, chapters) && (
                 <StudyCoachPanel key={book.id} lessonId={chapters[0].id} lessonTitle={book.title} canManage={canManage} enabledForStudents={book.aiStudyCoachEnabled} />
               )}
               <ModuleNoteDialog cls={cls} onOpen={registerNoteOpener} />

@@ -1,7 +1,7 @@
 // Private messages between two people. Who may write to whom is decided by the server
 // (students ↔ their teachers by default; student ↔ student only if the administrator allows it).
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Check, CheckCheck, MessageSquare, MessageSquarePlus, Paperclip, Search, Send, Trash2, X } from 'lucide-react';
+import { ArrowLeft, Check, CheckCheck, LifeBuoy, MessageSquare, MessageSquarePlus, Paperclip, Search, Send, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useAuth } from '../auth/AuthContext.jsx';
@@ -59,7 +59,10 @@ export default function Messages() {
 
   return (
     <>
-      <div className={cn(activeId && 'max-lg:hidden')}><PageHeader title="Messages" actions={<Button icon={MessageSquarePlus} onClick={() => setPicking(true)}>New message</Button>} /></div>
+      <div className={cn(activeId && 'max-lg:hidden')}><PageHeader title="Messages" actions={<>
+        {user.role !== 'ADMIN' && <Button variant="secondary" icon={LifeBuoy} to="/reports">Report a problem</Button>}
+        <Button icon={MessageSquarePlus} onClick={() => setPicking(true)}>New message</Button>
+      </>} /></div>
       <div className="grid h-[calc(100dvh-16rem)] min-h-[24rem] grid-cols-1 overflow-hidden rounded-2xl border border-line bg-surface shadow-card max-lg:data-[open=true]:h-[calc(100dvh-6rem)] lg:h-[calc(100dvh-13.5rem)] lg:min-h-[26rem] lg:grid-cols-[20rem_minmax(0,1fr)]" data-open={Boolean(activeId)}>
         <aside className={cn('flex min-h-0 flex-col border-line lg:border-r', activeId && 'max-lg:hidden')}>
           <div className="border-b border-line p-3">

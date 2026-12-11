@@ -1,8 +1,13 @@
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
 
-const publicFile = (name) => `${process.cwd()}/public/${name}`;
+// These files ship as-is in the built app, so the test reads the real ones. Resolve them from this
+// file rather than from process.cwd(): the suite also runs from the repository root (CI does
+// `vitest run --root frontend`), where `./public` is not the frontend's public folder.
+const publicFile = (name) => path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'public', name);
 
 describe('plain browser boot helpers', () => {
   it('supplies Array.prototype.at on an older browser before the app module runs', () => {

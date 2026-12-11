@@ -23,7 +23,14 @@ export default defineConfig({
   workers: 1,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,
-  reporter: [['list'], ['html', { outputFolder: 'playwright-report', open: 'never' }]],
+  // On GitHub Actions, also emit the annotations reporter: a failing assertion is then filed
+  // against the spec line in the Checks tab (and readable from the API) instead of being buried
+  // in the job log.
+  reporter: [
+    ['list'],
+    ['html', { outputFolder: 'playwright-report', open: 'never' }],
+    ...(process.env.GITHUB_ACTIONS ? [['github']] : []),
+  ],
   use: {
     baseURL,
     locale: 'en-PH',
