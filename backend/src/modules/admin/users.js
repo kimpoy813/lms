@@ -369,15 +369,28 @@ adminUsersRouter.post('/:userId/reactivate', validate({ params: idParams('userId
   ok(res, serializeAdminUser(user));
 });
 
-adminUsersRouter.post('/:userId/deactivate', validate({ params: idParams('userId') }), async (req, res) => {
-  const target = await loadTarget(req);
-  assertNotSelf(req, target, 'deactivate');
-  if (target.status === 'DEACTIVATED') throw conflict('This account is already deactivated.', 'INVALID_STATUS');
-  const user = await prisma.user.update({ where: { id: target.id }, data: { status: 'DEACTIVATED' }, include });
-  await endAllSessions(target.id);
-  await audit(req, { action: 'user.deactivate', entityType: 'User', entityId: target.id, summary: `Deactivated ${fullName(target)}` });
-  ok(res, serializeAdminUser(user));
-});
+adminUsersRouter.post(
+  '/:userId/deactivate',
+  validate({ params: idParams('userId'), body: z.object({ reason: z.string().trim().max(500).optional() }).optional() }),
+  async (req, res) => {
+    const target = await loadTarget(req);
+    assertNotSelf(req, target, 'deactivate');
+    if (target.status === 'DEACTIVATED') throw conflict('This account is already deactivated.', 'INVALID_STATUS');
+    const user = await prisma.user.update({ where: { id: target.id }, data: { status: 'DEACTIVATED' }, include });
+    await endAllSessions(target.id);
+    const reason = req.valid.body?.reason ? plainText(req.valid.body.reason, 500) : null;
+    await audit(req, { action: 'user.deactivate', entityType: 'User', entityId: target.id, summary: `Deactivated ${fullName(target)}`, ...(reason ? { after: { reason } } : {}) });
+    // Declining an account request used to be silent: the person was left waiting with no word.
+    // Anyone who could not sign in before now never will, so tell them the outcome either way.
+    await notify([target.id], {
+      type: 'account.declined',
+      title: 'Your account request was not approved',
+      body: reason ?? 'An administrator reviewed your request and did not approve it. Ask the school office if you think this is a mistake.',
+      link: '/login',
+    });
+    ok(res, serializeAdminUser(user));
+  },
+);
 
 adminUsersRouter.post('/:userId/unlock', validate({ params: idParams('userId') }), async (req, res) => {
   const target = await loadTarget(req);

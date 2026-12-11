@@ -175,6 +175,27 @@ describe('user management', () => {
     expect((await anonymous().post('/api/auth/login').send({ email: pending.email, password: 'Correct-Horse-42' })).status).toBe(200);
   });
 
+  it('tells a teacher when their account request is declined, including why', async () => {
+    const admin = await actor('ADMIN');
+    const pending = await createUser('TEACHER', { status: 'PENDING' });
+    const reason = 'We are not hiring in this department this term.';
+    const res = await admin.post(`/api/admin/users/${pending.id}/deactivate`).send({ reason });
+    expect(res.status).toBe(200);
+
+    const box = await prisma.notification.findMany({ where: { userId: pending.id, type: 'account.declined' } });
+    expect(box).toHaveLength(1);
+    expect(box[0].body).toBe(reason);
+    expect(box[0].readAt).toBeNull();
+
+    // Declining is silent when no reason is given, but the outcome is still explained.
+    const other = await createUser('TEACHER', { status: 'PENDING' });
+    expect((await admin.post(`/api/admin/users/${other.id}/deactivate`)).status).toBe(200);
+    const plain = await prisma.notification.findMany({ where: { userId: other.id, type: 'account.declined' } });
+    expect(plain).toHaveLength(1);
+    expect(plain[0].body).toContain('did not approve');
+    expect(plain[0].title).toContain('not approved');
+  });
+
   it('issues a password reset that invalidates the old password and sessions', async () => {
     const admin = await actor('ADMIN');
     const user = await createUser('TEACHER');

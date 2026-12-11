@@ -250,6 +250,46 @@ describe('self-registration', () => {
     }
   });
 
+  it('tells every active administrator that a teacher is waiting for approval', async () => {
+    // An admin whose queue the request should land in, plus one who can no longer act on it.
+    const onDuty = await createUser('ADMIN');
+    const retired = await createUser('ADMIN', { status: 'SUSPENDED' });
+    const department = await prisma.department.create({ data: { code: uid('DEP').toUpperCase(), name: 'Notification Department' } });
+    await setSetting('registration.allowTeacherSelfSignup', true);
+    try {
+      const body = form({ role: 'TEACHER', studentNumber: undefined, departmentId: department.id });
+      const res = await anonymous().post('/api/auth/register').send(body);
+      expect(res.status).toBe(201);
+
+      const admin = await loginAs(onDuty);
+      const mine = (await admin.get('/api/notifications')).body.data.filter((n) => n.type === 'account.requested');
+      const alert = mine.find((n) => n.body.includes(body.email));
+      expect(alert, 'the administrator is told a teacher is waiting').toBeTruthy();
+      expect(alert.title).toContain('waiting for approval');
+      // The link opens the review list already filtered to what needs a decision.
+      expect(alert.link).toBe('/admin/users?status=PENDING&role=TEACHER');
+      expect(alert.readAt).toBeNull();
+
+      // The request lands in the administrator's badge count, so the bell shows it without a reload.
+      const badges = (await admin.get('/api/notifications/badges')).body.data;
+      expect(badges.notifications).toBeGreaterThanOrEqual(1);
+
+      // A suspended administrator is not asked to act on anything.
+      const retiredBox = await prisma.notification.count({ where: { userId: retired.id, type: 'account.requested' } });
+      expect(retiredBox).toBe(0);
+    } finally {
+      await clearSetting('registration.allowTeacherSelfSignup');
+    }
+  });
+
+  it('does not notify administrators about a student registering normally', async () => {
+    const admin = await createUser('ADMIN');
+    const res = await anonymous().post('/api/auth/register').send(form({ role: 'STUDENT' }));
+    expect(res.status).toBe(201);
+    const box = await prisma.notification.count({ where: { userId: admin.id, type: 'account.requested' } });
+    expect(box).toBe(0);
+  });
+
   it('can be switched off by the administrator', async () => {
     await setSetting('registration.allowStudentSelfSignup', false);
     try {

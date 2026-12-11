@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { prisma } from '../../db/prisma.js';
 import { env } from '../../config/env.js';
 import { AppError, badRequest, conflict, fieldErrors, forbidden, unauthorized } from '../../lib/errors.js';
-import { created, noContent, ok, zEmail, zId, zName } from '../../lib/http.js';
+import { created, fullName, noContent, ok, zEmail, zId, zName } from '../../lib/http.js';
 import { dummyHash, hashPassword, needsRehash, passwordPolicyError, verifyPassword } from '../../lib/password.js';
 import { randomToken, sha256 } from '../../lib/tokens.js';
 import { plainText } from '../../lib/sanitize.js';
@@ -15,6 +15,7 @@ import {
 import { authLimiter, loginLimiter, signInLimiter } from '../../middleware/rateLimit.js';
 import { validate } from '../../middleware/validate.js';
 import { audit } from '../../services/audit.js';
+import { notifyAdmins } from '../../services/notifications.js';
 import { mailAvailable, sendMail } from '../../services/mail.js';
 import { permissionsFor } from '../../services/permissions.js';
 import { getPublicSettings, getSettings } from '../../services/settings.js';
@@ -296,6 +297,17 @@ authRouter.post('/register', authLimiter, validate({ body: registerSchema }), as
     include: userInclude,
   });
   await audit({ user, ip: req.ip }, { action: 'auth.register', entityType: 'User', entityId: user.id, summary: `Self-registered as ${body.role.toLowerCase()}` });
+  // A teacher's account waits for an administrator, so tell them it is there. Without this the
+  // request sat in the Users list until somebody happened to open the "Waiting for approval" tab.
+  if (user.status === 'PENDING') {
+    await notifyAdmins({
+      type: 'account.requested',
+      title: `${fullName(user)} is waiting for approval`,
+      body: `A teacher account was requested for ${user.email}. Review it under Administration → Users.`,
+      // Land on the review list already filtered to what needs a decision.
+      link: '/admin/users?status=PENDING&role=TEACHER',
+    });
+  }
   if (needsVerification) await sendVerificationEmail(user);
 
   created(res, {
