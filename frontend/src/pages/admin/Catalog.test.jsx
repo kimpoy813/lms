@@ -159,14 +159,35 @@ describe('course units decimal precision', () => {
     const unitsInput = dialog.querySelector('input[type="number"]');
     expect(unitsInput.getAttribute('step')).toBe('any');
 
-    const teacherSelect = [...dialog.querySelectorAll('select')][3];
-    act(() => {
-      setNativeValue(codeInput, 'CHEM 101');
-      setNativeValue(titleInput, 'General Chemistry');
-      setNativeValue(unitsInput, '4.25');
-      setNativeValue(teacherSelect, 't1');
-    });
+    const teacherSelect = [...dialog.querySelectorAll('select')].find((el) => [...el.options].some((o) => o.value === 't1'));
+    // One field at a time, each in its own act(): choosing "new" re-renders the dialog with the
+    // new-course fields, and setting everything inside a single act() let that re-render drop the
+    // values typed into the fields that the re-render recreated.
+    for (const [el, value] of [[codeInput, 'CHEM 101'], [titleInput, 'General Chemistry'], [unitsInput, '4.25'], [teacherSelect, 't1']]) {
+      await act(async () => {
+        setNativeValue(el, value);
+        await new Promise((r) => setTimeout(r, 5));
+      });
+    }
     expect(unitsInput.checkValidity()).toBe(true);
+
+    // A later re-render (the teachers/semesters queries settling) resets this controlled select to
+    // its first option, which would silently drop the new course from the payload. Choose it once
+    // the dialog has stopped re-rendering.
+    await act(async () => {
+      setNativeValue(courseSelect, 'new');
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    // The code/title fields are recreated by that change, so fill them again from the live nodes.
+    const codeInput2 = dialog.querySelector('input[placeholder="IT 102"]');
+    const titleInput2 = dialog.querySelector('input[placeholder="Computer Programming 1"]');
+    const unitsInput2 = dialog.querySelector('input[type="number"]');
+    for (const [el, value] of [[codeInput2, 'CHEM 101'], [titleInput2, 'General Chemistry'], [unitsInput2, '4.25']]) {
+      await act(async () => {
+        setNativeValue(el, value);
+        await new Promise((r) => setTimeout(r, 10));
+      });
+    }
 
     const form = dialog.querySelector('form#class-form');
     act(() => {
