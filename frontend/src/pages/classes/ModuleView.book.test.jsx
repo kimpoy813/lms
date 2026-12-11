@@ -5,7 +5,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../lib/api.js';
 import Modules from './Modules.jsx';
-import ModuleView, { bookPageIndexForLocation, canReadAsBook, canShowBookSpread, initialBookLocation, makeBookPageMap, tableFitsItsColumn } from './ModuleView.jsx';
+import ModuleView, { bookPageIndexForLocation, canReadAsBook, canShowBookSpread, canShowModuleStudyCoach, initialBookLocation, makeBookPageMap, tableFitsItsColumn } from './ModuleView.jsx';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 Element.prototype.scrollIntoView = vi.fn();
@@ -1616,5 +1616,38 @@ describe('a table in the reader is only called fitted when it really fits', () =
   it('judges by the narrowest column, not the widest', () => {
     // An average would pass here; one starved column is all it takes to break a word in half.
     expect(tableFitsItsColumn({ available: 700, fittedWidth: 698, overflowed: 700, columns: 3, columnWidths: columns([300, 300, 98]) })).toBe(false);
+  });
+});
+
+// Study Coach is a reward for finishing the module, but a teacher reviews it before students can.
+// The teacher's chapter summaries carry no per-student progress at all — the API only sends
+// `completed` and `locked` to students — so the completion question must not be asked of them.
+describe('when the module Study Coach is offered', () => {
+  // Exactly what GET /classes/:id/modules returns for a teacher (see lessonSummary in the API).
+  const teacherChapters = [
+    { id: 'l1', title: 'What is a computer?', status: 'PUBLISHED' },
+    { id: 'l2', title: 'A short history of computing', status: 'PUBLISHED' },
+  ];
+
+  it('is offered to a teacher on any module, because they are there to review it', () => {
+    expect(canShowModuleStudyCoach(true, teacherChapters)).toBe(true);
+    // Even with no chapters loaded yet, the teacher's preview is not what gates it.
+    expect(canShowModuleStudyCoach(true, [])).toBe(true);
+  });
+
+  it('is offered to a student only once every chapter is complete and unlocked', () => {
+    const done = [{ completed: true, locked: false }, { completed: true, locked: false }];
+    expect(canShowModuleStudyCoach(false, done)).toBe(true);
+
+    expect(canShowModuleStudyCoach(false, [{ completed: true, locked: false }, { completed: false, locked: true }])).toBe(false);
+    // A locked chapter is not finished work, whatever `completed` says.
+    expect(canShowModuleStudyCoach(false, [{ completed: true, locked: true }])).toBe(false);
+    expect(canShowModuleStudyCoach(false, [])).toBe(false);
+  });
+
+  it('would have been hidden from the teacher by the old inline check', () => {
+    // The regression this guards: `chapters.every((ch) => ch.completed && !ch.locked)` is false
+    // for teacher chapters, which have neither field, so the panel never appeared for them.
+    expect(teacherChapters.every((ch) => ch.completed && !ch.locked)).toBe(false);
   });
 });
