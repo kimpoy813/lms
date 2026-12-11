@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { actor, anonymous, classroom, createClass, createUser, enroll, loginAs, minutesFromNow, prepare, prisma } from '../helpers/index.js';
+import { actor, anonymous, classroom, createClass, createUser, enroll, loginAs, minutesFromNow, prepare, prisma, SEMESTER } from '../helpers/index.js';
 import { addDays, atTime, dateKey, weekdayOf } from '../../src/lib/time.js';
 import { setRolePermission } from '../../src/services/permissions.js';
 import { getTimeZone } from '../../src/services/settings.js';
@@ -233,7 +233,12 @@ describe('calendar', () => {
 
   it('detects overlapping future classes for teacher leave/events, notifies affected students without leaks, and updates/cancels cleanly', async () => {
     const tz = await getTimeZone();
-    const futureDay = addDays(dateKey(new Date(), tz), 14);
+    // "Today + 14 days" drifts out of the semester the test helper creates, and a class meeting
+    // outside its semester is correctly never a hit, so this used to pass or fail depending on the
+    // day the suite ran (it went red once today passed 2026-12-06). Stay inside the semester, and
+    // prefer its future while there is any.
+    const anchored = addDays(dateKey(new Date(), tz), 14);
+    const futureDay = anchored >= SEMESTER.startDate && anchored <= SEMESTER.endDate ? anchored : SEMESTER.endDate;
     const futureDow = weekdayOf(futureDay);
 
     const teacher = await actor('TEACHER');

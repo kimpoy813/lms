@@ -87,12 +87,26 @@ export async function actor(role, overrides) {
   return loginAs(user);
 }
 
+/**
+ * The term every test class belongs to, as plain `YYYY-MM-DD` keys.
+ *
+ * A class meeting only counts for calendar overlap inside its semester, so a test that picks a
+ * date relative to "today" can silently fall outside the term and find nothing. Pin tests to these
+ * bounds instead of trusting that the clock has not moved.
+ */
+export const SEMESTER = Object.freeze({ startDate: '2026-08-01', endDate: '2026-12-20' });
+
 export async function createSemester() {
   const year = await prisma.academicYear.create({
     data: { name: uid('AY'), startDate: new Date('2026-06-01'), endDate: new Date('2027-05-31') },
   });
   return prisma.semester.create({
-    data: { academicYearId: year.id, name: 'First Semester', startDate: new Date('2026-08-01'), endDate: new Date('2026-12-20') },
+    data: {
+      academicYearId: year.id,
+      name: 'First Semester',
+      startDate: new Date(`${SEMESTER.startDate}T00:00:00.000Z`),
+      endDate: new Date(`${SEMESTER.endDate}T00:00:00.000Z`),
+    },
   });
 }
 
