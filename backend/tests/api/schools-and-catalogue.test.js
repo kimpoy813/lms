@@ -166,6 +166,25 @@ describe('several schools in one installation', () => {
     expect((await prisma.campus.findUnique({ where: { id: created.body.data.id } })).schoolId).toBe((await testSchool()).id);
   });
 
+  it('deletes a school that was created by mistake, but not one that has been filled in', async () => {
+    const platform = await actor('ADMIN', { platform: true });
+    const empty = await platform.post('/api/admin/schools', { code: uid('EMPTY').toUpperCase().slice(0, 10), name: `Empty school ${uid()}` });
+    expect(empty.status).toBe(201);
+    // It starts with a campus of its own; that alone must not keep it alive.
+    const gone = await platform.delete(`/api/admin/schools/${empty.body.data.id}`);
+    expect(gone.status).toBe(204);
+    expect(await prisma.school.findUnique({ where: { id: empty.body.data.id } })).toBeNull();
+
+    // A school with a campus that holds a department is switched off instead; nothing is lost.
+    const used = await platform.post('/api/admin/schools', { code: uid('USED').toUpperCase().slice(0, 10), name: `Used school ${uid()}` });
+    const campus = (await platform.agent.get(`/api/admin/schools/${used.body.data.id}/campuses`)).body.data[0];
+    await prisma.department.create({ data: { schoolId: used.body.data.id, campusId: campus.id, code: uid('D').toUpperCase().slice(0, 6), name: 'A department' } });
+    const refused = await platform.delete(`/api/admin/schools/${used.body.data.id}`);
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.code).toBe('IN_USE');
+    expect(await prisma.school.findUnique({ where: { id: used.body.data.id } })).not.toBeNull();
+  });
+
   it('lets a platform administrator create a school and work inside it', async () => {
     const platform = await actor('ADMIN', { platform: true });
     const code = uid('PSU').toUpperCase().slice(0, 18);

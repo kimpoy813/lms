@@ -134,14 +134,35 @@ schoolsRouter.delete('/:id', requireRole('ADMIN'), validate({ params: idParams('
   await requirePlatform(req);
   const existing = await prisma.school.findUnique({
     where: { id: req.valid.params.id },
-    include: { _count: { select: { users: true, classes: true, departments: true, campuses: true, sections: true } } },
+    include: {
+      _count: {
+        select: {
+          users: true, classes: true, departments: true, campuses: true, sections: true,
+          courses: true, programs: true, academicYears: true, gradingScales: true,
+        },
+      },
+    },
   });
   if (!existing) throw notFound('School');
   if (existing.isDefault) throw conflict('The main school cannot be deleted. Make another school the main one first.', 'IN_USE');
-  const busy = existing._count.users + existing._count.classes + existing._count.departments + existing._count.campuses + existing._count.sections;
+  // The campus a new school starts with is not content: a school created by mistake and left
+  // untouched can still be deleted. A campus that holds anything — or a catalogue row anywhere in
+  // the school — stops it, and so do people and classes.
+  const occupied = await prisma.campus.count({
+    where: {
+      schoolId: existing.id,
+      OR: [{ departments: { some: {} } }, { sections: { some: {} } }],
+    },
+  });
+  const busy = existing._count.users + existing._count.classes + existing._count.departments + existing._count.sections
+    + existing._count.courses + existing._count.programs + existing._count.academicYears + existing._count.gradingScales + occupied;
   if (busy > 0) throw conflict('This school still has people, classes or a catalogue. Switch it off instead, or remove its contents first.', 'IN_USE');
-  await prisma.school.delete({ where: { id: existing.id } });
-  await audit(req, { action: 'school.delete', entityType: 'School', entityId: existing.id, summary: `Deleted school ${existing.name}`, before: existing });
+  await prisma.$transaction(async (tx) => {
+    // Its campuses hold nothing at this point; they still reference the school, so they go first.
+    await tx.campus.deleteMany({ where: { schoolId: existing.id } });
+    await tx.school.delete({ where: { id: existing.id } });
+    await audit(req, { action: 'school.delete', entityType: 'School', entityId: existing.id, summary: `Deleted school ${existing.name}`, before: existing }, tx);
+  });
   res.status(204).end();
 });
 
