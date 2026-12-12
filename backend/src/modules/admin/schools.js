@@ -6,7 +6,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../../db/prisma.js';
 import { conflict, fieldErrors, forbidden, notFound } from '../../lib/errors.js';
-import { created, idParams, ok, zId } from '../../lib/http.js';
+import { created, idParams, ok } from '../../lib/http.js';
 import { plainText } from '../../lib/sanitize.js';
 import { requireRole } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
@@ -153,4 +153,3 @@ schoolsRouter.get('/:id/campuses', validate({ params: idParams('id') }), async (
   ok(res, campuses.map((c) => ({ id: c.id, code: c.code, name: c.name, shortName: c.shortName, isActive: c.isActive })));
 });
 
-export { zId };

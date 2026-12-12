@@ -198,7 +198,7 @@ const serializeCampus = (c) => ({
 });
 
 const campuses = crud({
-  model: 'campus', label: 'Campus', hasActive: true, searchFields: ['code', 'name'], orderBy: { name: 'asc' },
+  model: 'campus', label: 'Campus', hasActive: true, searchFields: ['code', 'name'], orderBy: { name: 'asc' }, scope: scopeWhere,
   include: { _count: { select: { departments: true, sections: true } } },
   createSchema: z.object(campusFields),
   updateSchema: patchOf(z.object(campusFields)),

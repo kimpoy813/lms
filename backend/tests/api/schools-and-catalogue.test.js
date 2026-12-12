@@ -148,6 +148,24 @@ describe('several schools in one installation', () => {
     expect(listed).not.toContain(mainClass.id);
   });
 
+  it('shows a platform administrator only the campuses and catalogue of the school they chose', async () => {
+    const platform = await actor('ADMIN', { platform: true });
+    const { school } = await otherSchool();
+    const theirs = await prisma.campus.create({ data: { schoolId: school.id, code: 'THEIRS', name: `Their campus ${uid()}` } });
+    const ours = await prisma.campus.create({ data: { schoolId: (await testSchool()).id, code: 'OURS', name: `Our campus ${uid()}` } });
+
+    // The header names the school the platform administrator is working in.
+    const res = await platform.agent.get('/api/catalog/campuses').set('X-School', school.id);
+    expect(res.status).toBe(200);
+    const ids = res.body.data.map((c) => c.id);
+    expect(ids).toContain(theirs.id);
+    expect(ids).not.toContain(ours.id);
+    // And a campus created there belongs to that school.
+    const created = await platform.post('/api/catalog/campuses', { code: uid('NEW').toUpperCase().slice(0, 10), name: `New campus ${uid()}` });
+    expect(created.status).toBe(201);
+    expect((await prisma.campus.findUnique({ where: { id: created.body.data.id } })).schoolId).toBe((await testSchool()).id);
+  });
+
   it('lets a platform administrator create a school and work inside it', async () => {
     const platform = await actor('ADMIN', { platform: true });
     const code = uid('PSU').toUpperCase().slice(0, 18);

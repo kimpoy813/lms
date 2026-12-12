@@ -79,7 +79,17 @@ async function firstSchool() {
       where: { id: school.id },
       data: { name, code: school.code === 'MAIN' ? name.split(/\s+/).map((w) => w[0]).join('').toUpperCase().slice(0, 8) : school.code },
     });
+    // The sign-in page reads the institution name; when the settings still hold an old value,
+    // the school's name is what the installation is now called.
+    if (setting.value !== school.name) {
+      await prisma.systemSetting.update({ where: { key: 'institution.name' }, data: { value: school.name } });
+    }
     log(`named the school "${school.name}" after the institution name in settings`);
+  } else if (setting?.value?.trim() === 'Discenda University' && school.name !== 'Main school' && school.name !== 'Discenda University') {
+    // The shipped placeholder in Settings, on an installation whose school is named: the sign-in
+    // page should say the school's name, not the placeholder.
+    await prisma.systemSetting.update({ where: { key: 'institution.name' }, data: { value: school.name } });
+    log(`set the institution name to "${school.name}"`);
   }
   if ((await prisma.campus.count({ where: { schoolId: school.id } })) === 0) {
     const isp = /ilocos\s+sur\s+polytechnic/i.test(school.name);
@@ -230,6 +240,22 @@ async function demo() {
       },
     }));
   }
+  // A second institution, and the account that creates schools: an administrator belonging to no
+  // one school, who therefore sees every school and may add more. (Its own catalogue is empty on
+  // purpose — filling it in is what the spreadsheet template is for.)
+  const deped = await prisma.school.create({
+    data: {
+      code: 'ISNHS', name: 'Ilocos Sur National High School', shortName: 'ISNHS', kind: 'SENIOR_HIGH',
+      address: 'Vigan City, Ilocos Sur', isDefault: false,
+      campuses: { create: [{ code: 'MAIN', name: 'ISNHS Main Campus', shortName: 'Main', address: 'Vigan City, Ilocos Sur' }] },
+    },
+  });
+  await prisma.user.create({
+    data: {
+      ...base, schoolId: null, email: `platform@${DEMO_DOMAIN}`, role: 'ADMIN', firstName: 'Ilocos', lastName: 'Platform',
+    },
+  });
+  void deped;
   // One account waiting for approval, for the administrator's dashboard.
   await prisma.user.create({ data: { ...base, isDemo: true, status: 'PENDING', email: `pending.teacher@${DEMO_DOMAIN}`, role: 'TEACHER', firstName: 'Liza', lastName: 'Domingo', teacherProfile: { create: {} } } });
   log(`created ${names.length} students, 2 teachers and an administrator`);
@@ -548,6 +574,10 @@ if (seededDemo) {
   console.log(`  Administrator  admin@${DEMO_DOMAIN}`);
   console.log(`  Teacher        teacher@${DEMO_DOMAIN}   (also teacher2@${DEMO_DOMAIN})`);
   console.log(`  Student        student@${DEMO_DOMAIN}   (also student2 … student10@${DEMO_DOMAIN})`);
+  // A second school, to try the schools and campuses of an installation that serves more than one
+  // institution — and the account that creates schools (an administrator belonging to no school).
+  const platform = await prisma.user.findUnique({ where: { email: `platform@${DEMO_DOMAIN}` } });
+  if (platform) console.log(`  Platform admin platform@${DEMO_DOMAIN}   (every school; creates new ones)`);
 }
 if (warnings.length > 0) {
   console.warn(`\nSeed finished with ${warnings.length} warning(s):`);
