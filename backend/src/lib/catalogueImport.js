@@ -69,6 +69,7 @@ function fieldFor(heading, kind) {
 }
 
 const SHEET_KINDS = new Map([
+  ['notes', 'notes'], ['read me', 'notes'], ['readme', 'notes'], ['instructions', 'notes'],
   ['campuses', 'campuses'], ['campus', 'campuses'],
   ['departments', 'departments'], ['departments and colleges', 'departments'], ['colleges', 'departments'],
   ['programs', 'programs'], ['programmes', 'programs'],
@@ -174,14 +175,15 @@ export async function parseCatalogueWorkbook({ body }) {
   for (const sheet of sheets) {
     const { kind, rows, problems } = readSheet({ name: sheet.name, rows: sheet.rows.map((r) => r.map((c) => String(c ?? ''))) });
     result.problems.push(...problems);
-    if (!kind) continue;
+    // The Notes sheet explains the file; it holds no records.
+    if (!kind || kind === 'notes') continue;
     for (const row of rows) {
       if (isExample(row.values)) continue;
       result[kind].push(row);
       read += 1;
     }
   }
-  if (read === 0) result.problems.push('The file has no filled-in rows. Fill in a sheet of the template and upload it again.');
+  if (read === 0) result.notes.push('The file has no filled-in rows yet. Fill in a sheet of the template and upload it again.');
   return result;
 }
 
@@ -440,6 +442,7 @@ export async function applyCatalogueImport({ schoolId, parsed, dryRun = true, re
       rows,
       problems,
       notes: [
+        ...parsed.notes,
         'Nothing has been saved yet. Check the list, then apply it.',
         ...(removeMissing ? ['Rows that the file no longer has are not removed by an import. Deactivate them in the catalogue instead.'] : []),
       ],

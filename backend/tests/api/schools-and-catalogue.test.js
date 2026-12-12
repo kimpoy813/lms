@@ -148,6 +148,23 @@ describe('several schools in one installation', () => {
     expect(listed).not.toContain(mainClass.id);
   });
 
+  it('takes its own untouched template back without complaining about it', async () => {
+    const admin = await actor('ADMIN');
+    // Download the template, send it straight back: nothing to change, and nothing to object to.
+    const download = await admin.agent.get('/api/catalog/template/xlsx').buffer(true).parse((res, cb) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => cb(null, Buffer.concat(chunks)));
+    });
+    expect(download.status).toBe(200);
+    const res = await admin.post('/api/catalog/template/import', { content: download.body.toString('base64'), dryRun: true });
+    expect(res.status).toBe(200);
+    // The Notes sheet is part of the file, and an untouched template is a normal answer.
+    expect(res.body.data.problems).toEqual([]);
+    expect(res.body.data.counts).toEqual({ create: 0, update: 0, skip: 0 });
+    expect(res.body.data.notes.join(' ')).toMatch(/no filled-in rows/i);
+  });
+
   it('reads the headings a person types by hand, where the same heading means two things', async () => {
     const admin = await actor('ADMIN');
     // "Campus code" is the campus's own code on the Campuses sheet and the campus a department or
