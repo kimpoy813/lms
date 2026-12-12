@@ -26,7 +26,7 @@ const normalizeHeader = (value) =>
 /** The heading a person typed → the field the importer knows. Matched loosely. */
 const HEADER_ALIASES = new Map(Object.entries({
   // campuses
-  'code': 'code', 'campus code': 'code', 'campus': 'name', 'campus name': 'name', 'name': 'name', 'short name': 'shortName', 'type': 'kind', 'kind': 'kind', 'address': 'address',
+  'code': 'code', 'campus': 'name', 'campus name': 'name', 'name': 'name', 'short name': 'shortName', 'type': 'kind', 'kind': 'kind', 'address': 'address',
   // departments and programmes
   'department': 'code', 'department name': 'name', 'college': 'name',
   'program': 'code', 'program code': 'code', 'programme': 'code', 'programme code': 'code', 'program name': 'name', 'programme name': 'name',
