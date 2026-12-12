@@ -148,6 +148,29 @@ describe('several schools in one installation', () => {
     expect(listed).not.toContain(mainClass.id);
   });
 
+  it('reports the school a platform administrator is working in, and the default one without a header', async () => {
+    const platform = await actor('ADMIN', { platform: true });
+    const { school } = await otherSchool();
+    const main = await testSchool();
+
+    const chosen = await platform.agent.get('/api/auth/session').set('X-School', school.id);
+    expect(chosen.status).toBe(200);
+    expect(chosen.body.data.platform).toBe(true);
+    expect(chosen.body.data.school.id).toBe(school.id);
+    // Every school is still on offer, so the picker has something to show.
+    expect(chosen.body.data.schools.map((s) => s.id)).toContain(school.id);
+    expect(chosen.body.data.schools.map((s) => s.id)).toContain(main.id);
+
+    const fallback = await platform.agent.get('/api/auth/session');
+    expect(fallback.body.data.school.id).toBe(main.id);
+
+    // A school administrator works in their own school whatever the header says.
+    const admin = await actor('ADMIN', { schoolId: main.id });
+    const own = await admin.agent.get('/api/auth/session').set('X-School', school.id);
+    expect(own.body.data.platform).toBe(false);
+    expect(own.body.data.school.id).toBe(main.id);
+  });
+
   it('shows a platform administrator only the campuses and catalogue of the school they chose', async () => {
     const platform = await actor('ADMIN', { platform: true });
     const { school } = await otherSchool();

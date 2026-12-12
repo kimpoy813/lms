@@ -20,7 +20,7 @@ import { mailAvailable, sendMail } from '../../services/mail.js';
 import { permissionsFor } from '../../services/permissions.js';
 import { getPublicSettings, getSettings } from '../../services/settings.js';
 import { disconnectUser } from '../../services/realtime.js';
-import { defaultSchool } from '../../services/school.js';
+import { defaultSchool, isPlatformAdmin, schoolOfRequest } from '../../services/school.js';
 import { serializeSelf } from '../users/serialize.js';
 
 export const authRouter = Router();
@@ -95,11 +95,23 @@ export async function sendInviteEmail(user, invitedByName) {
   return delivery;
 }
 
-async function sessionPayload(user, csrfToken) {
+/**
+ * The request as it is once a user is signed in: `req.user` is set, everything else — the headers,
+ * `req.get` — is the real request's. Spreading `req` would drop its methods with its prototype.
+ */
+const sessionFor = (req, user) => Object.assign(Object.create(req), { user });
+
+async function sessionPayload(req, csrfToken) {
+  const user = req.user;
   // The school this account works in. A platform administrator's account belongs to none and may
-  // look at every school; the web app then shows the school picker.
-  const school = user.schoolId ? await prisma.school.findUnique({ where: { id: user.schoolId } }) : null;
-  const platform = !user.schoolId && user.role === 'ADMIN';
+  // look at every school; the school they are working in is the one X-School names — the same rule
+  // every other endpoint follows — and the web app then shows the school picker.
+  const platform = isPlatformAdmin(user);
+  const school = platform
+    ? await schoolOfRequest(req)
+    : user.schoolId
+      ? await prisma.school.findUnique({ where: { id: user.schoolId } })
+      : null;
   const [schools, settings] = await Promise.all([
     platform ? prisma.school.findMany({ where: { isActive: true }, select: { id: true, code: true, name: true, shortName: true, kind: true }, orderBy: [{ isDefault: 'desc' }, { name: 'asc' }] }) : [],
     getPublicSettings(),
@@ -176,7 +188,7 @@ authRouter.get('/session', validate({ query: z.object({ optional: z.enum(['1', '
     if (req.valid.query.optional) return ok(res, null);
     throw unauthorized('You are not signed in.');
   }
-  return ok(res, await sessionPayload(req.user, req.session.csrfToken));
+  return ok(res, await sessionPayload(req, req.session.csrfToken));
 });
 
 // ── Sign in ───────────────────────────────────────────────────────────────────
@@ -248,7 +260,7 @@ authRouter.post(
     });
     const { csrfToken } = await startSession(req, res, updated);
     await audit({ user: updated, ip: req.ip }, { action: 'auth.login', entityType: 'User', entityId: user.id, summary: 'Signed in' });
-    ok(res, await sessionPayload(updated, csrfToken));
+    ok(res, await sessionPayload(sessionFor(req, updated), csrfToken));
   },
 );
 
