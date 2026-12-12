@@ -22,8 +22,11 @@ export class ApiError extends Error {
 let csrfToken = null;
 let uploadLimit = null;
 // A platform administrator works in one school at a time; the choice rides on every request, and
-// a school's own administrator never sends one (the server would ignore it anyway).
-let schoolHeader = null;
+// a school's own administrator never sends one (the server would ignore it anyway). The choice is
+// remembered in localStorage, and it is read here so that even the first request of a reload —
+// the session request itself — already names the school the administrator was working in.
+const PICKED_SCHOOL_KEY = 'discenda.school';
+let schoolHeader = typeof localStorage === 'undefined' ? null : localStorage.getItem(PICKED_SCHOOL_KEY);
 let photoThreshold = 0;
 const listeners = { unauthorized: null, passwordChange: null, photosReduced: null };
 
@@ -33,6 +36,9 @@ export const setCsrfToken = (token) => {
 /** Choose the school a platform administrator is working in (null = the default one). */
 export const setSchoolHeader = (id) => {
   schoolHeader = id ? String(id) : null;
+  if (typeof localStorage === 'undefined') return;
+  if (schoolHeader) localStorage.setItem(PICKED_SCHOOL_KEY, schoolHeader);
+  else localStorage.removeItem(PICKED_SCHOOL_KEY);
 };
 /** The largest single file the server accepts, in bytes (it says so when the session starts). */
 export const setUploadLimit = (bytes) => {

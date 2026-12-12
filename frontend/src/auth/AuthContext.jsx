@@ -103,8 +103,7 @@ export function AuthProvider({ children }) {
       },
       /** Platform administrators: work in another school (null = the default one). */
       chooseSchool(schoolId) {
-        if (schoolId) localStorage.setItem(PICKED_SCHOOL_KEY, schoolId);
-        else localStorage.removeItem(PICKED_SCHOOL_KEY);
+        // setSchoolHeader remembers the choice, so a reload starts in the same school.
         sendSchoolHeader(schoolId ?? null);
         // Everything on screen belongs to the previous school: start again from the session.
         queryClient.clear();
