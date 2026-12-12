@@ -20,6 +20,7 @@ import { pushConfigured } from '../../services/push.js';
 import { getSettings, SETTING_DEFINITIONS, updateSettings } from '../../services/settings.js';
 import { storageUsage } from '../../services/storage.js';
 import { classLabel } from '../classes/access.js';
+import { schoolOfRequest } from '../../services/school.js';
 
 export const adminSystemRouter = Router();
 adminSystemRouter.use(requireRole('ADMIN'));
@@ -51,6 +52,18 @@ adminSystemRouter.patch('/settings', validate({ body: z.object({ values: z.recor
       before: Object.fromEntries(changed.map((k) => [k, before[k]])),
       after: Object.fromEntries(changed.map((k) => [k, values[k]])),
     });
+  }
+  // An installation is usually named once, in Settings, before anybody thinks of schools. When the
+  // main school still carries the name the migration gave it, it takes the name that was just set —
+  // the sign-in page, the app header, exports and the school picker then all say the same thing.
+  const renamed = req.valid.body.values['institution.name'];
+  if (typeof renamed === 'string' && renamed.trim()) {
+    const school = await prisma.school.findFirst({ where: { isDefault: true } });
+    const placeholder = school && (school.name === 'Main school' || school.name === 'Discenda University');
+    if (placeholder) {
+      await prisma.school.update({ where: { id: school.id }, data: { name: renamed.trim() } });
+      await audit(req, { action: 'school.rename', entityType: 'School', entityId: school.id, summary: `Named the school "${renamed.trim()}" after the institution name`, before: { name: school.name }, after: { name: renamed.trim() } });
+    }
   }
   ok(res, { values });
 });
@@ -213,6 +226,33 @@ adminSystemRouter.get('/audit-logs/export', validate({ query: auditQuery }), asy
   ));
 });
 
+// ── Schools ───────────────────────────────────────────────────────────────────
+// What an administrator needs about the school they work in: its campuses, and how much of the
+// catalogue and how many people sit in each. (Creating and renaming schools is /api/admin/schools,
+// which belongs to a platform administrator.)
+adminSystemRouter.get('/school-overview', async (req, res) => {
+  const school = await schoolOfRequest(req);
+  if (!school) return ok(res, null);
+  const [campuses, departments, sections, courses, students, teachers, classes] = await Promise.all([
+    prisma.campus.findMany({ where: { schoolId: school.id }, orderBy: { name: 'asc' }, include: { _count: { select: { departments: true, sections: true } } } }),
+    prisma.department.findMany({ where: { schoolId: school.id }, orderBy: { code: 'asc' }, include: { campus: { select: { id: true, code: true, name: true } }, _count: { select: { programs: true, courses: true, teachers: true, sections: true } } } }),
+    prisma.section.count({ where: { schoolId: school.id } }),
+    prisma.course.count({ where: { schoolId: school.id } }),
+    prisma.studentProfile.count({ where: { schoolId: school.id } }),
+    prisma.teacherProfile.count({ where: { user: { schoolId: school.id } } }),
+    prisma.class.count({ where: { schoolId: school.id } }),
+  ]);
+  ok(res, {
+    school: { id: school.id, code: school.code, name: school.name, shortName: school.shortName, kind: school.kind, address: school.address, isDefault: school.isDefault },
+    counts: { campuses: campuses.length, departments: departments.length, sections, courses, students, teachers, classes },
+    campuses: campuses.map((c) => ({ id: c.id, code: c.code, name: c.name, shortName: c.shortName, isActive: c.isActive, departmentCount: c._count.departments, sectionCount: c._count.sections })),
+    departments: departments.map((d) => ({
+      id: d.id, code: d.code, name: d.name, isActive: d.isActive, campus: d.campus,
+      programCount: d._count.programs, courseCount: d._count.courses, teacherCount: d._count.teachers, sectionCount: d._count.sections,
+    })),
+  });
+});
+
 // ── Enrolment tools ───────────────────────────────────────────────────────────
 const classInclude = { course: { select: { code: true, title: true } }, section: { select: { name: true } } };
 
@@ -358,9 +398,11 @@ adminSystemRouter.post(
 // Lookup used by the enrolment tools: students with their current enrolments.
 adminSystemRouter.get('/students', validate({ query: z.object({ search: z.string().trim().max(100).optional(), ...pageQuery }) }), async (req, res) => {
   const q = req.valid.query;
+  const school = await schoolOfRequest(req);
   const where = {
     role: 'STUDENT',
     anonymizedAt: null,
+    ...(school && req.user.schoolId ? { schoolId: school.id } : {}),
     ...(q.search
       ? {
           OR: [

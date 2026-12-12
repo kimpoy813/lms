@@ -20,6 +20,7 @@ import { mailAvailable, sendMail } from '../../services/mail.js';
 import { permissionsFor } from '../../services/permissions.js';
 import { getPublicSettings, getSettings } from '../../services/settings.js';
 import { disconnectUser } from '../../services/realtime.js';
+import { defaultSchool } from '../../services/school.js';
 import { serializeSelf } from '../users/serialize.js';
 
 export const authRouter = Router();
@@ -30,7 +31,7 @@ const TOKEN_TTL = {
   ACCOUNT_INVITE: 7 * 24 * 60 * 60 * 1000,
 };
 
-const userInclude = { studentProfile: true, teacherProfile: true };
+const userInclude = { studentProfile: true, teacherProfile: true, school: { select: { id: true, code: true, name: true, shortName: true, kind: true, timezone: true } } };
 
 /** Create a single-use token; only its hash is stored. Older unused tokens of the type are voided. */
 export async function issueAuthToken(userId, type, db = prisma) {
@@ -95,11 +96,25 @@ export async function sendInviteEmail(user, invitedByName) {
 }
 
 async function sessionPayload(user, csrfToken) {
+  // The school this account works in. A platform administrator's account belongs to none and may
+  // look at every school; the web app then shows the school picker.
+  const school = user.schoolId ? await prisma.school.findUnique({ where: { id: user.schoolId } }) : null;
+  const platform = !user.schoolId && user.role === 'ADMIN';
+  const [schools, settings] = await Promise.all([
+    platform ? prisma.school.findMany({ where: { isActive: true }, select: { id: true, code: true, name: true, shortName: true, kind: true }, orderBy: [{ isDefault: 'desc' }, { name: 'asc' }] }) : [],
+    getPublicSettings(),
+  ]);
+  // A school's own time zone wins over the installed default, when it has one of its own.
+  const effectiveSettings = school?.timezone ? { ...settings, 'institution.timezone': school.timezone } : settings;
   return {
-    user: serializeSelf(user),
+    user: serializeSelf({ ...user, school }),
     csrfToken,
     permissions: await permissionsFor(user.role),
-    settings: await getPublicSettings(),
+    settings: effectiveSettings,
+    school: school ? { id: school.id, code: school.code, name: school.name, shortName: school.shortName, kind: school.kind, timezone: school.timezone } : null,
+    // Only a platform administrator chooses a school; everyone else works in their own.
+    schools: platform ? schools : undefined,
+    platform,
     // What this server can do; the web app adapts (timed refresh without push, upload size check).
     runtime: { realtime: env.realtime, maxUploadBytes: env.maxUploadBytes, reducePhotosOverBytes: env.reducePhotosOverBytes, email: mailAvailable() },
   };
@@ -124,16 +139,28 @@ authRouter.get('/config', async (req, res) => {
       .filter((u) => (perRole[u.role] += 1) <= 4)
       .map((u) => ({ email: u.email, role: u.role, name: `${u.firstName} ${u.lastName}` }));
   }
-  const departments = await prisma.department.findMany({
-    where: { isActive: true },
-    select: { id: true, code: true, name: true },
-    orderBy: { code: 'asc' },
-  });
+  const school = await defaultSchool();
+  const [departments, campuses] = await Promise.all([
+    prisma.department.findMany({
+      where: { isActive: true, ...(school ? { schoolId: school.id } : {}) },
+      select: { id: true, code: true, name: true },
+      orderBy: { code: 'asc' },
+    }),
+    prisma.campus.findMany({
+      where: { isActive: true, ...(school ? { schoolId: school.id } : {}) },
+      select: { id: true, code: true, name: true, shortName: true },
+      orderBy: { name: 'asc' },
+    }),
+  ]);
   ok(res, {
-    institutionName: settings['institution.name'],
+    // The school's name once it has one; the settings value is the fallback for an installation
+    // whose school still carries the placeholder name.
+    institutionName: school && school.name !== 'Main school' ? school.name : settings['institution.name'],
     allowStudentSelfSignup: settings['registration.allowStudentSelfSignup'],
     allowTeacherSelfSignup: settings['registration.allowTeacherSelfSignup'],
     departments,
+    campuses,
+    school: school ? { id: school.id, code: school.code, name: school.name, shortName: school.shortName, kind: school.kind } : null,
     // Without e-mail there are no reset links: the sign-in pages say whom to ask instead.
     emailEnabled: mailAvailable(),
     // Demo accounts are a development convenience and never exist in production.
@@ -274,9 +301,13 @@ authRouter.post('/register', authLimiter, validate({ body: registerSchema }), as
   if (await prisma.user.findUnique({ where: { email: body.email }, select: { id: true } })) {
     throw fieldErrors({ email: 'An account with this e-mail address already exists.' });
   }
+  // A person who signs themselves up joins the installation's main school; an administrator moves
+  // them to another one afterwards (or creates their account inside that school directly).
+  const school = await defaultSchool();
+  if (!school) throw forbidden('This installation has no school set up yet. Ask the administrator to create one.', 'NO_SCHOOL');
   if (body.role === 'STUDENT') {
-    const taken = await prisma.studentProfile.findUnique({ where: { studentNumber: body.studentNumber }, select: { id: true } });
-    if (taken) throw fieldErrors({ studentNumber: 'This student number is already registered.' });
+    const taken = await prisma.studentProfile.findUnique({ where: { schoolId_studentNumber: { schoolId: school.id, studentNumber: body.studentNumber } }, select: { id: true } });
+    if (taken) throw fieldErrors({ studentNumber: 'This student number is already registered in this school.' });
   }
 
   const needsVerification = verificationRequired(settings);
@@ -285,13 +316,14 @@ authRouter.post('/register', authLimiter, validate({ body: registerSchema }), as
       email: body.email,
       passwordHash: await hashPassword(body.password),
       role: body.role,
+      schoolId: school.id,
       // Teacher requests wait for an administrator; students can start immediately.
       status: body.role === 'TEACHER' ? 'PENDING' : 'ACTIVE',
       firstName,
       lastName,
       passwordChangedAt: new Date(),
       ...(body.role === 'STUDENT'
-        ? { studentProfile: { create: { studentNumber: plainText(body.studentNumber, 40) } } }
+        ? { studentProfile: { create: { studentNumber: plainText(body.studentNumber, 40), schoolId: school.id } } }
         : { teacherProfile: { create: { departmentId: body.departmentId } } }),
     },
     include: userInclude,

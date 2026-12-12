@@ -21,11 +21,18 @@ export class ApiError extends Error {
 
 let csrfToken = null;
 let uploadLimit = null;
+// A platform administrator works in one school at a time; the choice rides on every request, and
+// a school's own administrator never sends one (the server would ignore it anyway).
+let schoolHeader = null;
 let photoThreshold = 0;
 const listeners = { unauthorized: null, passwordChange: null, photosReduced: null };
 
 export const setCsrfToken = (token) => {
   csrfToken = token ?? null;
+};
+/** Choose the school a platform administrator is working in (null = the default one). */
+export const setSchoolHeader = (id) => {
+  schoolHeader = id ? String(id) : null;
 };
 /** The largest single file the server accepts, in bytes (it says so when the session starts). */
 export const setUploadLimit = (bytes) => {
@@ -76,6 +83,7 @@ async function parseError(res) {
 // its page was left). The request needs the CSRF header, which is why it is not a beacon.
 async function send(method, path, { body, query, signal, form, keepalive } = {}, retried = false) {
   const headers = { Accept: 'application/json' };
+  if (schoolHeader) headers['X-School'] = schoolHeader;
   if (method !== 'GET' && csrfToken) headers['X-CSRF-Token'] = csrfToken;
   if (body !== undefined && !form) headers['Content-Type'] = 'application/json';
   let res;

@@ -203,3 +203,146 @@ describe('course units decimal precision', () => {
     unmount();
   });
 });
+
+describe('the catalogue template and campuses', () => {
+  beforeEach(() => {
+    mockGet.mockReset();
+    mockPost.mockReset();
+    mockPost.mockResolvedValue({ id: 'created-1' });
+    mockGet.mockImplementation((path) => {
+      if (path === '/catalog/campuses') {
+        return Promise.resolve([
+          { id: 'c1', code: 'MAIN', name: 'ISPSC Main Campus', shortName: 'Main', isActive: true },
+          { id: 'c2', code: 'SM', name: 'ISPSC Santa Maria Campus', shortName: 'Santa Maria', isActive: true },
+        ]);
+      }
+      return Promise.resolve([]);
+    });
+  });
+
+  it('offers the template download and upload beside the catalogue, and applies only after a dry run', async () => {
+    const dry = {
+      dryRun: true,
+      school: { id: 's1', code: 'TEST', name: 'Test College' },
+      counts: { create: 1, update: 0, skip: 0 },
+      rows: [{ sheet: 'campuses', line: 2, action: 'create', name: 'MAIN — Main' }],
+      problems: [],
+      notes: [],
+    };
+    mockPost.mockResolvedValueOnce(dry);
+    const { container, unmount } = render(<AdminCatalog />, '/admin/catalog?tab=terms');
+    await act(async () => { await new Promise((r) => setTimeout(r, 25)); });
+    expect(container.textContent).toContain('Fill in the catalogue as a spreadsheet');
+
+    // Choosing a file asks the server what it would change; nothing is saved yet.
+    const input = container.querySelector('input[type="file"]');
+    expect(input).toBeTruthy();
+    const file = new File(['# Sheet: Campuses\nCode,Campus name\nMAIN,Main\n'], 'catalogue.csv', { type: 'text/csv' });
+    Object.defineProperty(input, 'files', { value: [file], configurable: true });
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 40));
+    });
+
+    expect(mockPost).toHaveBeenCalledWith('/catalog/template/import', expect.objectContaining({ dryRun: true, csv: expect.stringContaining('Campuses') }));
+    expect(container.textContent).toContain('Nothing has been saved yet');
+    expect(container.textContent).toContain('MAIN — Main');
+
+    // Saving sends the same file with dryRun: false.
+    const saveBtn = [...container.querySelectorAll('button')].find((b) => b.textContent.includes('Save the catalogue'));
+    expect(saveBtn).toBeTruthy();
+    mockPost.mockResolvedValueOnce({ ...dry, dryRun: false, counts: { create: 1, update: 0, skip: 0 } });
+    await act(async () => {
+      saveBtn.click();
+      await new Promise((r) => setTimeout(r, 40));
+    });
+    expect(mockPost).toHaveBeenLastCalledWith('/catalog/template/import', expect.objectContaining({ dryRun: false }));
+    unmount();
+  });
+
+  it('lists campuses as their own catalogue tab, and files a department under one', async () => {
+    mockGet.mockImplementation((path) => {
+      if (path === '/catalog/campuses') {
+        return Promise.resolve([{ id: 'c1', code: 'MAIN', name: 'ISPSC Main Campus', shortName: 'Main', isActive: true, departmentCount: 0, sectionCount: 0 }]);
+      }
+      if (path === '/catalog/departments') return Promise.resolve([]);
+      return Promise.resolve([]);
+    });
+    const { container, unmount } = render(<AdminCatalog />, '/admin/catalog?tab=campuses');
+    await act(async () => { await new Promise((r) => setTimeout(r, 25)); });
+    expect(container.textContent).toContain('ISPSC Main Campus');
+    expect(container.textContent).toContain('Departments');
+
+    const newBtn = [...container.querySelectorAll('button')].find((b) => b.textContent.includes('New campus'));
+    act(() => newBtn.click());
+    await act(async () => { await new Promise((r) => setTimeout(r, 15)); });
+    const dialog = document.body.querySelector('[role="dialog"]');
+    expect(dialog).toBeTruthy();
+    expect(dialog.textContent).toContain('Campus name');
+    unmount();
+  });
+});
+
+describe('choosing a campus when creating a class', () => {
+  beforeEach(() => {
+    mockGet.mockReset();
+    mockPost.mockReset();
+    mockPost.mockResolvedValue({ id: 'new-class' });
+    mockGet.mockImplementation((path) => {
+      if (path === '/catalog/campuses') {
+        return Promise.resolve([
+          { id: 'c1', code: 'MAIN', name: 'ISPSC Main Campus', isActive: true },
+          { id: 'c2', code: 'SM', name: 'ISPSC Santa Maria Campus', isActive: true },
+        ]);
+      }
+      if (path === '/catalog/sections') {
+        return Promise.resolve([
+          { id: 's1', name: 'BSIT 1A', campusId: 'c1', campus: { id: 'c1', name: 'ISPSC Main Campus' }, isActive: true },
+          { id: 's2', name: 'BSEd 1A', campusId: 'c2', campus: { id: 'c2', name: 'ISPSC Santa Maria Campus' }, isActive: true },
+        ]);
+      }
+      if (path === '/catalog/courses') return Promise.resolve([{ id: 'co1', code: 'IT 101', title: 'Intro', isActive: true }]);
+      if (path === '/catalog/semesters') return Promise.resolve([{ id: 'sem-1', label: 'First Semester', isCurrent: true }]);
+      if (path === '/admin/users') return Promise.resolve([{ id: 't1', name: 'Tess Teacher' }]);
+      return Promise.resolve([]);
+    });
+  });
+
+  it('shows only the sections of the campus the teacher picks, and sends it with the class', async () => {
+    const { container, unmount } = render(<Classes />, '/classes');
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    act(() => [...container.querySelectorAll('button')].find((b) => b.textContent.includes('New class')).click());
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+
+    const dialog = document.body.querySelector('[role="dialog"]');
+    const campusSelect = [...dialog.querySelectorAll('select')].find((el) => [...el.options].some((o) => o.value === 'c2'));
+    expect(campusSelect).toBeTruthy();
+    const sectionSelect = () => dialog.querySelector('select[aria-label="Section"]');
+    // With no campus chosen, both sections are offered.
+    expect([...sectionSelect().options].map((o) => o.value)).toEqual(expect.arrayContaining(['s1', 's2']));
+
+    await act(async () => {
+      setNativeValue(campusSelect, 'c2');
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    // Now only Santa Maria's section is left.
+    const offered = [...sectionSelect().options].map((o) => o.value);
+    expect(offered).toContain('s2');
+    expect(offered).not.toContain('s1');
+
+    // Choose the section and the teacher, then submit.
+    const teacherSelect = [...dialog.querySelectorAll('select')].find((el) => [...el.options].some((o) => o.value === 't1'));
+    await act(async () => {
+      setNativeValue(sectionSelect(), 's2');
+      await new Promise((r) => setTimeout(r, 10));
+      setNativeValue(teacherSelect, 't1');
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    act(() => {
+      dialog.querySelector('form#class-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(mockPost).toHaveBeenCalledWith('/classes', expect.objectContaining({ campusId: 'c2', sectionId: 's2' }));
+    unmount();
+  });
+});

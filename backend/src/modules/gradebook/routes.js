@@ -483,8 +483,8 @@ classGradebookRouter.patch('/settings', validate({ params: classParams, body: se
   await assertUnlocked(cls);
   const body = req.valid.body;
   if (body.gradingScaleId) {
-    const scale = await prisma.gradingScale.findUnique({ where: { id: body.gradingScaleId }, select: { id: true } });
-    if (!scale) throw fieldErrors({ gradingScaleId: 'Choose one of the institution\'s grading scales.' });
+    const scale = await prisma.gradingScale.findFirst({ where: { id: body.gradingScaleId, schoolId: cls.schoolId }, select: { id: true } });
+    if (!scale) throw fieldErrors({ gradingScaleId: 'Choose one of your school\'s grading scales.' });
   }
   const keys = ['gradingScaleId', 'transmutationBase', 'gradeRounding', 'treatMissingAsZero', 'attendanceLateCredit'];
   const data = Object.fromEntries(keys.filter((k) => body[k] !== undefined).map((k) => [k, body[k]]));
@@ -1101,7 +1101,9 @@ async function academicRecord(studentId, { semesterId, includeDropped = false } 
 
 async function sendReportCard(res, student, { format, semesterId, includeDropped = false }) {
   const rows = await academicRecord(student.id, { semesterId, includeDropped });
-  const [institution, tz] = await Promise.all([getSetting('institution.name'), getTimeZone()]);
+  // The report names the student's own school, even where one installation serves several.
+  const school = student.schoolId ? await prisma.school.findUnique({ where: { id: student.schoolId } }) : null;
+  const [institution, tz] = await Promise.all([school?.name ?? getSetting('institution.name'), school?.timezone || getTimeZone()]);
   const totalUnits = round(rows.reduce((sum, r) => sum + (Number(r.units) || 0), 0), 4);
   const graded = rows.filter((r) => r.overall && typeof r.overall.percent === 'number');
   const totalWeightedUnits = graded.reduce((sum, r) => sum + (Number(r.units) > 0 ? Number(r.units) : 1), 0);
@@ -1167,6 +1169,7 @@ gradesRouter.get('/mine/export', requireRole('STUDENT'), validate({ query: repor
       id: true,
       firstName: true,
       lastName: true,
+      schoolId: true,
       studentProfile: { select: { studentNumber: true, program: { select: { code: true } }, section: { select: { name: true } } } },
     },
   });
@@ -1188,6 +1191,7 @@ gradesRouter.get('/students/:studentId/export', requireRole('ADMIN'), validate({
       id: true,
       firstName: true,
       lastName: true,
+      schoolId: true,
       studentProfile: { select: { studentNumber: true, program: { select: { code: true } }, section: { select: { name: true } } } },
     },
   });

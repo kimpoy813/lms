@@ -15,14 +15,28 @@ import { notify } from '../../services/notifications.js';
 import { disconnectUser } from '../../services/realtime.js';
 import { sendInviteEmail } from '../auth/routes.js';
 import { serializeAdminUser } from '../users/serialize.js';
+import { defaultSchool, schoolOfRequest } from '../../services/school.js';
 
 export const adminUsersRouter = Router();
 adminUsersRouter.use(requireRole('ADMIN'));
 
 const include = {
+  school: { select: { id: true, code: true, name: true, shortName: true, kind: true } },
   studentProfile: { include: { program: true, section: true } },
   teacherProfile: { include: { department: true } },
 };
+
+/** The school a new account belongs to: the one chosen (a platform administrator), or the request's. */
+async function schoolForAccount(req, wanted) {
+  if (wanted) {
+    const school = await prisma.school.findUnique({ where: { id: wanted }, select: { id: true } });
+    if (!school) throw fieldErrors({ schoolId: 'Choose a school from the list.' });
+    return school.id;
+  }
+  const school = await schoolOfRequest(req);
+  if (!school) throw fieldErrors({ schoolId: 'Create a school first.' });
+  return school.id;
+}
 
 /** A readable one-time password that satisfies the password policy. */
 function temporaryPassword() {
@@ -49,6 +63,8 @@ const createSchema = z.object({
   email: zEmail,
   /** Optional. When omitted a temporary password is generated and shown once. */
   password: z.string().max(200).optional(),
+  /** Platform administrators place an account in any school; everyone else in their own. */
+  schoolId: zId.optional(),
   ...profileFields,
 });
 
@@ -72,10 +88,11 @@ async function createAccount(req, body) {
   if (await prisma.user.findUnique({ where: { email: body.email }, select: { id: true } })) {
     throw fieldErrors({ email: 'An account with this e-mail address already exists.' });
   }
+  const schoolId = await schoolForAccount(req, body.schoolId);
   if (body.role === 'STUDENT') {
     if (!body.studentNumber) throw fieldErrors({ studentNumber: 'A student number is required.' });
-    if (await prisma.studentProfile.findUnique({ where: { studentNumber: body.studentNumber }, select: { id: true } })) {
-      throw fieldErrors({ studentNumber: 'This student number is already registered.' });
+    if (await prisma.studentProfile.findUnique({ where: { schoolId_studentNumber: { schoolId, studentNumber: body.studentNumber } }, select: { id: true } })) {
+      throw fieldErrors({ studentNumber: 'This student number is already registered in this school.' });
     }
   }
   if (body.role === 'TEACHER' && body.employeeNumber) {
@@ -101,6 +118,7 @@ async function createAccount(req, body) {
         email: body.email,
         passwordHash: await hashPassword(password),
         role: body.role,
+        schoolId,
         status: 'ACTIVE',
         firstName,
         lastName,
@@ -110,7 +128,7 @@ async function createAccount(req, body) {
         // The administrator vouches for the address.
         emailVerifiedAt: new Date(),
         ...(body.role === 'STUDENT'
-          ? { studentProfile: { create: { studentNumber: plainText(body.studentNumber, 40), programId: body.programId ?? null, sectionId: body.sectionId ?? null, yearLevel: body.yearLevel ?? null } } }
+          ? { studentProfile: { create: { studentNumber: plainText(body.studentNumber, 40), schoolId, programId: body.programId ?? null, sectionId: body.sectionId ?? null, yearLevel: body.yearLevel ?? null } } }
           : {}),
         ...(body.role === 'TEACHER'
           ? { teacherProfile: { create: { employeeNumber: body.employeeNumber || null, departmentId: body.departmentId ?? null, position: body.position ? plainText(body.position, 120) : null } } }
@@ -132,12 +150,18 @@ adminUsersRouter.get(
       search: z.string().trim().max(100).optional(),
       role: z.enum(['ADMIN', 'TEACHER', 'STUDENT']).optional(),
       status: z.enum(['ACTIVE', 'PENDING', 'SUSPENDED', 'DEACTIVATED']).optional(),
+      schoolId: zId.optional(),
       ...pageQuery,
     }),
   }),
   async (req, res) => {
     const q = req.valid.query;
+    // A school's administrator sees the accounts of that school; a platform administrator sees all
+    // of them, and may narrow to one with ?schoolId=.
+    const school = await schoolOfRequest(req);
     const where = {
+      ...(req.user.schoolId && school ? { schoolId: school.id } : {}),
+      ...(!req.user.schoolId && q.schoolId ? { schoolId: q.schoolId } : {}),
       ...(q.role ? { role: q.role } : {}),
       ...(q.status ? { status: q.status } : {}),
       ...(q.search
@@ -204,11 +228,12 @@ const importRow = z.object({
   yearLevel: z.union([z.number(), z.string()]).optional(),
 });
 
-adminUsersRouter.post('/import', validate({ body: z.object({ rows: z.array(importRow).min(1).max(500) }) }), async (req, res) => {
+adminUsersRouter.post('/import', validate({ body: z.object({ rows: z.array(importRow).min(1).max(500), schoolId: zId.optional() }) }), async (req, res) => {
+  const schoolId = await schoolForAccount(req, req.valid.body.schoolId);
   const [programs, sections, departments] = await Promise.all([
-    prisma.academicProgram.findMany({ select: { id: true, code: true } }),
-    prisma.section.findMany({ select: { id: true, name: true } }),
-    prisma.department.findMany({ select: { id: true, code: true } }),
+    prisma.academicProgram.findMany({ where: { schoolId }, select: { id: true, code: true } }),
+    prisma.section.findMany({ where: { schoolId }, select: { id: true, name: true } }),
+    prisma.department.findMany({ where: { schoolId }, select: { id: true, code: true } }),
   ]);
   const lookup = (list, key, value) => (value ? list.find((x) => x[key].toLowerCase() === String(value).trim().toLowerCase())?.id : undefined);
   const results = [];
@@ -244,7 +269,7 @@ adminUsersRouter.post('/import', validate({ body: z.object({ rows: z.array(impor
       continue;
     }
     try {
-      const { user, temporaryPassword: temp } = await createAccount(req, parsed.data);
+      const { user, temporaryPassword: temp } = await createAccount(req, { ...parsed.data, schoolId });
       results.push({ line, email: user.email, ok: true, name: fullName(user), role: user.role, temporaryPassword: temp });
     } catch (err) {
       const fields = err?.details?.fields;
@@ -291,8 +316,9 @@ adminUsersRouter.patch('/:userId', validate({ params: idParams('userId'), body: 
     const profile = {};
     if (body.studentNumber !== undefined && body.studentNumber !== target.studentProfile?.studentNumber) {
       if (!body.studentNumber) throw fieldErrors({ studentNumber: 'A student number is required.' });
-      if (await prisma.studentProfile.findUnique({ where: { studentNumber: body.studentNumber }, select: { id: true } })) {
-        throw fieldErrors({ studentNumber: 'This student number is already registered.' });
+      const schoolId = target.schoolId ?? (await defaultSchool())?.id ?? '';
+      if (await prisma.studentProfile.findUnique({ where: { schoolId_studentNumber: { schoolId, studentNumber: body.studentNumber } }, select: { id: true } })) {
+        throw fieldErrors({ studentNumber: 'This student number is already registered in this school.' });
       }
       profile.studentNumber = plainText(body.studentNumber, 40);
     }

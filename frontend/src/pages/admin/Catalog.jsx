@@ -1,12 +1,13 @@
 // Administration → Academic catalogue: departments, programs, terms, courses, sections and grading scales.
 import { useQuery } from '@tanstack/react-query';
-import { BookOpen, Building2, CalendarRange, GraduationCap, MoreHorizontal, Pencil, Plus, Scale, Star, Trash2, Users, X } from 'lucide-react';
+import { BookOpen, Building2, CalendarRange, Download, FileSpreadsheet, GraduationCap, MapPin, MoreHorizontal, Pencil, Plus, Scale, Star, Trash2, Upload, Users, X } from 'lucide-react';
 import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { Alert, Badge, Button, Card, Checkbox, ConfirmDialog, EmptyState, Field, IconButton, Input, Menu, MenuItem, Modal, ModalActions, PageHeader, QueryState, SearchInput, Select, Table, Tabs, Td, Textarea, Th, Tr } from '../../components/ui.jsx';
 import { api } from '../../lib/api.js';
 import { formatDateKey, plural } from '../../lib/format.js';
 import { useAction } from '../../lib/query.js';
+import { TemplateCard } from './CatalogueTemplate.jsx';
 
 const useList = (name, enabled = true) => useQuery({ queryKey: ['catalog', name], queryFn: () => api.get(`/catalog/${name}`), enabled });
 const active = (row) => (row.isActive ? <Badge tone="ok">Active</Badge> : <Badge>Inactive</Badge>);
@@ -15,11 +16,11 @@ const active = (row) => (row.isActive ? <Badge tone="ok">Active</Badge> : <Badge
  * Each simple entity is described by its columns and form fields.
  * field: { name, label, type?: 'text'|'number'|'textarea'|'checkbox'|'select', options?: listName, required?, hint?, placeholder?, wide? }
  */
-const ENTITIES = {
+const ENTITY_LIST = {
   departments: {
     label: 'Departments', one: 'department', icon: Building2, title: (r) => r.name,
-    columns: [['Code', (r) => <span className="font-semibold">{r.code}</span>], ['Name', (r) => r.name], ['Programs', (r) => r.programCount, 'num'], ['Courses', (r) => r.courseCount, 'num'], ['Teachers', (r) => r.teacherCount, 'num'], ['Status', active]],
-    fields: [{ name: 'code', label: 'Code', required: true, placeholder: 'e.g. CCS' }, { name: 'name', label: 'Name', required: true, placeholder: 'e.g. College of Computer Studies', wide: true }, { name: 'description', label: 'Description', type: 'textarea', wide: true }, { name: 'isActive', label: 'Active', type: 'checkbox', initial: true }],
+    columns: [['Code', (r) => <span className="font-semibold">{r.code}</span>], ['Name', (r) => r.name], ['Campus', (r) => r.campus?.name ?? '—'], ['Programs', (r) => r.programCount, 'num'], ['Courses', (r) => r.courseCount, 'num'], ['Teachers', (r) => r.teacherCount, 'num'], ['Status', active]],
+    fields: [{ name: 'code', label: 'Code', required: true, placeholder: 'e.g. CCS' }, { name: 'name', label: 'Name', required: true, placeholder: 'e.g. College of Computer Studies', wide: true }, { name: 'campusId', label: 'Campus', type: 'select', options: 'campuses', hint: 'The campus this college or department sits in.' }, { name: 'description', label: 'Description', type: 'textarea', wide: true }, { name: 'isActive', label: 'Active', type: 'checkbox', initial: true }],
     search: (r) => `${r.code} ${r.name}`,
   },
   programs: {
@@ -36,14 +37,24 @@ const ENTITIES = {
   },
   sections: {
     label: 'Sections', one: 'section', icon: Users, title: (r) => r.name,
-    columns: [['Name', (r) => <span className="font-semibold">{r.name}</span>], ['Program', (r) => r.program?.code ?? '—'], ['Year level', (r) => r.yearLevel ?? '—', 'num'], ['Students', (r) => r.studentCount, 'num'], ['Classes', (r) => r.classCount, 'num'], ['Status', active]],
-    fields: [{ name: 'name', label: 'Name', required: true, placeholder: 'e.g. BSIT 1A' }, { name: 'programId', label: 'Program', type: 'select', options: 'programs' }, { name: 'yearLevel', label: 'Year level', type: 'number', min: 1, max: 10 }, { name: 'isActive', label: 'Active', type: 'checkbox', initial: true }],
+    columns: [['Name', (r) => <span className="font-semibold">{r.name}</span>], ['Program', (r) => r.program?.code ?? '—'], ['Campus', (r) => r.campus?.name ?? '—'], ['Year level', (r) => r.yearLevel ?? '—', 'num'], ['Students', (r) => r.studentCount, 'num'], ['Classes', (r) => r.classCount, 'num'], ['Status', active]],
+    fields: [{ name: 'name', label: 'Name', required: true, placeholder: 'e.g. BSIT 1A' }, { name: 'programId', label: 'Program', type: 'select', options: 'programs' }, { name: 'campusId', label: 'Campus', type: 'select', options: 'campuses', hint: 'Where this section meets. Teachers pick the campus first, then the section.' }, { name: 'yearLevel', label: 'Year level', type: 'number', min: 1, max: 12 }, { name: 'isActive', label: 'Active', type: 'checkbox', initial: true }],
     search: (r) => r.name,
   },
 };
 
+// A campus is a place the school works from: ISPSC has seven, a DEPED high school usually one.
+ENTITY_LIST.campuses = {
+  label: 'Campuses', one: 'campus', icon: MapPin, title: (r) => r.name,
+  columns: [['Code', (r) => <span className="font-semibold">{r.code}</span>], ['Campus', (r) => r.name], ['Short name', (r) => r.shortName ?? '—'], ['Departments', (r) => r.departmentCount, 'num'], ['Sections', (r) => r.sectionCount, 'num'], ['Status', active]],
+  fields: [{ name: 'code', label: 'Code', required: true, placeholder: 'e.g. MAIN' }, { name: 'name', label: 'Campus name', required: true, placeholder: 'e.g. ISPSC Main Campus', wide: true }, { name: 'shortName', label: 'Short name', placeholder: 'e.g. Main' }, { name: 'address', label: 'Address', placeholder: 'e.g. Brgy. San Nicolas, Candon City', wide: true }, { name: 'isActive', label: 'Active', type: 'checkbox', initial: true }],
+  search: (r) => `${r.code} ${r.name}`,
+  blurb: 'Every department may sit in a campus, and every section meets at one. On the class form, choosing a campus narrows the section list.',
+};
+
 const TABS = [
   { value: 'terms', label: 'School years', icon: CalendarRange },
+  { value: 'campuses', label: 'Campuses', icon: MapPin },
   { value: 'departments', label: 'Departments', icon: Building2 },
   { value: 'programs', label: 'Programs', icon: GraduationCap },
   { value: 'courses', label: 'Courses', icon: BookOpen },
@@ -57,10 +68,11 @@ export default function AdminCatalog() {
   return (
     <>
       <PageHeader title="Academic catalogue" description="The building blocks teachers choose from when they create a class." />
+      <TemplateCard />
       <Tabs className="mb-5" tabs={TABS} value={tab} onChange={(next) => setParams({ tab: next }, { replace: true })} />
       {tab === 'terms' && <Terms />}
       {tab === 'scales' && <Scales />}
-      {ENTITIES[tab] && <Entity key={tab} name={tab} config={ENTITIES[tab]} />}
+      {ENTITY_LIST[tab] && <Entity key={tab} name={tab} config={ENTITY_LIST[tab]} />}
     </>
   );
 }
@@ -74,6 +86,7 @@ function Entity({ name, config }) {
   const term = search.trim().toLowerCase();
   return (
     <>
+      {config.blurb && <p className="mb-4 max-w-2xl text-sm text-soft">{config.blurb}</p>}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <SearchInput value={search} onChange={setSearch} placeholder={`Search ${config.label.toLowerCase()}…`} className="w-full sm:w-72" />
         <Button icon={Plus} onClick={() => setDialog({ edit: null })}>New {config.one}</Button>
@@ -114,7 +127,8 @@ function EntityDialog({ name, config, row, onClose }) {
   const needs = [...new Set(config.fields.filter((f) => f.options).map((f) => f.options))];
   const departments = useList('departments', needs.includes('departments'));
   const programs = useList('programs', needs.includes('programs'));
-  const options = { departments: departments.data ?? [], programs: programs.data ?? [] };
+  const campuses = useList('campuses', needs.includes('campuses'));
+  const options = { departments: departments.data ?? [], programs: programs.data ?? [], campuses: campuses.data ?? [] };
   const [v, setV] = useState(() => Object.fromEntries(config.fields.map((f) => [f.name, row?.[f.name] ?? f.initial ?? (f.type === 'checkbox' ? false : '')])));
   const [errors, setErrors] = useState({});
   const save = useAction(() => {

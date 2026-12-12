@@ -1,18 +1,29 @@
 // Who is signed in. The session lives in an HTTP-only cookie; this context only mirrors what
 // GET /api/auth/session says about it.
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { api, onAuthEvent, setCsrfToken, setPhotoReduction, setUploadLimit } from '../lib/api.js';
+import { api, onAuthEvent, setCsrfToken, setPhotoReduction, setSchoolHeader, setUploadLimit } from '../lib/api.js';
 import { setTimeZone } from '../lib/format.js';
 import { queryClient } from '../lib/query.js';
 import { connectSocket, disconnectSocket } from '../lib/socket.js';
 
 const AuthContext = createContext(null);
 
+/**
+ * A platform administrator's choice of school travels as a header on every request (see
+ * lib/api.js), so a school's own administrator is never asked and cannot choose another.
+ */
+function sendSchoolHeader(schoolId) {
+  setSchoolHeader(schoolId ?? null);
+}
+
 // What the server can do. `realtime: false` means it cannot push updates (it runs as short-lived
 // function invocations), so live screens refresh on a timer instead — see lib/live.js.
 // `email: false` means it cannot send e-mail: nothing that would need a message is offered.
 const DEFAULT_RUNTIME = { realtime: true, maxUploadBytes: null, reducePhotosOverBytes: 0, email: true };
-const SIGNED_OUT = { user: null, permissions: [], settings: {}, runtime: DEFAULT_RUNTIME };
+const SIGNED_OUT = { user: null, permissions: [], settings: {}, runtime: DEFAULT_RUNTIME, school: null, schools: [], platform: false };
+
+/** The school the chosen platform administrator picked earlier, if it is still open to them. */
+const PICKED_SCHOOL_KEY = 'discenda.school';
 
 export function AuthProvider({ children }) {
   const [state, setState] = useState({ status: 'loading', ...SIGNED_OUT });
@@ -23,7 +34,22 @@ export function AuthProvider({ children }) {
     setUploadLimit(runtime.maxUploadBytes);
     setPhotoReduction(runtime.reducePhotosOverBytes);
     setTimeZone(payload.settings?.['institution.timezone']);
-    setState({ status: 'in', user: payload.user, permissions: payload.permissions ?? [], settings: payload.settings ?? {}, runtime });
+    // A platform administrator works in one school at a time; remember the choice across reloads.
+    if (payload.platform) {
+      const picked = localStorage.getItem(PICKED_SCHOOL_KEY);
+      if (picked && payload.schools?.some((s) => s.id === picked)) sendSchoolHeader(picked);
+      else sendSchoolHeader(null);
+    } else {
+      sendSchoolHeader(null);
+      localStorage.removeItem(PICKED_SCHOOL_KEY);
+    }
+    setState({
+      status: 'in', user: payload.user, permissions: payload.permissions ?? [], settings: payload.settings ?? {}, runtime,
+      // The school this account works in, and — for a platform administrator — every school there is.
+      school: payload.school ?? null,
+      schools: payload.schools ?? [],
+      platform: Boolean(payload.platform),
+    });
     if (runtime.realtime) connectSocket();
     else disconnectSocket();
   }, []);
@@ -74,6 +100,15 @@ export function AuthProvider({ children }) {
         } finally {
           clear();
         }
+      },
+      /** Platform administrators: work in another school (null = the default one). */
+      chooseSchool(schoolId) {
+        if (schoolId) localStorage.setItem(PICKED_SCHOOL_KEY, schoolId);
+        else localStorage.removeItem(PICKED_SCHOOL_KEY);
+        sendSchoolHeader(schoolId ?? null);
+        // Everything on screen belongs to the previous school: start again from the session.
+        queryClient.clear();
+        return refresh();
       },
       refresh,
     }),

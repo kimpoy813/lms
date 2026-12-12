@@ -1,7 +1,7 @@
 // The signed-in frame: a sidebar tailored to the role, a top bar, and the page.
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Bell, BookOpen, CalendarDays, ClipboardCheck, Code2, Download, FileQuestion, GraduationCap, History, LayoutDashboard, Library, LifeBuoy, LogOut, Megaphone, Menu as MenuIcon,
+  Bell, BookOpen, Building2, CalendarDays, ClipboardCheck, Code2, Download, FileQuestion, GraduationCap, History, LayoutDashboard, Library, LifeBuoy, LogOut, Megaphone, Menu as MenuIcon,
   MessageSquare, Monitor, Moon, ScanLine, Search, Settings, ShieldCheck, Sparkles, Sun, Table2, UserCog, UserRound, Users, X,
 } from 'lucide-react';
 import { Suspense, useCallback, useEffect, useState } from 'react';
@@ -59,6 +59,8 @@ const NAV = {
       { to: '/classes', label: 'Classes', icon: BookOpen },
       { to: '/admin/enrollments', label: 'Enrolment', icon: ClipboardCheck },
       { to: '/admin/catalog', label: 'Academic catalogue', icon: Library },
+      // Only a platform administrator — whose account belongs to no one school — sees this.
+      { to: '/admin/schools', label: 'Schools', icon: Building2, platformOnly: true },
     ] },
     { section: 'Connect', items: [
       { to: '/announcements', label: 'Announcements', icon: Megaphone },
@@ -86,7 +88,7 @@ export function Logo({ className, compact = false }) {
 }
 
 function Sidebar({ onNavigate, messageCount }) {
-  const { user, settings } = useAuth();
+  const { user, settings, platform } = useAuth();
   return (
     <div className="flex h-full flex-col">
       <div className="flex h-16 shrink-0 items-center px-5">
@@ -97,7 +99,7 @@ function Sidebar({ onNavigate, messageCount }) {
           <div key={group.section}>
             <p className="mb-1.5 px-3 text-[11px] font-semibold uppercase tracking-wider text-faint">{group.section}</p>
             <ul className="space-y-0.5">
-              {group.items.map((item) => (
+              {group.items.filter((item) => !item.platformOnly || platform).map((item) => (
                 <li key={item.to}>
                   <NavLink to={item.to} end={item.end} onClick={onNavigate} className={({ isActive }) => cn('group flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition-colors', isActive ? 'bg-brand-soft text-brand' : 'text-soft hover:bg-raised hover:text-ink')}>
                     <item.icon className="size-[18px] shrink-0" aria-hidden="true" />
@@ -249,6 +251,48 @@ function ProfileMenu() {
   );
 }
 
+/**
+ * A platform administrator works in one school at a time. Choosing another switches the whole app:
+ * the catalogue, people, classes and settings all belong to the school named here. Everyone else
+ * belongs to one school and sees only its name.
+ */
+function SchoolSwitcher() {
+  const { platform, school, schools, chooseSchool } = useAuth();
+  const [busy, setBusy] = useState(false);
+  if (!school && !platform) return null;
+  if (!platform) {
+    return (
+      <span className="mr-1 hidden items-center gap-1.5 rounded-lg border border-line px-2.5 py-1.5 text-[13px] font-medium text-soft lg:flex" title={school?.name}>
+        <Building2 className="size-3.5 shrink-0 text-faint" aria-hidden="true" />
+        <span className="max-w-[12rem] truncate">{school?.shortName ?? school?.name}</span>
+      </span>
+    );
+  }
+  const current = schools.find((s) => s.id === school?.id);
+  return (
+    <label className="mr-1 hidden items-center gap-1.5 sm:flex">
+      <Building2 className="size-3.5 shrink-0 text-faint" aria-hidden="true" />
+      <span className="sr-only">School you are working in</span>
+      <select
+        value={school?.id ?? ''}
+        disabled={busy}
+        onChange={async (e) => {
+          setBusy(true);
+          try {
+            await chooseSchool(e.target.value);
+          } finally {
+            setBusy(false);
+          }
+        }}
+        className="max-w-[13rem] truncate rounded-lg border border-line bg-surface px-2 py-1.5 text-[13px] font-medium text-ink"
+        title={current?.name ?? school?.name}
+      >
+        {schools.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+      </select>
+    </label>
+  );
+}
+
 export default function AppShell() {
   const { user } = useAuth();
   const location = useLocation();
@@ -339,6 +383,7 @@ export default function AppShell() {
           <kbd className="rounded-md border border-line bg-surface px-1.5 py-0.5 font-sans text-[11px] font-medium text-faint">Ctrl K</kbd>
         </button>
         <div className="ml-auto flex items-center gap-0.5">
+          <SchoolSwitcher />
           <IconButton icon={Search} label="Search" onClick={() => setSearch(true)} className="sm:hidden" />
           <ThemeMenu />
           <NotificationBell />

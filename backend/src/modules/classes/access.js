@@ -11,16 +11,18 @@ const classInclude = {
 
 /**
  * Resolve what the user may do in a class.
- *   ADMIN                        → role 'ADMIN',   canManage
- *   the class's teacher          → role 'TEACHER', canManage
- *   a student with an ENROLLED   → role 'STUDENT'
- *   enrolment
+ *   an administrator of the class's school       → role 'ADMIN',   canManage
+ *   a platform administrator (no school of their own; sees every school) → role 'ADMIN', canManage
+ *   the class's teacher                          → role 'TEACHER', canManage
+ *   a student with an ENROLLED enrolment         → role 'STUDENT'
  * Anyone else gets a 404 — the response does not reveal whether the class exists.
  */
 export async function loadClassAccess(user, classId) {
   const cls = await prisma.class.findUnique({ where: { id: classId }, include: classInclude });
   if (!cls) throw notFound('Class');
-  if (user.role === 'ADMIN') {
+  // One installation can serve several schools: an administrator manages the classes of their own
+  // school, and only a platform administrator (whose account belongs to none) sees every school.
+  if (user.role === 'ADMIN' && (!user.schoolId || user.schoolId === cls.schoolId)) {
     return { cls, role: 'ADMIN', canManage: true, isStudent: false, enrollment: null };
   }
   if (user.role === 'TEACHER' && cls.teacherId === user.id) {

@@ -1,6 +1,8 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   actor, anonymous, classroom, createClass, createCourse, createSemester, createUser, defaultScale, loginAs, prepare, prisma, uid,
+  createDepartment,
+  createCourse as mkCourse,
 } from '../helpers/index.js';
 
 beforeAll(async () => {
@@ -33,10 +35,10 @@ describe('creating a class', () => {
 
   it('limits a teacher to courses from their assigned department', async () => {
     const teacher = await actor('TEACHER');
-    const department = await prisma.department.create({ data: { code: uid('DEP').toUpperCase(), name: 'Assigned department' } });
-    const otherDepartment = await prisma.department.create({ data: { code: uid('DEP').toUpperCase(), name: 'Other department' } });
+    const department = await createDepartment({ name: 'Assigned department' });
+    const otherDepartment = await createDepartment({ name: 'Other department' });
     await prisma.teacherProfile.update({ where: { userId: teacher.user.id }, data: { departmentId: department.id } });
-    const course = await prisma.course.create({ data: { code: uid('CRS').toUpperCase(), title: 'Other department course', departmentId: otherDepartment.id } });
+    const course = await mkCourse({ code: uid('CRS').toUpperCase(), title: 'Other department course', departmentId: otherDepartment.id });
     const semester = await createSemester();
     const res = await teacher.post('/api/classes', { courseId: course.id, semesterId: semester.id, schedules: [] });
     expect(res.status).toBe(422);
