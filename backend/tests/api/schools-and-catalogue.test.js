@@ -148,6 +148,35 @@ describe('several schools in one installation', () => {
     expect(listed).not.toContain(mainClass.id);
   });
 
+  it('reads the headings a person types by hand, where the same heading means two things', async () => {
+    const admin = await actor('ADMIN');
+    // "Campus code" is the campus's own code on the Campuses sheet and the campus a department or
+    // section belongs to on the others; "Department code" works the same way.
+    const campusCode = uid('BARE').toUpperCase().slice(0, 12);
+    const csv = [
+      '# Sheet: Campuses',
+      'Campus Code,Campus name',
+      `${campusCode},Bare heading campus ${campusCode}`,
+      '',
+      '# Sheet: Departments',
+      'Department Code,Department name,Campus code',
+      `D${campusCode},Bare heading department,${campusCode}`,
+    ].join('\n');
+    const res = await admin.post('/api/catalog/template/import', { csv, dryRun: true });
+    expect(res.status).toBe(200);
+    // The campus and the department were both understood; nothing was silently skipped.
+    expect(res.body.data.counts.skip).toBe(0);
+    expect(res.body.data.counts.create).toBe(2);
+    // Apply, then both rows are there; the department is filed under the campus it names.
+    const applied = await admin.post('/api/catalog/template/import', { csv, dryRun: false });
+    expect(applied.status).toBe(200);
+    const campus = await prisma.campus.findFirst({ where: { code: campusCode } });
+    expect(campus).toBeTruthy();
+    expect(campus.name).toContain('Bare heading campus');
+    const department = await prisma.department.findFirst({ where: { code: `D${campusCode}` } });
+    expect(department.campusId).toBe(campus.id);
+  });
+
   it('reports the school a platform administrator is working in, and the default one without a header', async () => {
     const platform = await actor('ADMIN', { platform: true });
     const { school } = await otherSchool();

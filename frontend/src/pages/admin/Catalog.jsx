@@ -1,6 +1,6 @@
 // Administration → Academic catalogue: departments, programs, terms, courses, sections and grading scales.
 import { useQuery } from '@tanstack/react-query';
-import { BookOpen, Building2, CalendarRange, Download, FileSpreadsheet, GraduationCap, MapPin, MoreHorizontal, Pencil, Plus, Scale, Star, Trash2, Upload, Users, X } from 'lucide-react';
+import { BookOpen, Building2, CalendarRange, GraduationCap, MapPin, MoreHorizontal, Pencil, Plus, Scale, Star, Trash2, Users, X } from 'lucide-react';
 import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { Alert, Badge, Button, Card, Checkbox, ConfirmDialog, EmptyState, Field, IconButton, Input, Menu, MenuItem, Modal, ModalActions, PageHeader, QueryState, SearchInput, Select, Table, Tabs, Td, Textarea, Th, Tr } from '../../components/ui.jsx';

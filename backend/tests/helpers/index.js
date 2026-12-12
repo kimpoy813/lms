@@ -155,7 +155,7 @@ export async function createProgram(overrides = {}) {
   const departmentId = overrides.departmentId ?? (await createDepartment({ schoolId })).id;
   const code = overrides.code ?? uid('PRG').toUpperCase();
   return prisma.academicProgram.create({
-    data: { schoolId, code, name: `Program ${code}`, departmentId, durationYears: 4, ...overrides, departmentId },
+    data: { schoolId, code, name: `Program ${code}`, durationYears: 4, ...overrides, departmentId },
   });
 }
 

@@ -358,9 +358,6 @@ export function CopyClassDialog({ cls, onClose }) {
   const { isAdmin, can } = useAuth();
   const semesters = useQuery({ queryKey: ['catalog', 'semesters'], queryFn: () => api.get('/catalog/semesters') });
   const sections = useQuery({ queryKey: ['catalog', 'sections'], queryFn: () => api.get('/catalog/sections') });
-  // ISPSC has seven campuses, each with its own colleges: a teacher picks the campus first, and the
-  // section list is then the sections that meet there.
-  const campuses = useQuery({ queryKey: ['catalog', 'campuses'], queryFn: () => api.get('/catalog/campuses') });
   const teachers = useQuery({ queryKey: ['admin', 'users', 'teachers'], queryFn: () => api.get('/admin/users', { role: 'TEACHER', status: 'ACTIVE', pageSize: 100 }), enabled: isAdmin });
   const mayAddCatalog = can('catalog.create');
   const [v, setV] = useState({

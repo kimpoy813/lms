@@ -28,9 +28,8 @@ const HEADER_ALIASES = new Map(Object.entries({
   // campuses
   'code': 'code', 'campus code': 'code', 'campus': 'name', 'campus name': 'name', 'name': 'name', 'short name': 'shortName', 'type': 'kind', 'kind': 'kind', 'address': 'address',
   // departments and programmes
-  'department': 'code', 'department code': 'code', 'department name': 'name', 'college': 'name',
+  'department': 'code', 'department name': 'name', 'college': 'name',
   'program': 'code', 'program code': 'code', 'programme': 'code', 'programme code': 'code', 'program name': 'name', 'programme name': 'name',
-  'department code': 'departmentCode',
   'years': 'durationYears', 'duration': 'durationYears', 'duration years': 'durationYears', 'length': 'durationYears',
   // school years
   'school year': 'name', 'academic year': 'name', 'year': 'name',
@@ -40,7 +39,6 @@ const HEADER_ALIASES = new Map(Object.entries({
   'current': 'current',
   // sections
   'section': 'name', 'section name': 'name',
-  'campus code': 'campusCode',
   'year level': 'yearLevel', 'grade level': 'yearLevel', 'level': 'yearLevel',
   // courses
   'course code': 'code', 'subject code': 'code', 'title': 'title', 'course title': 'title', 'subject title': 'title', 'subject': 'title',
@@ -51,6 +49,24 @@ const HEADER_ALIASES = new Map(Object.entries({
   'grade': 'label', 'remark': 'remark', 'remarks': 'remark', 'description': 'remark',
   'passing': 'isPassing', 'is passing': 'isPassing', 'default': 'isDefault', 'is default': 'isDefault',
 }));
+
+/**
+ * "Campus code" heads the code of a campus on the Campuses sheet, and the campus a department or a
+ * section belongs to everywhere else; "department code" is the same for departments. Resolved once
+ * the sheet is known, because one heading cannot mean both.
+ */
+const AMBIGUOUS = new Map([
+  ['campus code', { own: ['campuses'], field: 'code', otherwise: 'campusCode' }],
+  ['department code', { own: ['departments'], field: 'code', otherwise: 'departmentCode' }],
+]);
+
+/** The field a heading stands for on this kind of sheet, or null when the importer does not know it. */
+function fieldFor(heading, kind) {
+  const normalized = normalizeHeader(heading);
+  const ambiguous = AMBIGUOUS.get(normalized);
+  if (ambiguous) return ambiguous.own.includes(kind) ? ambiguous.field : ambiguous.otherwise;
+  return HEADER_ALIASES.get(normalized) ?? null;
+}
 
 const SHEET_KINDS = new Map([
   ['campuses', 'campuses'], ['campus', 'campuses'],
@@ -87,8 +103,8 @@ function readSheet(sheet) {
   const rows = sheet.rows;
   const headerIndex = rows.findIndex((r) => r.some((c) => c !== ''));
   if (headerIndex < 0) return { kind: SHEET_KINDS.get(normalizeHeader(sheet.name)) ?? null, rows: [], problems: [] };
-  const header = rows[headerIndex].map((h) => HEADER_ALIASES.get(normalizeHeader(h)) ?? null);
   const kind = SHEET_KINDS.get(normalizeHeader(sheet.name)) ?? null;
+  const header = rows[headerIndex].map((h) => fieldFor(h, kind));
   const out = [];
   for (let i = headerIndex + 1; i < rows.length; i += 1) {
     const cells = rows[i] ?? [];
@@ -178,7 +194,7 @@ const text = (value, max) => plainText(String(value ?? '').trim(), max);
  * Apply the parsed file to one school.
  * @returns {Promise<{ dryRun: boolean, school: object, counts: object, creates: object, updates: object, rows: Array<{ sheet: string, line: number, action: string, name: string, message?: string }>, problems: string[], notes: string[] }>}
  */
-export async function applyCatalogueImport({ req, schoolId, parsed, dryRun = true, removeMissing = false }) {
+export async function applyCatalogueImport({ schoolId, parsed, dryRun = true, removeMissing = false }) {
   const school = schoolId
     ? await prisma.school.findUnique({ where: { id: schoolId } })
     : await prisma.school.findFirst({ where: { isDefault: true } });

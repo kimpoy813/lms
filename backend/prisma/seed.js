@@ -61,34 +61,38 @@ async function ensureScale(school, bands, { name, description }) {
   });
 }
 
+const PLACEHOLDER_SCHOOL_NAMES = ['Main school', 'Discenda University'];
+const PLACEHOLDER_SETTING_NAMES = ['', 'Discenda University'];
+
+const initialsOf = (name) => name.split(/\s+/).map((w) => w[0]).join('').toUpperCase().slice(0, 8);
+
 /**
  * The installation's first school, and the campuses it already has.
  *
- * The migration created `school-main` from DISCENDA_SCHOOL_NAME/DISCENDA_SCHOOL_CODE (or as a
- * placeholder). When the administrator has set the institution name in settings — the name the
- * sign-in page shows — and the placeholder school was never renamed, the school takes that name.
+ * The school *is* the institution, so its name is the name that counts: the sign-in page shows it
+ * (GET /api/auth/config prefers it over the setting). The migration creates `school-main` from
+ * DISCENDA_SCHOOL_NAME/DISCENDA_SCHOOL_CODE, or as a placeholder; a school still carrying the
+ * placeholder takes the name an administrator typed under Settings, and the setting follows the
+ * school's name when the school has one — so a demo seeded as a college says so on the sign-in page.
  */
 async function firstSchool() {
   let school = await defaultSchool();
   if (!school) throw new Error('No school exists. Run the database migration first.');
   const setting = await prisma.systemSetting.findUnique({ where: { key: 'institution.name' } });
-  const name = setting?.value?.trim();
-  const placeholder = school.name === 'Main school' || school.name === 'Discenda University';
-  if (name && placeholder && name !== 'Discenda University') {
+  const settingName = setting?.value?.trim() ?? '';
+  if (PLACEHOLDER_SCHOOL_NAMES.includes(school.name) && !PLACEHOLDER_SETTING_NAMES.includes(settingName)) {
     school = await prisma.school.update({
       where: { id: school.id },
-      data: { name, code: school.code === 'MAIN' ? name.split(/\s+/).map((w) => w[0]).join('').toUpperCase().slice(0, 8) : school.code },
+      data: { name: settingName, code: school.code === 'MAIN' ? initialsOf(settingName) : school.code },
     });
-    // The sign-in page reads the institution name; when the settings still hold an old value,
-    // the school's name is what the installation is now called.
-    if (setting.value !== school.name) {
-      await prisma.systemSetting.update({ where: { key: 'institution.name' }, data: { value: school.name } });
-    }
     log(`named the school "${school.name}" after the institution name in settings`);
-  } else if (setting?.value?.trim() === 'Discenda University' && school.name !== 'Main school' && school.name !== 'Discenda University') {
-    // The shipped placeholder in Settings, on an installation whose school is named: the sign-in
-    // page should say the school's name, not the placeholder.
-    await prisma.systemSetting.update({ where: { key: 'institution.name' }, data: { value: school.name } });
+  } else if (!PLACEHOLDER_SCHOOL_NAMES.includes(school.name) && PLACEHOLDER_SETTING_NAMES.includes(settingName)) {
+    // The sign-in page would otherwise show the shipped placeholder instead of the school's name.
+    await prisma.systemSetting.upsert({
+      where: { key: 'institution.name' },
+      create: { key: 'institution.name', value: school.name },
+      update: { value: school.name },
+    });
     log(`set the institution name to "${school.name}"`);
   }
   if ((await prisma.campus.count({ where: { schoolId: school.id } })) === 0) {
@@ -250,12 +254,16 @@ async function demo() {
       campuses: { create: [{ code: 'MAIN', name: 'ISNHS Main Campus', shortName: 'Main', address: 'Vigan City, Ilocos Sur' }] },
     },
   });
+  // The high school grades the DepEd way, not the way the college does.
+  await ensureScale(deped, BASIC_EDUCATION_BANDS, {
+    name: 'DepEd (Senior High)',
+    description: 'DepEd descriptors: Outstanding (90 and above) to Did Not Meet Expectations.',
+  });
   await prisma.user.create({
     data: {
       ...base, schoolId: null, email: `platform@${DEMO_DOMAIN}`, role: 'ADMIN', firstName: 'Ilocos', lastName: 'Platform',
     },
   });
-  void deped;
   // One account waiting for approval, for the administrator's dashboard.
   await prisma.user.create({ data: { ...base, isDemo: true, status: 'PENDING', email: `pending.teacher@${DEMO_DOMAIN}`, role: 'TEACHER', firstName: 'Liza', lastName: 'Domingo', teacherProfile: { create: {} } } });
   log(`created ${names.length} students, 2 teachers and an administrator`);

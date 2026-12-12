@@ -23,7 +23,7 @@ const base = {
   chooseSchool: chosen, refresh: vi.fn(),
 };
 
-function render(ui) {
+function render() {
   const container = document.createElement('div');
   document.body.appendChild(container);
   const root = createRoot(container);
@@ -49,7 +49,7 @@ describe('the school switcher', () => {
         { id: 'school-isnhs', code: 'ISNHS', name: 'Ilocos Sur National High School', shortName: 'ISNHS' },
       ],
     };
-    const { container, unmount } = render(<AppShell />);
+    const { container, unmount } = render();
     await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
 
     const select = [...container.querySelectorAll('select')].find((el) => [...el.options].some((o) => o.value === 'school-isnhs'));
@@ -75,7 +75,7 @@ describe('the school switcher', () => {
       school: { id: 'school-main', code: 'ISPSC', name: 'Ilocos Sur Polytechnic State College', shortName: 'ISPSC' },
       schools: null,
     };
-    const { container, unmount } = render(<AppShell />);
+    const { container, unmount } = render();
     await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
     expect(container.textContent).toContain('ISPSC');
     expect([...container.querySelectorAll('select')].some((el) => [...el.options].some((o) => o.value === 'school-main'))).toBe(false);

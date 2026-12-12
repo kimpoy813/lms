@@ -110,20 +110,6 @@ function crud({ model, label, createSchema, updateSchema, searchFields = [], inc
 }
 
 /**
- * The id a new record is stamped with. A create body may name one (`schoolId`, from the campus
- * picker a platform administrator sees); otherwise it is the request's school.
- */
-async function scopeId(req) {
-  return schoolForWrite(req, req.valid.body?.schoolId);
-}
-
-async function assertUnique(model, field, value, existing, message) {
-  if (value === undefined || (existing && String(existing[field]).toLowerCase() === String(value).toLowerCase())) return;
-  const clash = await prisma[model].findFirst({ where: { [field]: { equals: value, mode: 'insensitive' } }, select: { id: true } });
-  if (clash) throw fieldErrors({ [field]: message });
-}
-
-/**
  * The same, inside one school. Two schools may both have "CCS" or "BSIT 1A"; one school may not.
  * `schoolId` is the row's school (on an update) or the request's school (on a create).
  */
@@ -171,7 +157,15 @@ function dateRange(body, existing) {
   };
 }
 
-const schoolSelect = { select: { id: true, code: true, name: true, kind: true } };
+/** The school a request works in — what the catalogue page names at the top, and campuses belong to. */
+async function schoolSummary(req) {
+  const id = await schoolIdOfRequest(req);
+  const school = id
+    ? await prisma.school.findUnique({ where: { id }, select: { id: true, code: true, name: true, shortName: true, kind: true, timezone: true } })
+    : null;
+  return school;
+}
+
 const scopeOf = (req) => schoolIdOfRequest(req);
 const scopeWhere = async (req) => {
   const id = await scopeOf(req);
@@ -544,7 +538,7 @@ templateRouter.post('/import', requireRole('ADMIN'), validate({ body: importSche
   const { dryRun = true, removeMissing = false } = req.valid.body;
   const schoolId = await schoolForWrite(req, req.valid.body.schoolId);
   const parsed = await parseCatalogueWorkbook({ body: req.valid.body });
-  const outcome = await applyCatalogueImport({ req, schoolId, parsed, dryRun, removeMissing });
+  const outcome = await applyCatalogueImport({ schoolId, parsed, dryRun, removeMissing });
   ok(res, outcome);
 });
 
