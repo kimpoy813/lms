@@ -1,4 +1,4 @@
-// Arranging "My classes": a teacher drags or nudges a card, and the order is theirs alone.
+// Arranging "My classes": a teacher drags a whole card onto another, and the order is theirs alone.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -25,8 +25,12 @@ const cls = (id, code) => ({
 });
 
 let classes;
+// Who is looking, and whether they may create classes — a teacher by default, who may.
+let mayCreate = true;
+let viewer = { isStudent: false, isAdmin: false };
+const ADMIN = { ...TEACHER, role: 'ADMIN' };
 vi.mock('../../auth/AuthContext.jsx', () => ({
-  useAuth: () => ({ user: TEACHER, isStudent: false, isAdmin: false, can: () => false }),
+  useAuth: () => ({ user: viewer.isAdmin ? ADMIN : TEACHER, ...viewer, can: () => mayCreate }),
 }));
 vi.mock('../../lib/api.js', () => ({
   api: { get: vi.fn(() => Promise.resolve(classes)), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
@@ -38,6 +42,8 @@ let client;
 
 beforeEach(() => {
   window.localStorage.clear();
+  mayCreate = true;
+  viewer = { isStudent: false, isAdmin: false };
   classes = [cls('c1', 'IT 101'), cls('c2', 'CS 201'), cls('c3', 'GE 105')];
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   container = document.createElement('div');
@@ -65,40 +71,88 @@ const render = async () => {
 };
 
 /** The course codes of the cards, in the order they appear on the page. */
-const shownOrder = () => [...container.querySelectorAll('ul.grid > li')].map((li) => li.textContent.split(' ').slice(0, 2).join(' '));
+const cards = () => [...container.querySelectorAll('ul.grid > li')];
+const shownOrder = () => cards().map((li) => li.textContent.split(' ').slice(0, 2).join(' '));
+
+/** A native drag event, as the browser delivers it. */
+const drag = (element, type, extra = {}) => {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.assign(event, { dataTransfer: { effectAllowed: '', dropEffect: '', setData: () => {}, getData: () => '' }, ...extra });
+  act(() => element.dispatchEvent(event));
+  return event;
+};
+
+/** Drag the card at `from` and drop it on the card at `to`. */
+const dragCard = (from, to) => {
+  const source = cards()[from];
+  drag(source, 'dragstart');
+  drag(cards()[to], 'dragenter');
+  const drop = drag(cards()[to], 'drop');
+  drag(source, 'dragend');
+  return drop;
+};
 
 describe('arranging my classes', () => {
-  it('moves a class earlier with the button and keeps the order for this teacher', async () => {
+  it('drags the last card to the front and remembers it for this teacher', async () => {
     await render();
     expect(shownOrder()).toEqual(['IT 101', 'CS 201', 'GE 105']);
 
-    // The label a card is announced with is "CODE · section".
-    const label = 'GE 105 · A';
-    // The last card's "later" button is there but switched off.
-    expect(container.querySelector(`button[aria-label="Move ${label} later"]`).disabled).toBe(true);
-    // The last card can only move earlier; do that twice to put it first.
-    for (let i = 0; i < 2; i += 1) {
-      act(() => container.querySelector(`button[aria-label="Move ${label} earlier"]`).click());
-      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
-    }
+    dragCard(2, 0);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+
     expect(shownOrder()).toEqual(['GE 105', 'IT 101', 'CS 201']);
     expect(readClassOrder('teacher-1')).toEqual(['c3', 'c1', 'c2']);
     expect(window.localStorage.getItem(classOrderKey('teacher-1'))).toBe(JSON.stringify(['c3', 'c1', 'c2']));
-
     // It is this teacher's, not everyone's.
     expect(readClassOrder('someone-else')).toEqual([]);
   });
 
-  it('starts again from the default order with Reset order', async () => {
-    window.localStorage.setItem(classOrderKey('teacher-1'), JSON.stringify(['c3', 'c2', 'c1']));
+  it('moves a card onto a later card, and saves exactly what is on the page', async () => {
     await render();
-    expect(shownOrder()).toEqual(['GE 105', 'CS 201', 'IT 101']);
-
-    act(() => [...container.querySelectorAll('button')].find((b) => b.textContent.includes('Reset order')).click());
+    dragCard(0, 2);
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(shownOrder()).toEqual(['CS 201', 'GE 105', 'IT 101']);
+    expect(readClassOrder('teacher-1')).toEqual(['c2', 'c3', 'c1']);
+  });
 
-    expect(shownOrder()).toEqual(['IT 101', 'CS 201', 'GE 105']);
-    expect(readClassOrder('teacher-1')).toEqual([]);
+  it('shows which card a dragged card would land on', async () => {
+    await render();
+    const source = cards()[0];
+    drag(source, 'dragstart');
+    // Dragging dims the card it came from and outlines the one under the pointer.
+    expect(source.className).toContain('opacity-40');
+    drag(cards()[1], 'dragenter');
+    expect(cards()[1].className).toContain('ring-2');
+    expect(cards()[2].className).not.toContain('ring-2');
+    drag(cards()[1], 'dragleave', { relatedTarget: document.body });
+    expect(cards()[1].className).not.toContain('ring-2');
+    drag(source, 'dragend');
+    expect(cards()[0].className).not.toContain('opacity-40');
+  });
+
+  it('makes every card draggable on its own, with no handle to grab', async () => {
+    await render();
+    expect(cards().every((li) => li.draggable)).toBe(true);
+    // Nothing inside the card has to be found first — no grip, no arrows.
+    expect(container.querySelector('[aria-label^="Move "]')).toBeNull();
+    expect(container.querySelector('.lucide-grip-vertical')).toBeNull();
+  });
+
+  it('leaves cards as plain links for students and administrators', async () => {
+    // An administrator sees the same list, but never arranges it.
+    viewer = { isStudent: false, isAdmin: true };
+    mayCreate = false;
+    await render();
+    expect(cards().length).toBe(3);
+    expect(cards().every((li) => li.draggable)).toBe(false);
+  });
+
+  it('offers no arrow buttons, grip or reset control any more', async () => {
+    window.localStorage.setItem(classOrderKey('teacher-1'), JSON.stringify(['c2', 'c1']));
+    await render();
+    expect(container.querySelector('[aria-label^="Move "]')).toBeNull();
+    expect([...container.querySelectorAll('button')].some((b) => b.textContent.includes('Reset order'))).toBe(false);
+    expect(container.querySelector('.lucide-grip-vertical')).toBeNull();
   });
 
   it('drops a saved class that no longer exists without disturbing the rest', async () => {

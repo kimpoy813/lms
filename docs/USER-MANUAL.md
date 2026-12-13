@@ -322,7 +322,7 @@ Open **Coding practice** to browse problems and select one. Read the problem sta
 
 ## 4.1 Set up a class and roster
 
-On **Classes** you can arrange your own class cards: drag a card by its handle, or use the up/down buttons on it, to put the classes you are teaching today at the front. The arrangement is yours alone and is kept in this browser — students and administrators see their own order, and **Reset order** returns you to the default (by school year, then course code). Only the **Active** list can be arranged; while you are searching, the matches stay in their usual order.
+On **Classes** you can arrange your own class cards by dragging them: pick up a card anywhere on it and drop it where you want it, so the classes you are teaching today sit at the front. The card you are dragging fades and the card it will land on is outlined. A normal click still opens the class — the card only starts to drag once the pointer moves. The arrangement is yours alone and is kept in this browser, so students and administrators see the usual order, and it can be changed at any time by dragging again. Only the **Active** list can be arranged; while you are searching, the matches stay in their usual order.
 
 Open **Classes** and choose a class you teach. Review its overview and **Settings** first:
 
