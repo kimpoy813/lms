@@ -1,6 +1,6 @@
 // "My classes": what a student is enrolled in, what a teacher teaches, or everything (admin).
 import { useQuery } from '@tanstack/react-query';
-import { Archive, ArrowDown, ArrowUp, BookOpen, CalendarDays, Check, Clock, Copy, GripVertical, KeyRound, MapPin, Plus, RotateCcw, Users, X } from 'lucide-react';
+import { Archive, BookOpen, CalendarDays, Check, Clock, Copy, KeyRound, MapPin, Plus, Users, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useAuth } from '../../auth/AuthContext.jsx';
@@ -36,13 +36,14 @@ export default function Classes() {
   const canArrange = !isStudent && !isAdmin && status === 'ACTIVE' && !term;
   const [order, setOrder] = useState(() => readClassOrder(user?.id));
   const [dragging, setDragging] = useState(null);
+  // Where the card being dragged would land: null for "not over any card yet".
+  const [overIndex, setOverIndex] = useState(null);
   // Takes the ids as the list is *displayed*, so the saved order matches what the teacher sees.
   const arrange = (ids, from, to) => {
     const next = moveItem(ids, from, to);
     setOrder(next);
     writeClassOrder(user?.id, next);
   };
-  const resetOrder = () => { setOrder([]); writeClassOrder(user?.id, []); };
   const mine = useQuery({ queryKey: ['enrollments', 'mine'], queryFn: () => api.get('/enrollments/mine'), enabled: isStudent });
 
   const pending = (mine.data?.enrollments ?? []).filter((e) => e.status === 'PENDING' || e.status === 'REJECTED');
@@ -97,11 +98,11 @@ export default function Classes() {
           <ArrangedClasses
             classes={applyClassOrder(list, canArrange ? order : [])}
             canArrange={canArrange}
-            arranged={canArrange && order.length > 0}
             dragging={dragging}
             setDragging={setDragging}
+            overIndex={overIndex}
+            setOverIndex={setOverIndex}
             onMove={arrange}
-            onReset={resetOrder}
             render={(c) => <ClassCard cls={c} showTeacher={c.teacher.id !== user.id} onCopy={canCreate ? () => setCopying(c) : null} />}
           />
         )}
@@ -115,55 +116,61 @@ export default function Classes() {
 }
 
 /**
- * The teacher's own class cards, arranged by dragging or with the arrow buttons.
+ * The teacher's own class cards, arranged simply by dragging a card onto another.
  *
- * Dragging is the quick way and the buttons are the accessible one — they work with a keyboard, on
- * a phone and in a screen reader, where a drag handle does not. Both produce the same saved order.
+ * The whole card is the handle: pick it up anywhere and drop it where it belongs. There is no grip
+ * to find and no buttons beside it. While a card is dragged it fades, and the card it would land on
+ * is outlined, so the move is visible before it happens.
+ *
+ * A card is also a link, and the browser already tells a click from a drag: a click without movement
+ * opens the class, and a real drag never fires one. So the card is simply draggable and both
+ * gestures keep working. Phones and tablets have no native drag, so there the cards stay links.
  */
-function ArrangedClasses({ classes, canArrange, arranged, dragging, setDragging, onMove, onReset, render }) {
+function ArrangedClasses({ classes, canArrange, dragging, setDragging, overIndex, setOverIndex, onMove, render }) {
   const ids = classes.map((c) => c.id);
-  const dropOn = (targetIndex) => {
-    if (dragging === null || dragging === targetIndex) return;
-    onMove(ids, dragging, targetIndex);
+  const settle = () => {
     setDragging(null);
+    setOverIndex(null);
   };
+  const drop = (targetIndex) => {
+    if (dragging !== null && dragging !== targetIndex) onMove(ids, dragging, targetIndex);
+    settle();
+  };
+
   return (
-    <div>
-      {canArrange && (
-        <div className="mb-3 flex flex-wrap items-center gap-3 text-[13px] text-faint">
-          <span className="flex items-center gap-1.5"><GripVertical className="size-4" aria-hidden="true" />Drag a card by its handle to arrange your classes — only you see this order.</span>
-          {arranged && <Button size="sm" variant="ghost" icon={RotateCcw} onClick={onReset}>Reset order</Button>}
-        </div>
-      )}
-      <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        {classes.map((cls, index) => (
-          <li
-            key={cls.id}
-            draggable={canArrange}
-            onDragStart={() => setDragging(index)}
-            onDragEnd={() => setDragging(null)}
-            onDragOver={(e) => { if (canArrange) e.preventDefault(); }}
-            onDrop={(e) => { e.preventDefault(); dropOn(index); }}
-            className={cn('relative transition-opacity', dragging === index && 'opacity-40')}
-          >
-            {canArrange && (
-              <>
-                <span className="absolute left-3 top-3 z-10 grid size-8 cursor-grab place-items-center rounded-lg bg-black/25 text-white/90 backdrop-blur-sm active:cursor-grabbing" aria-hidden="true" title="Drag to arrange">
-                  <GripVertical className="size-4" />
-                </span>
-                <span className="absolute bottom-2 right-2 z-10 flex gap-0.5">
-                  <button type="button" onClick={() => onMove(ids, index, index - 1)} disabled={index === 0} aria-label={`Move ${classLabel(cls)} earlier`} title="Move earlier"
-                    className="grid size-7 place-items-center rounded-md bg-black/20 text-white/90 backdrop-blur-sm transition-colors hover:bg-black/40 disabled:opacity-30"><ArrowUp className="size-3.5" aria-hidden="true" /></button>
-                  <button type="button" onClick={() => onMove(ids, index, index + 1)} disabled={index === classes.length - 1} aria-label={`Move ${classLabel(cls)} later`} title="Move later"
-                    className="grid size-7 place-items-center rounded-md bg-black/20 text-white/90 backdrop-blur-sm transition-colors hover:bg-black/40 disabled:opacity-30"><ArrowDown className="size-3.5" aria-hidden="true" /></button>
-                </span>
-              </>
-            )}
-            {render(cls)}
-          </li>
-        ))}
-      </ul>
-    </div>
+    <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      {classes.map((cls, index) => (
+        <li
+          key={cls.id}
+          draggable={canArrange}
+          onDragStart={(e) => {
+            e.dataTransfer.effectAllowed = 'move';
+            setDragging(index);
+          }}
+          onDragEnd={settle}
+          onDragEnter={() => { if (dragging !== null) setOverIndex(index); }}
+          onDragOver={(e) => {
+            if (!canArrange || dragging === null) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+            if (overIndex !== index) setOverIndex(index);
+          }}
+          onDragLeave={(e) => {
+            // Only when the pointer really leaves this card, not when it crosses its children.
+            if (!e.currentTarget.contains(e.relatedTarget) && overIndex === index) setOverIndex(null);
+          }}
+          onDrop={(e) => { e.preventDefault(); drop(index); }}
+          className={cn(
+            'relative rounded-2xl transition-[opacity,box-shadow] duration-150',
+            canArrange && 'cursor-grab active:cursor-grabbing',
+            dragging === index && 'opacity-40',
+            dragging !== null && dragging !== index && overIndex === index && 'ring-2 ring-brand ring-offset-2 ring-offset-surface',
+          )}
+        >
+          {render(cls)}
+        </li>
+      ))}
+    </ul>
   );
 }
 
