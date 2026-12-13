@@ -1,6 +1,6 @@
 // "My classes": what a student is enrolled in, what a teacher teaches, or everything (admin).
 import { useQuery } from '@tanstack/react-query';
-import { Archive, BookOpen, CalendarDays, Check, Clock, Copy, KeyRound, MapPin, Plus, Users, X } from 'lucide-react';
+import { Archive, ArrowDown, ArrowUp, BookOpen, CalendarDays, Check, Clock, Copy, GripVertical, KeyRound, MapPin, Plus, RotateCcw, Users, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useAuth } from '../../auth/AuthContext.jsx';
@@ -8,6 +8,7 @@ import { Alert, Avatar, Badge, Button, Card, Checkbox, cn, EmptyState, Field, In
 import { api } from '../../lib/api.js';
 import { formatClock, plural, relativeTime } from '../../lib/format.js';
 import { useAction } from '../../lib/query.js';
+import { applyClassOrder, moveItem, readClassOrder, writeClassOrder } from './classOrder.js';
 import { CLASS_COLORS, classColor } from './classColors.js';
 import { classLabel, DAYS, DAYS_SHORT } from './useClass.js';
 
@@ -30,6 +31,18 @@ export default function Classes() {
   const [copying, setCopying] = useState(null);
   const term = useDebounced(search.trim());
   const classes = useQuery({ queryKey: ['classes', { status, term }], queryFn: () => api.get('/classes', { status, search: term || undefined }) });
+  // A teacher may drag their own class cards into the order they like — private to them, on this
+  // device (see classOrder.js). Students and administrators keep the order the server gives.
+  const canArrange = !isStudent && !isAdmin && status === 'ACTIVE' && !term;
+  const [order, setOrder] = useState(() => readClassOrder(user?.id));
+  const [dragging, setDragging] = useState(null);
+  // Takes the ids as the list is *displayed*, so the saved order matches what the teacher sees.
+  const arrange = (ids, from, to) => {
+    const next = moveItem(ids, from, to);
+    setOrder(next);
+    writeClassOrder(user?.id, next);
+  };
+  const resetOrder = () => { setOrder([]); writeClassOrder(user?.id, []); };
   const mine = useQuery({ queryKey: ['enrollments', 'mine'], queryFn: () => api.get('/enrollments/mine'), enabled: isStudent });
 
   const pending = (mine.data?.enrollments ?? []).filter((e) => e.status === 'PENDING' || e.status === 'REJECTED');
@@ -81,9 +94,16 @@ export default function Classes() {
             />
           </Card>
         ) : (
-          <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-            {list.map((c) => <li key={c.id}><ClassCard cls={c} showTeacher={c.teacher.id !== user.id} onCopy={canCreate ? () => setCopying(c) : null} /></li>)}
-          </ul>
+          <ArrangedClasses
+            classes={applyClassOrder(list, canArrange ? order : [])}
+            canArrange={canArrange}
+            arranged={canArrange && order.length > 0}
+            dragging={dragging}
+            setDragging={setDragging}
+            onMove={arrange}
+            onReset={resetOrder}
+            render={(c) => <ClassCard cls={c} showTeacher={c.teacher.id !== user.id} onCopy={canCreate ? () => setCopying(c) : null} />}
+          />
         )}
       </QueryState>
 
@@ -91,6 +111,59 @@ export default function Classes() {
       {creating && <CreateClassDialog onClose={() => setCreating(false)} />}
       {copying && <CopyClassDialog cls={copying} onClose={() => setCopying(null)} />}
     </>
+  );
+}
+
+/**
+ * The teacher's own class cards, arranged by dragging or with the arrow buttons.
+ *
+ * Dragging is the quick way and the buttons are the accessible one — they work with a keyboard, on
+ * a phone and in a screen reader, where a drag handle does not. Both produce the same saved order.
+ */
+function ArrangedClasses({ classes, canArrange, arranged, dragging, setDragging, onMove, onReset, render }) {
+  const ids = classes.map((c) => c.id);
+  const dropOn = (targetIndex) => {
+    if (dragging === null || dragging === targetIndex) return;
+    onMove(ids, dragging, targetIndex);
+    setDragging(null);
+  };
+  return (
+    <div>
+      {canArrange && (
+        <div className="mb-3 flex flex-wrap items-center gap-3 text-[13px] text-faint">
+          <span className="flex items-center gap-1.5"><GripVertical className="size-4" aria-hidden="true" />Drag a card by its handle to arrange your classes — only you see this order.</span>
+          {arranged && <Button size="sm" variant="ghost" icon={RotateCcw} onClick={onReset}>Reset order</Button>}
+        </div>
+      )}
+      <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        {classes.map((cls, index) => (
+          <li
+            key={cls.id}
+            draggable={canArrange}
+            onDragStart={() => setDragging(index)}
+            onDragEnd={() => setDragging(null)}
+            onDragOver={(e) => { if (canArrange) e.preventDefault(); }}
+            onDrop={(e) => { e.preventDefault(); dropOn(index); }}
+            className={cn('relative transition-opacity', dragging === index && 'opacity-40')}
+          >
+            {canArrange && (
+              <>
+                <span className="absolute left-3 top-3 z-10 grid size-8 cursor-grab place-items-center rounded-lg bg-black/25 text-white/90 backdrop-blur-sm active:cursor-grabbing" aria-hidden="true" title="Drag to arrange">
+                  <GripVertical className="size-4" />
+                </span>
+                <span className="absolute bottom-2 right-2 z-10 flex gap-0.5">
+                  <button type="button" onClick={() => onMove(ids, index, index - 1)} disabled={index === 0} aria-label={`Move ${classLabel(cls)} earlier`} title="Move earlier"
+                    className="grid size-7 place-items-center rounded-md bg-black/20 text-white/90 backdrop-blur-sm transition-colors hover:bg-black/40 disabled:opacity-30"><ArrowUp className="size-3.5" aria-hidden="true" /></button>
+                  <button type="button" onClick={() => onMove(ids, index, index + 1)} disabled={index === classes.length - 1} aria-label={`Move ${classLabel(cls)} later`} title="Move later"
+                    className="grid size-7 place-items-center rounded-md bg-black/20 text-white/90 backdrop-blur-sm transition-colors hover:bg-black/40 disabled:opacity-30"><ArrowDown className="size-3.5" aria-hidden="true" /></button>
+                </span>
+              </>
+            )}
+            {render(cls)}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

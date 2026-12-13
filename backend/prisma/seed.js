@@ -209,26 +209,50 @@ async function demo() {
   const teched = otherCampus
     ? await prisma.department.create({ data: { schoolId: school.id, campusId: otherCampus.id, code: 'CTE', name: 'College of Teacher Education' } })
     : null;
-  const bsit = await prisma.academicProgram.create({ data: { schoolId: school.id, code: 'BSIT', name: 'Bachelor of Science in Information Technology', departmentId: dept.id, durationYears: 4 } });
-  const bscs = await prisma.academicProgram.create({ data: { schoolId: school.id, code: 'BSCS', name: 'Bachelor of Science in Computer Science', departmentId: dept.id, durationYears: 4 } });
+  // The second campus runs its own College of Computer Studies: the same code in another campus,
+  // which is what per-campus codes are for — two records a registrar edits separately.
+  const otherDept = otherCampus
+    ? await prisma.department.create({ data: { schoolId: school.id, campusId: otherCampus.id, code: 'CCS', name: 'College of Computer Studies' } })
+    : null;
+  const bsit = await prisma.academicProgram.create({ data: { schoolId: school.id, code: 'BSIT', name: 'Bachelor of Science in Information Technology', departmentId: dept.id, campusId: mainCampus?.id ?? null, durationYears: 4 } });
+  const bscs = await prisma.academicProgram.create({ data: { schoolId: school.id, code: 'BSCS', name: 'Bachelor of Science in Computer Science', departmentId: dept.id, campusId: mainCampus?.id ?? null, durationYears: 4 } });
   const bsed = teched
-    ? await prisma.academicProgram.create({ data: { schoolId: school.id, code: 'BSEd', name: 'Bachelor of Secondary Education', departmentId: teched.id, durationYears: 4 } })
+    ? await prisma.academicProgram.create({ data: { schoolId: school.id, code: 'BSEd', name: 'Bachelor of Secondary Education', departmentId: teched.id, campusId: otherCampus.id, durationYears: 4 } })
+    : null;
+  // BSIT is also offered at the second campus, under that campus's own CCS.
+  const bsitOther = otherDept
+    ? await prisma.academicProgram.create({ data: { schoolId: school.id, code: 'BSIT', name: 'Bachelor of Science in Information Technology', departmentId: otherDept.id, campusId: otherCampus.id, durationYears: 4 } })
     : null;
   const year = await prisma.academicYear.create({ data: { schoolId: school.id, name: 'AY 2026–2027', startDate: new Date('2026-08-01'), endDate: new Date('2027-05-31'), isCurrent: true } });
   const semester = await prisma.semester.create({ data: { schoolId: school.id, academicYearId: year.id, name: 'First Semester', startDate: new Date('2026-08-03'), endDate: new Date('2026-12-18'), isCurrent: true } });
   await prisma.semester.create({ data: { schoolId: school.id, academicYearId: year.id, name: 'Second Semester', startDate: new Date('2027-01-11'), endDate: new Date('2027-05-28') } });
+  // The map keeps the first (Main campus) record of each code; the second campus's IT 101 is
+  // created too, and the demo classes below use the Main one.
   const courses = {};
-  for (const [code, title, departmentId] of [['IT 101', 'Introduction to Computing', dept.id], ['CS 201', 'Data Structures and Algorithms', dept.id], ['GE 105', 'Purposive Communication', gen.id], ['IT 205', 'Web Systems and Technologies', dept.id]]) {
-    courses[code] = await prisma.course.create({ data: { schoolId: school.id, code, title, units: 3, departmentId } });
+  for (const [code, title, departmentId, campusId] of [
+    ['IT 101', 'Introduction to Computing', dept.id, mainCampus?.id ?? null],
+    ['CS 201', 'Data Structures and Algorithms', dept.id, mainCampus?.id ?? null],
+    ['GE 105', 'Purposive Communication', gen.id, mainCampus?.id ?? null],
+    ['IT 205', 'Web Systems and Technologies', dept.id, mainCampus?.id ?? null],
+    // The same subject at the second campus, with its own record.
+    ...(otherDept ? [['IT 101', 'Introduction to Computing', otherDept.id, otherCampus.id]] : []),
+  ]) {
+    const row = await prisma.course.create({ data: { schoolId: school.id, code, title, units: 3, departmentId, campusId } });
+    courses[code] ??= row;
   }
+  // Sections are keyed by name; "BSIT 1A" now exists at two campuses, and the demo classes use
+  // the Main campus one.
   const sections = {};
   for (const [name, programId, yearLevel, campusId] of [
     ['BSIT 1A', bsit.id, 1, mainCampus?.id ?? null],
     ['BSIT 1B', bsit.id, 1, mainCampus?.id ?? null],
     ['BSCS 2A', bscs.id, 2, mainCampus?.id ?? null],
     ...(bsed ? [['BSEd 1A', bsed.id, 1, otherCampus.id]] : []),
+    // Every campus names its own sections: "BSIT 1A" exists at the second campus too.
+    ...(bsitOther ? [['BSIT 1A', bsitOther.id, 1, otherCampus.id]] : []),
   ]) {
-    sections[name] = await prisma.section.create({ data: { schoolId: school.id, name, programId, yearLevel, campusId } });
+    const row = await prisma.section.create({ data: { schoolId: school.id, name, programId, yearLevel, campusId } });
+    sections[name] ??= row;
   }
 
   // ── People ─────────────────────────────────────────────────────────────────
