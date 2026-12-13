@@ -1,6 +1,6 @@
 // Quizzes tab.
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, CheckCircle2, Clock, Copy, FileQuestion, Hourglass, MoreHorizontal, PlayCircle, Plus, RotateCcw, Settings2, Share2, ShieldAlert, Timer, Trash2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Clock, Copy, FileQuestion, Hourglass, Lock, MoreHorizontal, PlayCircle, Plus, RotateCcw, Settings2, Share2, ShieldAlert, Timer, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { PostToClassesModal } from '../../components/ClassTargets.jsx';
@@ -71,7 +71,9 @@ export default function Quizzes() {
   );
 }
 
-const meta = (q) => [QUIZ_KINDS[q.kind]?.split(' ')[0], plural(q.questionCount, 'question'), `${formatScore(q.totalPoints)} points`, q.timeLimitMinutes ? `${q.timeLimitMinutes} min` : null, q.strictMode ? 'strict rules' : null].filter(Boolean).join(' · ');
+const meta = (q) => [QUIZ_KINDS[q.kind]?.split(' ')[0], plural(q.questionCount, 'question'), `${formatScore(q.totalPoints)} points`, q.timeLimitMinutes ? `${q.timeLimitMinutes} min` : null, q.strictMode ? 'strict rules' : null,
+  // A student is told that a quiz needs a password, and that it can still be taken late.
+  q.passwordRequired ? 'password' : null, q.lateEntry ? 'late work counted' : null].filter(Boolean).join(' · ');
 
 function StudentRow({ q }) {
   const { base } = useClass();
@@ -94,7 +96,8 @@ function StudentRow({ q }) {
             q.awaitingGrading ? <Badge tone="info" icon={Clock}>Waiting for grading</Badge>
               : q.resultsVisible && q.score != null ? <span className="text-right"><span className="block text-base font-bold tabular-nums text-ink">{formatScore(q.score)}<span className="text-sm font-medium text-faint"> / {formatScore(q.totalPoints)}</span></span><span className={cn('block text-xs font-semibold', q.passed === false ? 'text-bad' : 'text-ok')}>{formatPercent(q.percent, 0)}{q.passed === true ? ' · passed' : q.passed === false ? ' · below passing' : ''}</span></span>
                 : <Badge tone="brand" icon={CheckCircle2}>Submitted</Badge>
-          ) : q.start?.ok ? <Badge tone="info" icon={PlayCircle}>Open</Badge>
+          ) : q.excused ? <Badge tone="info">Excused from this quiz</Badge>
+            : q.start?.ok ? <Badge tone={q.lateEntry ? 'warn' : 'info'} icon={q.lateEntry ? Clock : PlayCircle}>{q.lateEntry ? 'Open late' : 'Open'}</Badge>
             : q.myStatus === 'MISSING' ? <Badge tone="bad" icon={AlertTriangle}>Missed</Badge> : <Badge>{q.start?.code === 'NOT_OPEN' ? 'Not open yet' : 'Closed'}</Badge>}
       </span>
     </Link>
@@ -115,7 +118,7 @@ function TeacherRow({ q, readOnly }) {
       <Link to={`${base}/quizzes/${q.id}`} className="group flex min-w-0 flex-1 basis-64 items-center gap-4">
         <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-brand-soft text-brand"><FileQuestion className="size-5" aria-hidden="true" /></span>
         <span className="min-w-0">
-          <span className="flex flex-wrap items-center gap-2"><span className="truncate font-semibold text-ink group-hover:text-brand">{q.title}</span><StatusBadge status={q.status} publishAt={q.publishAt} />{q.kind === 'EXAM' && <Badge tone="brand">Exam</Badge>}{q.kind === 'PRACTICE' && <Badge>Practice</Badge>}</span>
+          <span className="flex flex-wrap items-center gap-2"><span className="truncate font-semibold text-ink group-hover:text-brand">{q.title}</span><StatusBadge status={q.status} publishAt={q.publishAt} />{q.kind === 'EXAM' && <Badge tone="brand">Exam</Badge>}{q.kind === 'PRACTICE' && <Badge>Practice</Badge>}{q.passwordSet && <Badge icon={Lock}>Password</Badge>}{q.lateWork?.enabled && <Badge tone="warn">Late work</Badge>}</span>
           <span className="flex flex-wrap items-center gap-x-1.5 text-[13px] text-faint">{q.timeLimitMinutes ? <Timer className="size-3.5" aria-hidden="true" /> : null}{meta(q)} · {windowText(q)}</span>
         </span>
       </Link>

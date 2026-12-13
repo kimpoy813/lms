@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { AlsoPostToClasses } from '../../components/ClassTargets.jsx';
 import LazyEditor from '../../components/LazyEditor.jsx';
 import { PublishFields } from '../../components/Publish.jsx';
+import { Copy } from 'lucide-react';
 import { Alert, Button, Field, Input, Modal, ModalActions, Segmented, Select, Switch } from '../../components/ui.jsx';
 import { api } from '../../lib/api.js';
 import { fromLocalInput, toLocalInput } from '../../lib/format.js';
@@ -24,6 +25,10 @@ const blank = {
   attemptScoring: 'HIGHEST', passingPercent: '', shuffleQuestions: false, shuffleChoices: false, resultVisibility: 'MANUAL', answerVisibility: 'SCORE_ONLY', moduleId: '', lessonId: '', categoryId: '',
   // Strict rules while answering. `null` = not chosen yet: on for quizzes and examinations, off for practice.
   strictMode: null, violationWarnings: 0,
+  // A password a student types to open the quiz, shown to the teacher on their own screen.
+  accessCode: '', passwordSet: false, clearPassword: false,
+  // Late work: a percentage off per whole day after the closing time, and after how many days it stops growing.
+  lateWorkEnabled: false, latePenaltyPercent: '', lateMaxDays: '',
 };
 
 export default function QuizDialog({ quiz, initialModuleId = '', initialLessonId = '', onClose, onSaved }) {
@@ -48,6 +53,12 @@ export default function QuizDialog({ quiz, initialModuleId = '', initialLessonId
       resultVisibility: v.resultVisibility, answerVisibility: v.answerVisibility, moduleId: v.moduleId || null, lessonId: v.lessonId || null, categoryId: v.kind === 'PRACTICE' ? null : v.categoryId || null,
       // Left out until the teacher chooses, so that a new quiz follows its kind.
       ...(v.strictMode === null ? {} : { strictMode: v.strictMode }), violationWarnings: Number(v.violationWarnings) || 0,
+      // The password is sent only when it was typed; left out, the quiz keeps the one it has.
+      // An empty box on a quiz that has one is not a change (that is what "Remove" is for).
+      ...(v.accessCode.trim() ? { accessCode: v.accessCode.trim() } : v.clearPassword ? { accessCode: null } : {}),
+      lateWorkEnabled: Boolean(v.lateWorkEnabled),
+      latePenaltyPercent: Number(v.latePenaltyPercent) || 0,
+      lateMaxDays: v.lateMaxDays === '' ? null : Number(v.lateMaxDays),
       // A new quiz starts as a draft: it can only be published once it has questions.
       ...(quiz ? { status: v.status, publishAt: v.publishAt } : { targetClassIds }),
     };
@@ -60,6 +71,8 @@ export default function QuizDialog({ quiz, initialModuleId = '', initialLessonId
         ? `Draft quiz created in ${targetClassIds.length + 1} classes. Now add the questions.`
         : 'Quiz created. Now add the questions.',
     onSuccess: (saved) => {
+      // The password is shown once, on the screen that saved it; it is not read back from the server.
+      if (v.accessCode.trim()) setV((state) => ({ ...state, accessCode: '', passwordSet: true }));
       for (const id of targetClassIds) client.invalidateQueries({ queryKey: ['class', id] });
       if (!quiz && saved?.createdCopies?.length > 0 && typeof window !== 'undefined' && window.sessionStorage) {
         try {
@@ -126,6 +139,45 @@ export default function QuizDialog({ quiz, initialModuleId = '', initialLessonId
           ) : (
             <p className="text-[13px] text-faint">The timer runs on the server. Leaving the tab is recorded and shown to you in the results, but students are not blocked or accused automatically.</p>
           )}
+        </fieldset>
+
+        <fieldset className="space-y-4 rounded-xl border border-line p-4">
+          <legend className="px-1 text-sm font-medium text-ink">Access and late work</legend>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Password to open the quiz" optional error={errors.accessCode}
+              hint={v.passwordSet ? 'A password is set. The old one cannot be shown — type a new one to replace it.' : 'Students type it before they start. Leave empty for no password.'}>
+              <div className="flex gap-2">
+                <Input value={v.accessCode} maxLength={40} autoComplete="new-password" onChange={(e) => set('accessCode', e.target.value)} placeholder={v.passwordSet ? '••••••••' : 'e.g. SUNFLOWER-42'} />
+                {v.passwordSet && (
+                  <Button type="button" variant="secondary" onClick={() => setV((state) => ({ ...state, accessCode: '', passwordSet: false, clearPassword: true }))}>Remove</Button>
+                )}
+              </div>
+            </Field>
+            <div className="space-y-1.5 text-[13px] text-faint">
+              {v.accessCode.trim() && (
+                <div className="flex items-center gap-2 rounded-xl bg-brand-soft px-3 py-2 text-ink">
+                  <span className="min-w-0 flex-1"><span className="block text-xs font-semibold uppercase tracking-wide text-brand">Show this to your students</span><span className="block truncate font-mono text-base font-semibold">{v.accessCode.trim()}</span></span>
+                  <Button type="button" variant="secondary" size="sm" icon={Copy} onClick={() => navigator.clipboard?.writeText(v.accessCode.trim())}>Copy</Button>
+                </div>
+              )}
+              <p>It is kept scrambled on the server, so nobody — not even an administrator — can read it back. Write it on the board, or give it in class. You can replace it at any time; students who already started keep their attempt.</p>
+            </div>
+          </div>
+          <div className="grid gap-4 border-t border-line pt-4 sm:grid-cols-2">
+            <Switch checked={v.lateWorkEnabled} onChange={(on) => set('lateWorkEnabled', on)} label="Accept late work, with a deduction" error={errors.lateWorkEnabled}
+              description="A student who starts after the closing time may still take the quiz. The later they start, the more is taken off. A student you excused pays nothing." />
+            {v.lateWorkEnabled && (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Taken off per day (%)" required error={errors.latePenaltyPercent} hint="Whole days: one hour late counts as a day.">
+                  <Input type="number" min="0" max="100" step="any" value={v.latePenaltyPercent} onChange={(e) => set('latePenaltyPercent', e.target.value)} />
+                </Field>
+                <Field label="Stops growing after (days)" optional error={errors.lateMaxDays} hint="Empty = however late it is.">
+                  <Input type="number" min="1" max="60" value={v.lateMaxDays} onChange={(e) => set('lateMaxDays', e.target.value)} />
+                </Field>
+              </div>
+            )}
+          </div>
+          <p className="text-[13px] text-faint">To excuse one student — an illness, a competition, a family matter — open the results of the quiz and mark them excused. Their late work then costs nothing, and a student who missed it is not counted as missing.</p>
         </fieldset>
 
         <fieldset className="grid gap-4 rounded-xl border border-line p-4 sm:grid-cols-2">

@@ -12,6 +12,7 @@ import { logger } from '../../lib/logger.js';
 import { MAX_IMPORT_QUESTIONS, questionsToJson } from '../../lib/questionJson.js';
 import { arrangeQuestions, hasNamedParts, hasParts, partsInOrder } from '../../lib/quizParts.js';
 import { MANUAL_TYPES, attemptTotals, buildSnapshot, correctAnswer, isAnswered, keyWordsOf, normalizeQuestion, pieceResults, publicQuestion, sanitizeResponse, scoreAnswer, shortAnswerCheck, shuffle, toEditorShape } from '../../lib/quizScoring.js';
+import { hashPassword, verifyPassword } from '../../lib/password.js';
 import { excerpt, plainText, sanitizeRichText } from '../../lib/sanitize.js';
 import { dateKey, formatDateTimeInZone, timeKey } from '../../lib/time.js';
 import { isPublished, publishedWhere, quizResultsVisible, resolvePublication } from '../../lib/visibility.js';
@@ -29,6 +30,7 @@ import { matchingCategoryId, matchingLessonId, matchingModuleId, resolveTargetCl
 import { recordGrade, syncLinkedItem } from '../gradebook/service.js';
 import { quizOutcome } from './attemptScore.js';
 import { defaultBankFor, questionFingerprint, questionProblems, questionTextKey, readImportRequest, saveQuestion } from './banks.js';
+import { MAX_ACCESS_CODE_LENGTH, adjustedScore, daysLate, isLate, lateDecision, lateDeductionPercent, lateOutcome, latenessText } from './lateWork.js';
 import { LEAVING_KINDS, MAX_WARNINGS, VIOLATION_KINDS, durationText, pageOpening, reopenClock, rulesApply, secondsLeftWhenEnded, violationOutcome, violationText } from './rules.js';
 
 export const classQuizzesRouter = Router({ mergeParams: true }); // /classes/:classId/quizzes
@@ -73,6 +75,12 @@ function baseView(quiz) {
     // Strict rules while answering, and how many violations only draw a warning.
     strictMode: quiz.strictMode,
     violationWarnings: quiz.violationWarnings,
+    // A password is needed to open the quiz (the password itself never leaves the server), and
+    // what late work costs a student who is not excused.
+    passwordRequired: Boolean(quiz.accessCodeHash),
+    lateWork: quiz.lateWorkEnabled
+      ? { enabled: true, penaltyPercent: quiz.latePenaltyPercent, maxDays: quiz.lateMaxDays }
+      : { enabled: false, penaltyPercent: 0, maxDays: null },
     questionCount: questionCount(quiz),
     totalPoints: totalPoints(quiz),
     module: quiz.module ?? null,
@@ -106,6 +114,9 @@ const manageView = (quiz, now, arrangement = quizArrangement(quiz)) => ({
   resultVisibility: quiz.resultVisibility,
   answerVisibility: quiz.answerVisibility,
   resultsPublishedAt: quiz.resultsPublishedAt,
+  // The password is never sent anywhere; the teacher sees only that one is set, and may replace it.
+  passwordSet: Boolean(quiz.accessCodeHash),
+  lateWork: { enabled: quiz.lateWorkEnabled, penaltyPercent: quiz.latePenaltyPercent, maxDays: quiz.lateMaxDays },
   attemptCount: quiz._count.attempts,
   locked: quiz._count.attempts > 0,
   // In the order in which students get them. `part` is an index into `parts` (null: no parts).
@@ -121,22 +132,28 @@ const manageView = (quiz, now, arrangement = quizArrangement(quiz)) => ({
   updatedAt: quiz.updatedAt,
 });
 
-/** Can this student start (or continue) an attempt now? */
-export function startability(quiz, attempts, now = new Date()) {
+/**
+ * Can this student start (or continue) an attempt now? `excused` is the teacher's decision for
+ * this student (an excused student may start after the closing time, with nothing taken off).
+ */
+export function startability(quiz, attempts, now = new Date(), { excused = false } = {}) {
   if (attempts.some((a) => a.status === 'IN_PROGRESS')) return { ok: true, resume: true };
   // An attempt that was ended for a rule violation stands until the teacher decides about it:
   // a student cannot simply walk past it into the next attempt.
   if (attempts.some((a) => a.terminatedAt)) return { ok: false, code: 'TERMINATED', reason: 'Your attempt was ended because a rule of this quiz was broken. Only your teacher can reopen it.' };
   if (quiz.availableFrom && quiz.availableFrom > now) return { ok: false, code: 'NOT_OPEN', reason: 'This quiz is not open yet.' };
-  if (quiz.availableUntil && quiz.availableUntil <= now) return { ok: false, code: 'CLOSED', reason: 'This quiz is closed.' };
+  const closed = quiz.availableUntil && quiz.availableUntil <= now;
+  // After the closing time only two things let a student in: the teacher marked them excused, or
+  // the teacher lets late work be taken (with a deduction, docs/QUIZ-LATE-WORK.md).
+  if (closed && !excused && !quiz.lateWorkEnabled) return { ok: false, code: 'CLOSED', reason: 'This quiz is closed.' };
   if (attempts.length >= quiz.maxAttempts) return { ok: false, code: 'NO_ATTEMPTS_LEFT', reason: quiz.maxAttempts === 1 ? 'You have already taken this quiz.' : 'You have used all your attempts.' };
-  return { ok: true, resume: false };
+  return { ok: true, resume: false, late: Boolean(closed) };
 }
 
 /** May correct answers be shown? Not while classmates can still take the quiz. */
 const answersReleasable = (quiz, now) => !quiz.availableUntil || quiz.availableUntil <= now;
 
-function studentQuizSummary(quiz, attempts, now) {
+function studentQuizSummary(quiz, attempts, now, { excused = false } = {}) {
   const visible = quizResultsVisible(quiz, now);
   const outcome = quizOutcome(attempts, quiz.attemptScoring);
   const total = totalPoints(quiz);
@@ -147,6 +164,10 @@ function studentQuizSummary(quiz, attempts, now) {
     ...baseView(quiz),
     attemptsUsed: attempts.length,
     inProgressAttemptId: running?.id ?? null,
+    // The teacher excused this student: late work carries no deduction.
+    excused,
+    // The quiz has closed and this student may still take it (excused, or late work is allowed).
+    lateEntry: startability(quiz, attempts, now, { excused }).ok && Boolean(quiz.availableUntil && quiz.availableUntil <= now),
     // Ended for a rule violation and waiting for the teacher. Said at once, whatever the rule for showing scores.
     terminated: ended ? { attemptId: ended.id, at: ended.terminatedAt, kind: ended.terminationKind, text: violationText(ended.terminationKind) } : null,
     // Reopened by the teacher. `seconds` is the time the student gets once they continue (null: the
@@ -174,7 +195,9 @@ classQuizzesRouter.get('/', validate({ params: classParams }), async (req, res) 
   });
   if (!access.canManage) {
     const mine = await prisma.quizAttempt.findMany({ where: { studentId: req.user.id, quizId: { in: quizzes.map((q) => q.id) } } });
-    ok(res, quizzes.map((quiz) => studentQuizSummary(quiz, mine.filter((a) => a.quizId === quiz.id), now)));
+    // A quiz the teacher excused this student from, even before there is an attempt to mark.
+    const excusedQuizzes = new Set((await prisma.quizExcusal.findMany({ where: { studentId: req.user.id, quizId: { in: quizzes.map((q) => q.id) } }, select: { quizId: true } })).map((e) => e.quizId));
+    ok(res, quizzes.map((quiz) => studentQuizSummary(quiz, mine.filter((a) => a.quizId === quiz.id), now, { excused: excusedQuizzes.has(quiz.id) })));
     return;
   }
   const enrolled = await enrolledStudentIds(access.cls.id);
@@ -188,6 +211,9 @@ classQuizzesRouter.get('/', validate({ params: classParams }), async (req, res) 
     return {
       ...baseView(quiz),
       status: quiz.status, publishAt: quiz.publishAt, isVisible: isPublished(quiz, now), resultVisibility: quiz.resultVisibility, resultsPublishedAt: quiz.resultsPublishedAt,
+      // What the teacher's list shows at a glance: a password is set, and late work is counted.
+      passwordSet: Boolean(quiz.accessCodeHash),
+      lateWork: { enabled: quiz.lateWorkEnabled, penaltyPercent: quiz.latePenaltyPercent, maxDays: quiz.lateMaxDays },
       stats: {
         enrolled: enrolled.length,
         submitted: takers.size,
@@ -220,6 +246,12 @@ const body = z.object({
   strictMode: z.boolean().optional(),
   /** Violations that only draw a warning before the attempt is ended. */
   violationWarnings: z.number().int().min(0).max(MAX_WARNINGS).default(0),
+  /** A password a student types to open the quiz; null clears it. Stored as a hash. */
+  accessCode: z.string().trim().min(3, 'Use at least three characters').max(MAX_ACCESS_CODE_LENGTH).nullable().optional(),
+  /** Whether lateness costs points, how much per day, and after how many days it stops growing. */
+  lateWorkEnabled: z.boolean().default(false),
+  latePenaltyPercent: z.number().min(0).max(100).default(0),
+  lateMaxDays: z.number().int().min(1).max(60).nullable().optional(),
   resultVisibility: z.enum(['IMMEDIATE', 'AFTER_CLOSE', 'MANUAL', 'NEVER']).default('MANUAL'),
   answerVisibility: z.enum(['SCORE_ONLY', 'RESPONSES', 'CORRECT_ANSWERS']).default('SCORE_ONLY'),
   moduleId: zId.nullable().optional(),
@@ -232,6 +264,11 @@ function assertSchedule(q) {
   const errors = {};
   if (q.availableFrom && q.availableUntil && q.availableUntil <= q.availableFrom) errors.availableUntil = 'The closing time must be after the opening time.';
   if (q.resultVisibility === 'AFTER_CLOSE' && !q.availableUntil) errors.resultVisibility = 'Set a closing time, or choose another way to release results.';
+  // A deduction needs a closing time (that is what "late" is measured from) and a percentage.
+  if (q.lateWorkEnabled) {
+    if (!q.availableUntil) errors.lateWorkEnabled = 'Set a closing time first: lateness is counted from it.';
+    else if (!(q.latePenaltyPercent > 0)) errors.latePenaltyPercent = 'Say how many percent to take off per day.';
+  }
   if (Object.keys(errors).length > 0) throw fieldErrors(errors);
 }
 
@@ -296,6 +333,9 @@ classQuizzesRouter.post('/', validate({ params: classParams, body: createQuizBod
   const title = plainText(b.title, 200);
   const instructionsHtml = sanitizeRichText(b.instructionsHtml);
   const strictMode = b.strictMode ?? b.kind !== 'PRACTICE';
+  // The password is kept as a hash, so that nobody (not even an administrator) can read it back.
+  const accessCodeHash = b.accessCode ? await hashPassword(b.accessCode) : null;
+  const lateWork = { lateWorkEnabled: b.lateWorkEnabled, latePenaltyPercent: b.latePenaltyPercent, lateMaxDays: b.lateMaxDays ?? null };
 
   const { quiz, copies } = await prisma.$transaction(async (tx) => {
     const row = await tx.quiz.create({
@@ -305,6 +345,7 @@ classQuizzesRouter.post('/', validate({ params: classParams, body: createQuizBod
         attemptScoring: b.attemptScoring, passingPercent: b.passingPercent ?? null, shuffleQuestions: b.shuffleQuestions, shuffleChoices: b.shuffleChoices,
         // Practice is for trying things out: no strict rules unless the teacher asks for them.
         strictMode, violationWarnings: b.violationWarnings,
+        accessCodeHash, ...lateWork,
         resultVisibility: b.resultVisibility, answerVisibility: b.answerVisibility, createdById: req.user.id,
       },
     });
@@ -331,6 +372,7 @@ classQuizzesRouter.post('/', validate({ params: classParams, body: createQuizBod
             availableFrom: b.availableFrom ?? null, availableUntil: b.availableUntil ?? null, timeLimitMinutes: b.timeLimitMinutes ?? null, maxAttempts: b.maxAttempts,
             attemptScoring: b.attemptScoring, passingPercent: b.passingPercent ?? null, shuffleQuestions: b.shuffleQuestions, shuffleChoices: b.shuffleChoices,
             strictMode, violationWarnings: b.violationWarnings,
+            accessCodeHash, ...lateWork,
             resultVisibility: b.resultVisibility, answerVisibility: b.answerVisibility, createdById: req.user.id,
           },
         });
@@ -382,9 +424,12 @@ quizzesRouter.get('/:quizId', validate({ params: quizParams }), async (req, res)
   }
   if (!isPublished(quiz, now)) throw notFound('Quiz');
   const attempts = await prisma.quizAttempt.findMany({ where: { quizId: quiz.id, studentId: req.user.id }, orderBy: { attemptNumber: 'asc' } });
+  const excusal = await prisma.quizExcusal.findUnique({ where: { quizId_studentId: { quizId: quiz.id, studentId: req.user.id } } });
   const visible = quizResultsVisible(quiz, now);
   ok(res, {
-    ...studentQuizSummary(quiz, attempts, now),
+    ...studentQuizSummary(quiz, attempts, now, { excused: Boolean(excusal) }),
+    // The reason is the teacher's: the student is told that they are excused, not why it was written.
+    excusal: excusal ? { at: excusal.createdAt } : null,
     instructionsHtml: quiz.instructionsHtml,
     resultVisibility: quiz.resultVisibility,
     attempts: attempts.map((a) => ({
@@ -394,6 +439,8 @@ quizzesRouter.get('/:quizId', validate({ params: quizParams }), async (req, res)
       maxScore: a.maxScore,
       terminated: a.terminatedAt ? { at: a.terminatedAt, kind: a.terminationKind, text: violationText(a.terminationKind) } : null,
       reopened: Boolean(a.reopenedAt),
+      // Shown once the results are: what lateness cost, and the score that counts.
+      late: visible && a.lateMark ? { mark: a.lateMark, days: a.lateDays, percent: a.lateDeductionPercent, adjustedScore: a.adjustedScore } : null,
     })),
     serverTime: now,
   });
@@ -425,10 +472,11 @@ quizzesRouter.patch('/:quizId', validate({ params: quizParams, body: patchOf(bod
         ...(b.title !== undefined ? { title: plainText(b.title, 200) } : {}),
         ...(b.instructionsHtml !== undefined ? { instructionsHtml: sanitizeRichText(b.instructionsHtml) } : {}),
         ...Object.fromEntries(
-          ['kind', 'availableFrom', 'availableUntil', 'timeLimitMinutes', 'maxAttempts', 'attemptScoring', 'passingPercent', 'shuffleQuestions', 'shuffleChoices', 'strictMode', 'violationWarnings', 'resultVisibility', 'answerVisibility']
+          ['kind', 'availableFrom', 'availableUntil', 'timeLimitMinutes', 'maxAttempts', 'attemptScoring', 'passingPercent', 'shuffleQuestions', 'shuffleChoices', 'strictMode', 'violationWarnings', 'lateWorkEnabled', 'latePenaltyPercent', 'lateMaxDays', 'resultVisibility', 'answerVisibility']
             .filter((k) => b[k] !== undefined)
             .map((k) => [k, b[k]]),
         ),
+        ...(b.accessCode !== undefined ? { accessCodeHash: b.accessCode === null ? null : await hashPassword(b.accessCode) } : {}),
         ...(placementChanged ? { moduleId: nextModuleId, lessonId: nextLessonId } : {}),
         ...(closeChanged ? { reminderSentAt: null } : {}),
         ...publication,
@@ -834,12 +882,46 @@ quizzesRouter.put('/:quizId/pools', validate({ params: quizParams, body: poolsBo
 
 // ── Scoring and the gradebook ────────────────────────────────────────────────
 
+/**
+ * Work out what an attempt's lateness costs, and write it down: its mark (late, excused, waived),
+ * how late it was, the percentage deducted, and the score after the deduction — which is the one
+ * that counts. Called when the attempt is handed in, when its marks change, and when the teacher
+ * decides about it, so the rule is applied in exactly one place.
+ *
+ * An attempt that is not late (or whose quiz has no closing time) is cleared.
+ */
+export async function settleLateWork(tx, attemptId, { quiz = null } = {}) {
+  const attempt = await tx.quizAttempt.findUnique({ where: { id: attemptId }, include: { quiz: { select: { availableUntil: true, lateWorkEnabled: true, latePenaltyPercent: true, lateMaxDays: true } } } });
+  if (!attempt) return null;
+  const full = quiz ?? attempt.quiz;
+  // Late is measured from when the student started: an attempt that was started within the
+  // window is worked on within its own clock, so handing it in later is not lateness. An attempt
+  // that is still running is measured at the time of this call (it may be settled again on submit).
+  const startedAt = attempt.startedAt ?? attempt.submittedAt;
+  const outcome = lateOutcome(full, attempt, startedAt);
+  const excused = outcome.mark === 'EXCUSED';
+  // An attempt that waits for the teacher has no score yet, so it has no score after a deduction
+  // either; the deduction is applied when the marking finishes (this runs again then).
+  const counted = attempt.needsManualGrading ? null : adjustedScore(attempt.totalScore, outcome.percent);
+  const data = {
+    lateMark: outcome.mark,
+    lateDays: outcome.late ? outcome.days : null,
+    lateDeductionPercent: outcome.percent,
+    // An excused attempt is also an excused *student*: the excuse is written on the attempt too.
+    ...(excused && !attempt.excusedAt ? { excusedAt: attempt.lateMarkOverrideAt ?? new Date(), excusedById: attempt.excusedById ?? null } : {}),
+    adjustedScore: counted,
+  };
+  return tx.quizAttempt.update({ where: { id: attempt.id }, data });
+}
+
 /** Write the student's quiz result to the gradebook column, if the quiz has one. */
 export async function syncQuizGrade(tx, quiz, studentId, changedById = null, { tolerateLock = false } = {}) {
   const item = await tx.gradeItem.findUnique({ where: { quizId: quiz.id } });
   if (!item) return;
   const attempts = await tx.quizAttempt.findMany({ where: { quizId: quiz.id, studentId } });
-  const outcome = quizOutcome(attempts, quiz.attemptScoring);
+  // The deduction for lateness is already worked out on each attempt (settleLateWork); this is
+  // the score that counts. `adjustedScore` is null for an attempt that is waiting for grading.
+  const outcome = quizOutcome(attempts.map((a) => ({ ...a, effectiveScore: a.adjustedScore ?? a.totalScore })), quiz.attemptScoring);
   const graded = outcome && outcome.fraction !== null;
   const existing = await tx.gradeEntry.findUnique({ where: { gradeItemId_studentId: { gradeItemId: item.id, studentId } } });
   if (!graded && !existing) return;
@@ -878,13 +960,14 @@ export async function finalizeAttempt(tx, attemptId, { auto = false, now = new D
   const totals = await scoreAnswers(tx, attempt);
   // Time is counted up to the deadline, never beyond it.
   const submittedAt = attempt.deadlineAt && now > attempt.deadlineAt ? attempt.deadlineAt : now;
-  const updated = await tx.quizAttempt.update({
+  const handedIn = await tx.quizAttempt.update({
     where: { id: attempt.id },
     data: { status: auto ? 'AUTO_SUBMITTED' : 'SUBMITTED', submittedAt, autoScore: totals.autoScore, manualScore: 0, totalScore: totals.totalScore, needsManualGrading: totals.needsManualGrading },
   });
   await tx.quizAttemptEvent.create({ data: { attemptId: attempt.id, type: auto ? 'AUTO_SUBMITTED' : 'SUBMITTED' } });
+  const updated = await settleLateWork(tx, attempt.id, { quiz: attempt.quiz });
   await syncQuizGrade(tx, attempt.quiz, attempt.studentId, null, { tolerateLock: true });
-  return { ...updated, quiz: attempt.quiz };
+  return { ...(updated ?? handedIn), quiz: attempt.quiz };
 }
 
 /**
@@ -1037,12 +1120,18 @@ async function pickQuestions(tx, quiz) {
  * showing the rules. A copy of the web app from before the rules existed does not send it and is
  * told to reload — nobody starts under rules they were never shown.
  */
-quizzesRouter.post('/:quizId/attempts', requireRole('STUDENT'), validate({ params: quizParams, body: z.object({ acceptRules: z.boolean().optional() }) }), async (req, res) => {
+quizzesRouter.post('/:quizId/attempts', requireRole('STUDENT'), validate({ params: quizParams, body: z.object({ acceptRules: z.boolean().optional(), password: z.string().max(MAX_ACCESS_CODE_LENGTH).optional() }) }), async (req, res) => {
   const quiz = await loadQuiz(req.valid.params.quizId);
   const access = await loadClassAccess(req.user, quiz.classId);
   if (!access.isStudent) throw forbidden('Only students enrolled in this class can do that.');
   if (!isPublished(quiz)) throw notFound('Quiz');
   assertClassWritable(access.cls);
+
+  // The password first: a student who does not know it is told so before an attempt is touched.
+  const password = req.valid.body.password ?? null;
+  if (quiz.accessCodeHash && !(password && (await verifyPassword(password, quiz.accessCodeHash)))) {
+    throw new AppError(403, 'QUIZ_PASSWORD_REQUIRED', 'This quiz needs the password your teacher gave you.');
+  }
 
   // An earlier attempt whose time ran out is closed inside the transaction below; its programs are checked first.
   const stale = await prisma.quizAttempt.findFirst({ where: { quizId: quiz.id, studentId: req.user.id, status: 'IN_PROGRESS' }, select: { id: true, deadlineAt: true } });
@@ -1069,7 +1158,10 @@ quizzesRouter.post('/:quizId/attempts', requireRole('STUDENT'), validate({ param
       await finalizeAttempt(tx, running.id, { auto: true, now });
       attempts = await tx.quizAttempt.findMany({ where: { quizId: quiz.id, studentId: req.user.id } });
     }
-    const can = startability(quiz, attempts, now);
+    // The teacher may have excused this student (ill, away at a competition): then late work
+    // carries no deduction, and they may start even after the closing time.
+    const excusal = await tx.quizExcusal.findUnique({ where: { quizId_studentId: { quizId: quiz.id, studentId: req.user.id } } });
+    const can = startability(quiz, attempts, now, { excused: Boolean(excusal) });
     if (!can.ok) throw new AppError(409, can.code, can.reason);
     if (quiz.strictMode && req.valid.body.acceptRules !== true) {
       throw new AppError(409, 'RULES_NOT_ACCEPTED', 'This quiz has strict rules that you need to read first. Reload the page, read the rules, then start again.');
@@ -1077,20 +1169,32 @@ quizzesRouter.post('/:quizId/attempts', requireRole('STUDENT'), validate({ param
     const picked = await pickQuestions(tx, quiz);
     if (picked.length === 0) throw new AppError(409, 'QUIZ_EMPTY', 'This quiz has no questions yet. Please tell your teacher.');
     const limit = quiz.timeLimitMinutes ? new Date(now.getTime() + quiz.timeLimitMinutes * 60_000) : null;
-    // The clock stops at the time limit or when the quiz closes, whichever comes first.
-    const deadlineAt = limit && quiz.availableUntil ? new Date(Math.min(limit.getTime(), quiz.availableUntil.getTime())) : limit ?? quiz.availableUntil ?? null;
+    // The clock stops at the time limit or when the quiz closes, whichever comes first. A student
+    // who starts after the closing time (late work, or excused) has the closing time behind them:
+    // their attempt gets the full time limit, and no closing time to be cut short by.
+    const closeAt = quiz.availableUntil && quiz.availableUntil > now ? quiz.availableUntil : null;
+    const deadlineAt = limit && closeAt ? new Date(Math.min(limit.getTime(), closeAt.getTime())) : limit ?? closeAt;
+    // Late work: the attempt is marked when it is handed in (see lateOutcome), but an excused
+    // student is written down now, so that the mark survives whatever the rule says later.
+    const lateNow = isLate(quiz, null, now);
     const attempt = await tx.quizAttempt.create({
       data: {
         quizId: quiz.id, studentId: req.user.id, attemptNumber: Math.max(0, ...attempts.map((a) => a.attemptNumber)) + 1, startedAt: now, deadlineAt,
         rulesAcceptedAt: quiz.strictMode ? now : null,
+        ...(lateNow ? { lateDays: daysLate(quiz.availableUntil, now) } : {}),
+        ...(excusal ? { excusedAt: excusal.createdAt, excusedById: excusal.byId, lateMark: 'EXCUSED' } : {}),
         maxScore: round(picked.reduce((s, p) => s + p.points, 0), 2),
         answers: { create: picked.map((p, position) => ({ questionId: p.question.id, position, points: p.points, snapshot: buildSnapshot(p.question, { shuffleChoices: quiz.shuffleChoices, part: p.part }) })) },
         events: { create: { type: 'STARTED', ...(quiz.strictMode ? { meta: { rules: { warnings: quiz.violationWarnings } } } : {}) } },
       },
     });
-    return { attempt, resumed: false };
+    return { attempt, resumed: false, late: lateNow };
   });
-  (result.resumed ? ok : created)(res, { attemptId: result.attempt.id, resumed: result.resumed });
+  (result.resumed ? ok : created)(res, {
+    attemptId: result.attempt.id, resumed: result.resumed,
+    // So the page can say what the lateness costs before the student starts answering.
+    ...(result.late ? { late: { days: daysLate(quiz.availableUntil, new Date()), percent: result.attempt.lateMark === 'EXCUSED' ? 0 : lateDeductionPercent(quiz, daysLate(quiz.availableUntil, new Date())) } } : {}),
+  });
 });
 
 async function answerFiles(answerIds) {
@@ -1166,7 +1270,9 @@ async function studentAttemptView(attempt, now) {
   const complete = !attempt.needsManualGrading;
   const showScore = visible && complete;
   const showQuestions = visible && quiz.answerVisibility !== 'SCORE_ONLY';
-  const percent = showScore && attempt.maxScore > 0 ? round((attempt.totalScore / attempt.maxScore) * 100, 1) : null;
+  // What counts is the score after the lateness deduction (the deduction is on the attempt's own row).
+  const counted = attempt.adjustedScore ?? attempt.totalScore;
+  const percent = showScore && attempt.maxScore > 0 ? round((counted / attempt.maxScore) * 100, 1) : null;
   return {
     ...head,
     status: 'SUBMITTED',
@@ -1174,7 +1280,9 @@ async function studentAttemptView(attempt, now) {
     resultsVisible: visible,
     awaitingGrading: !complete,
     resultVisibility: quiz.resultVisibility,
-    totalScore: showScore ? attempt.totalScore : null,
+    totalScore: showScore ? counted : null,
+    // The mark before the deduction, so the student can see what lateness cost them.
+    ...(showScore && attempt.lateMark && attempt.lateDeductionPercent > 0 ? { late: { mark: attempt.lateMark, days: attempt.lateDays, percent: attempt.lateDeductionPercent, rawScore: attempt.totalScore } } : {}),
     percent,
     passed: percent === null || quiz.passingPercent === null ? null : percent >= quiz.passingPercent,
     parts: showQuestions ? parts : [],
@@ -1202,6 +1310,12 @@ async function teacherAttemptView(attempt) {
     terminated: attempt.terminatedAt ? { at: attempt.terminatedAt, kind: attempt.terminationKind, text: violationText(attempt.terminationKind), secondsLeft: secondsLeftWhenEnded(attempt) } : null,
     // Reopened by a teacher. While `resumeSeconds` is set the student has not continued yet.
     reopened: attempt.reopenedAt ? { at: attempt.reopenedAt, resumeSeconds: attempt.resumeSeconds } : null,
+    // Late work: the mark, how late, what was taken off, and the score that counts.
+    late: {
+      mark: attempt.lateMark, days: attempt.lateDays, percent: attempt.lateDeductionPercent, adjustedScore: attempt.adjustedScore,
+      rawScore: attempt.totalScore, overrideAt: attempt.lateMarkOverrideAt, note: attempt.lateMarkNote,
+      excusedAt: attempt.excusedAt, dueAt: quiz.availableUntil,
+    },
     ...(attempt.status === 'IN_PROGRESS' ? {
       progress: { answered: answers.filter((answer) => isAnswered(answer.response)).length, total: answers.length },
       lastSavedAt: attempt.lastSavedAt,
@@ -1488,7 +1602,7 @@ attemptsRouter.post('/:attemptId/open', requireRole('STUDENT'), validate({ param
 
 // ── Teacher: results, manual grading, release ────────────────────────────────
 async function resultRows(quiz) {
-  const [enrollments, attempts] = await Promise.all([
+  const [enrollments, attempts, excusals] = await Promise.all([
     prisma.enrollment.findMany({
       where: { classId: quiz.classId, status: { in: ['ENROLLED', 'DROPPED'] } },
       select: {
@@ -1499,7 +1613,9 @@ async function resultRows(quiz) {
       orderBy: [{ student: { lastName: 'asc' } }, { student: { firstName: 'asc' } }],
     }),
     prisma.quizAttempt.findMany({ where: { quizId: quiz.id }, orderBy: { attemptNumber: 'asc' } }),
+    prisma.quizExcusal.findMany({ where: { quizId: quiz.id }, include: { by: { select: { firstName: true, lastName: true } } } }),
   ]);
+  const excusedBy = new Map(excusals.map((e) => [e.studentId, e]));
   const inProgressIds = attempts.filter((attempt) => attempt.status === 'IN_PROGRESS').map((attempt) => attempt.id);
   const liveProgress = new Map();
   if (inProgressIds.length > 0) {
@@ -1518,10 +1634,13 @@ async function resultRows(quiz) {
   const now = new Date();
   return enrollments.map(({ status: enrollmentStatus, droppedAt, student }) => {
     const mine = attempts.filter((a) => a.studentId === student.id);
-    const outcome = quizOutcome(mine, quiz.attemptScoring);
+    const excusal = excusedBy.get(student.id) ?? null;
+    const outcome = quizOutcome(mine.map((a) => ({ ...a, effectiveScore: a.adjustedScore ?? a.totalScore })), quiz.attemptScoring);
     const percent = outcome && outcome.fraction !== null ? round(outcome.fraction * 100, 1) : null;
     const finished = mine.filter((a) => FINISHED.includes(a.status));
-    const missingDue = quiz.availableUntil && quiz.availableUntil <= now && isPublished(quiz, now) && !(enrollmentStatus === 'DROPPED' && droppedAt && quiz.availableUntil > droppedAt);
+    const missingDue = quiz.availableUntil && quiz.availableUntil <= now && isPublished(quiz, now) && !excusal && !(enrollmentStatus === 'DROPPED' && droppedAt && quiz.availableUntil > droppedAt);
+    // An excused student who has not taken the quiz is not missing it: they were let off.
+    const excusedMissing = Boolean(excusal) && finished.length === 0 && !mine.some((a) => a.status === 'IN_PROGRESS');
     return {
       student: {
         id: student.id,
@@ -1533,9 +1652,13 @@ async function resultRows(quiz) {
         droppedAt: droppedAt ?? null,
       },
       // TERMINATED: an attempt was ended for a rule violation and waits for the teacher's decision.
-      status: mine.some((a) => a.status === 'IN_PROGRESS') ? 'IN_PROGRESS' : mine.some((a) => a.terminatedAt) ? 'TERMINATED' : finished.length > 0 ? (finished.some((a) => a.needsManualGrading) ? 'NEEDS_GRADING' : 'GRADED') : missingDue ? 'MISSING' : 'NOT_STARTED',
+      status: mine.some((a) => a.status === 'IN_PROGRESS') ? 'IN_PROGRESS' : mine.some((a) => a.terminatedAt) ? 'TERMINATED' : finished.length > 0 ? (finished.some((a) => a.needsManualGrading) ? 'NEEDS_GRADING' : 'GRADED') : excusedMissing ? 'EXCUSED' : missingDue ? 'MISSING' : 'NOT_STARTED',
+      // The teacher's excuse for this quiz, if there is one. It applies to every attempt of the student.
+      excused: excusal ? { at: excusal.createdAt, reason: excusal.reason, by: excusal.by ? fullName(excusal.by) : null } : null,
       attempts: mine.map((a) => ({
         id: a.id, attemptNumber: a.attemptNumber, status: a.status, startedAt: a.startedAt, submittedAt: a.submittedAt, totalScore: a.totalScore, maxScore: a.maxScore, needsManualGrading: a.needsManualGrading,
+        // What lateness cost: the mark, how late, what was taken off, and the score that counts.
+        late: a.lateMark ? { mark: a.lateMark, days: a.lateDays, percent: a.lateDeductionPercent, adjustedScore: a.adjustedScore, text: latenessText(a.lateDays ?? 0), overrideAt: a.lateMarkOverrideAt, note: a.lateMarkNote } : null,
         ...(a.status === 'IN_PROGRESS' ? {
           progress: liveProgress.get(a.id) ?? { answered: 0, total: 0 },
           lastSavedAt: a.lastSavedAt,
@@ -1601,6 +1724,8 @@ quizzesRouter.get('/:quizId/results', validate({ params: quizParams }), async (r
       canBeMarked: again.filter((a) => markedAgain(a) !== null).length,
       // Students with an attempt that was ended for a rule violation and not yet decided on.
       violations: rows.filter((r) => r.attempts.some((a) => a.terminated)).length,
+      excused: rows.filter((r) => r.excused).length,
+      late: rows.filter((r) => r.attempts.some((a) => a.late && a.late.mark === 'LATE')).length,
       average: scored.length === 0 ? null : round(scored.reduce((s, r) => s + r.percent, 0) / scored.length, 1),
       highest: scored.length === 0 ? null : Math.max(...scored.map((r) => r.percent)),
       lowest: scored.length === 0 ? null : Math.min(...scored.map((r) => r.percent)),
@@ -1636,6 +1761,8 @@ attemptsRouter.put(
         where: { id: attempt.id },
         data: { ...totals, ...(totals.needsManualGrading ? {} : { status: 'GRADED', gradedById: req.user.id, gradedAt: now }) },
       });
+      // A bigger or smaller total changes what the lateness deduction comes to.
+      await settleLateWork(tx, attempt.id);
       // Overruling the automatic score of an objective question is worth a trace.
       if (!answer.needsManual && answer.autoScore !== null && answer.autoScore !== round(score, 2)) {
         await audit(req, {
@@ -1689,6 +1816,7 @@ quizzesRouter.post('/:quizId/results/recheck', validate({ params: quizParams, bo
       counts.attempts += 1;
       counts.answers += changes.length;
       if (attempt.needsManualGrading && !totals.needsManualGrading) counts.complete += 1;
+      await settleLateWork(tx, attempt.id);
     }, { timeout: 30_000 });
   }
   if (counts.answers > 0) {
@@ -1799,6 +1927,136 @@ attemptsRouter.post('/:attemptId/count-answers', validate({ params: attemptParam
   });
   ok(res, await teacherAttemptView(await prisma.quizAttempt.findUnique({ where: { id: attempt.id }, include: attemptInclude })));
 });
+
+/**
+ * Excuse a student from a quiz: ill, at a competition, kept by a family matter. An excused
+ * student may start after the quiz closed, and nothing is taken off their attempt for lateness.
+ * `reason` is kept with the excusal and shown to the teacher (never to other students).
+ *
+ *   POST /quizzes/:quizId/excusals          { studentId, reason }
+ */
+quizzesRouter.post(
+  '/:quizId/excusals',
+  validate({ params: quizParams, body: z.object({ studentId: zId, reason: z.string().trim().max(300).nullable().optional() }) }),
+  async (req, res) => {
+    const { quiz, cls } = await loadManaged(req);
+    const { studentId } = req.valid.body;
+    const reason = req.valid.body.reason ? plainText(req.valid.body.reason, 300) : null;
+    const enrolled = await prisma.enrollment.findFirst({ where: { classId: cls.id, studentId, status: { in: ['ENROLLED', 'DROPPED'] } }, select: { id: true } });
+    if (!enrolled) throw fieldErrors({ studentId: 'That student is not in this class.' });
+    const excusal = await prisma.quizExcusal.upsert({
+      where: { quizId_studentId: { quizId: quiz.id, studentId } },
+      create: { quizId: quiz.id, studentId, reason, byId: req.user.id },
+      update: { reason, byId: req.user.id },
+    });
+    // Lay the excusal on the attempts that exist already: the deductions they carry come off.
+    const attempts = await prisma.quizAttempt.findMany({ where: { quizId: quiz.id, studentId, lateMark: { not: null } }, select: { id: true } });
+    await prisma.$transaction(async (tx) => {
+      for (const { id } of attempts) {
+        await lockKey(tx, `attempt:${id}`);
+        await tx.quizAttempt.update({ where: { id }, data: { excusedAt: excusal.createdAt, excusedById: req.user.id, lateMark: 'EXCUSED', lateDeductionPercent: 0 } });
+        await settleLateWork(tx, id);
+      }
+      await syncQuizGrade(tx, quiz, studentId, req.user.id, { tolerateLock: true });
+      await audit(req, {
+        action: 'quiz.excusal.give', entityType: 'Quiz', entityId: quiz.id, classId: cls.id,
+        summary: `Excused a student from "${quiz.title}"${reason ? ` — ${reason}` : ''}`,
+        before: { lateAttempts: attempts.length }, after: { studentId, reason },
+      }, tx);
+    });
+    const student = await prisma.user.findUnique({ where: { id: studentId }, select: { firstName: true, lastName: true } });
+    await notify([studentId], {
+      type: 'quiz.excused', title: `You are excused: ${quiz.title}`,
+      body: `Your teacher excused you from this quiz${reason ? `: ${reason}` : ''}. If you take it late, no points are taken off.`,
+      link: `/classes/${cls.id}/quizzes/${quiz.id}`, classId: cls.id,
+    });
+    return created(res, { studentId, student: student ? fullName(student) : null, reason, attemptsUpdated: attempts.length });
+  },
+);
+
+/** Take the excusal back: the student is treated like everybody else again, from now on. */
+quizzesRouter.delete('/:quizId/excusals/:studentId', validate({ params: quizParams.extend({ studentId: zId }) }), async (req, res) => {
+  const { quiz, cls } = await loadManaged(req);
+  const { studentId } = req.valid.params;
+  const existing = await prisma.quizExcusal.findUnique({ where: { quizId_studentId: { quizId: quiz.id, studentId } } });
+  if (!existing) throw notFound('Excusal');
+  const attempts = await prisma.quizAttempt.findMany({ where: { quizId: quiz.id, studentId, lateMark: { not: null } }, select: { id: true } });
+  await prisma.$transaction(async (tx) => {
+    await tx.quizExcusal.delete({ where: { id: existing.id } });
+    for (const { id } of attempts) {
+      await lockKey(tx, `attempt:${id}`);
+      await tx.quizAttempt.update({ where: { id }, data: { excusedAt: null, excusedById: null, lateMark: null } });
+      // Back to the quiz's own rule: the deduction is worked out again.
+      await settleLateWork(tx, id);
+    }
+    await syncQuizGrade(tx, quiz, studentId, req.user.id, { tolerateLock: true });
+    await audit(req, {
+      action: 'quiz.excusal.remove', entityType: 'Quiz', entityId: quiz.id, classId: cls.id,
+      summary: `Took back the excusal from "${quiz.title}"`, before: { reason: existing.reason }, after: null,
+    }, tx);
+  });
+  noContent(res);
+});
+
+/**
+ * Decide what one late attempt costs, whatever the quiz's rule says. `mark`:
+ *   EXCUSED  nothing is taken off (the student was excused, late on the teacher's word)
+ *   WAIVED   nothing is taken off, for another reason
+ *   LATE     the deduction applies; `percent` gives the teacher's own percentage
+ *   null     drop the decision: the quiz's rule decides again
+ * `note` is kept with the attempt; the student is notified.
+ */
+attemptsRouter.patch(
+  '/:attemptId/late',
+  validate({ params: attemptParams, body: z.object({ mark: z.enum(['LATE', 'EXCUSED', 'WAIVED']).nullable(), percent: z.number().min(0).max(100).nullable().optional(), note: decisionNote }) }),
+  async (req, res) => {
+    const { attempt, access } = await loadAttempt(req);
+    if (!access.canManage) throw forbidden('Only the class teacher can do that.');
+    assertClassWritable(access.cls);
+    const quiz = attempt.quiz;
+    if (!quiz.availableUntil) throw conflict('This quiz has no closing time, so nothing can be late.', 'QUIZ_NOT_SCHEDULED');
+    if (!FINISHED.includes(attempt.status)) throw conflict('Only an attempt that was handed in can be decided about.', 'ATTEMPT_IN_PROGRESS');
+    const decision = lateDecision({ mark: req.valid.body.mark, percent: req.valid.body.percent ?? null, note: req.valid.body.note ?? null });
+    if (decision.errors) throw fieldErrors(decision.errors);
+    const note = req.valid.body.note ? plainText(req.valid.body.note, 500) : null;
+    const now = new Date();
+    const result = await prisma.$transaction(async (tx) => {
+      await lockKey(tx, `attempt:${attempt.id}`);
+      const current = await tx.quizAttempt.findUnique({ where: { id: attempt.id } });
+      if (!current) throw notFound('Attempt');
+      const days = daysLate(quiz.availableUntil, current.submittedAt ?? current.startedAt);
+      // The teacher's percentage of their own, when they gave one with LATE; otherwise the rule.
+      const percent = decision.mark === 'LATE' ? (decision.percent ?? lateDeductionPercent(quiz, days)) : 0;
+      await tx.quizAttempt.update({
+        where: { id: current.id },
+        data: {
+          lateMark: decision.mark, lateMarkOverrideAt: decision.mark === null ? null : now, lateMarkNote: note,
+          lateDays: decision.mark === null ? null : days,
+          lateDeductionPercent: decision.mark === null ? 0 : percent,
+          excusedAt: decision.mark === 'EXCUSED' ? current.excusedAt ?? now : current.excusedAt,
+        },
+      });
+      const settled = await settleLateWork(tx, current.id, { quiz });
+      await syncQuizGrade(tx, quiz, attempt.studentId, req.user.id, { tolerateLock: true });
+      await audit(req, {
+        action: 'quiz.attempt.late', entityType: 'QuizAttempt', entityId: current.id, classId: access.cls.id,
+        summary: `Decided the lateness of attempt ${current.attemptNumber} of ${fullName(attempt.student)} in "${quiz.title}"${note ? ` — ${note}` : ''}`,
+        before: { mark: current.lateMark, percent: current.lateDeductionPercent, score: current.adjustedScore },
+        after: { mark: decision.mark, percent, score: settled?.adjustedScore ?? null },
+      }, tx);
+      return settled;
+    });
+    if (decision.mark) {
+      const change = result?.lateDeductionPercent ? `, ${result.lateDeductionPercent}% taken off` : ', nothing taken off';
+      await notify([attempt.studentId], {
+        type: 'quiz.attempt.late', title: `Your teacher decided about your late work: ${quiz.title}`,
+        body: `${latenessText(result?.lateDays ?? 0)}: ${decision.mark === 'LATE' ? `late${change}` : 'no points taken off'}${note ? `. Note from your teacher: ${note}` : ''}.`,
+        link: `/classes/${access.cls.id}/quizzes/${quiz.id}`, classId: access.cls.id,
+      });
+    }
+    ok(res, await teacherAttemptView(await prisma.quizAttempt.findUnique({ where: { id: attempt.id }, include: attemptInclude })));
+  },
+);
 
 /** Void an attempt (for example after a power cut) so that the student can take the quiz again. */
 attemptsRouter.delete('/:attemptId', validate({ params: attemptParams, body: z.object({ reason: z.string().trim().min(5, 'Give a reason (at least 5 characters)').max(500) }) }), async (req, res) => {
