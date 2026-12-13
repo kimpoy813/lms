@@ -21,7 +21,7 @@ import { cloneFilesForParent, fileSummary, readStoredFile, syncAttachments } fro
 import { assertClassWritable, classLabel, loadClassAccess, requireClassManager, requireWritableClassManager } from '../classes/access.js';
 import { cleanupStoredFiles, matchingCategoryId, matchingLessonId, matchingModuleId, resolveTargetClasses } from '../classes/distribute.js';
 import { generateAiRubricSuggestion } from '../../services/aiRubricGrading.js';
-import { recordGrade, syncLinkedItem } from '../gradebook/service.js';
+import { assertItemOpen, recordGrade, syncLinkedItem } from '../gradebook/service.js';
 import { applyPenalty, latePenalty } from './penalty.js';
 import { rubricTotal, rubricView } from './rubrics.js';
 
@@ -861,6 +861,108 @@ assignmentsRouter.put('/:assignmentId/submissions/:studentId/grade', validate({ 
   const saved = await prisma.assignmentSubmission.findUnique({ where: { id: result.row.id }, include: { files: { where: { deletedAt: null } } } });
   ok(res, submissionView(saved, { forStudent: false }));
 });
+
+/**
+ * Take back a grade that was given to work that was never handed in.
+ *
+ * Grading a student who had submitted nothing creates a row to hold the score — that is how work
+ * handed in on paper is recorded — and that row makes them GRADED. A zero typed by mistake, or
+ * before the student has had a chance to submit, should leave them exactly as they were: missing
+ * when the deadline has passed, not submitted when it has not. So the score is cleared and the row
+ * goes back to being empty, which is what `rosterStatus` reads as nothing handed in.
+ *
+ * A row that does have something on it — text, a file, a handed-in attempt — is not this: the
+ * teacher is clearing a real grade, so the submission itself stays and only the grading is undone.
+ * That is a regrade to ungraded, and only the submission's own grading fields change.
+ */
+assignmentsRouter.delete(
+  '/:assignmentId/submissions/:studentId/grade',
+  validate({ params: idParams('assignmentId', 'studentId') }),
+  async (req, res) => {
+    const { assignment, cls } = await loadManaged(req);
+    const { studentId } = req.valid.params;
+    const enrollment = await prisma.enrollment.findUnique({ where: { classId_studentId: { classId: cls.id, studentId } }, select: { status: true } });
+    if (!enrollment || !['ENROLLED', 'DROPPED'].includes(enrollment.status)) throw notFound('Student');
+    // The grade lives in the gradebook, so a locked period blocks taking it back — with the same
+    // message as regrading, not a message about a missing score.
+    if (assignment.gradeItem) await assertItemOpen(prisma, assignment.gradeItem.id);
+
+    const result = await prisma.$transaction(async (tx) => {
+      await lockKey(tx, `submission:${assignment.id}:${studentId}`);
+      const existing = await tx.assignmentSubmission.findUnique({
+        where: { assignmentId_studentId: { assignmentId: assignment.id, studentId } },
+        include: { files: { where: { deletedAt: null }, select: { id: true } } },
+      });
+      if (!existing || existing.rawScore === null) throw conflict('This student has no grade to take back.', 'NOT_GRADED');
+
+      const hadSomething = Boolean(existing.submittedAt) || Boolean((existing.textContent ?? '').trim()) || existing.files.length > 0;
+      const now = new Date();
+      const cleared = {
+        rawScore: null, finalScore: null, penaltyPercent: 0, rubricScores: Prisma.DbNull,
+        feedback: null, gradedById: null, gradedAt: null, returnedAt: null,
+      };
+
+      if (hadSomething) {
+        // A handed-in attempt: keep it, ungrade it.
+        await tx.assignmentSubmission.update({ where: { id: existing.id }, data: { ...cleared, status: 'SUBMITTED' } });
+      } else {
+        // Nothing was ever handed in. With an extension still running the student is expected to
+        // submit, so the row stays as a plain placeholder; otherwise the row was only ever there to
+        // hold the score, so it goes, and nothing about this student remains.
+        if (existing.reopenedUntil && existing.reopenedUntil > now) {
+          await tx.assignmentSubmission.update({
+            where: { id: existing.id },
+            data: { ...cleared, status: 'DRAFT', isLate: false },
+          });
+        } else {
+          await tx.assignmentSubmission.delete({ where: { id: existing.id } });
+        }
+      }
+
+      if (assignment.gradeItem) {
+        await recordGrade(tx, {
+          gradeItemId: assignment.gradeItem.id, studentId, score: null, status: 'UNGRADED',
+          isLate: false, feedback: null, source: 'AUTO_SYNC', changedById: req.user.id, reason: 'Grade taken back: no work was handed in',
+        });
+        // recordGrade keeps the old grader on the row; on an ungraded entry that reads as if
+        // somebody had graded it. The history keeps the record of who did and what changed.
+        await tx.gradeEntry.updateMany({
+          where: { gradeItemId: assignment.gradeItem.id, studentId, status: 'UNGRADED' },
+          data: { gradedById: null, gradedAt: null },
+        });
+      }
+
+      // Removing the grade removes any "Graded" notice the student was sent about it.
+      let notifications = 0;
+      if (existing.status === 'RETURNED' || existing.returnedAt) {
+        const removed = await tx.notification.deleteMany({
+          where: { userId: studentId, type: 'assignment.returned', link: `/classes/${cls.id}/assignments/${assignment.id}` },
+        });
+        notifications = removed.count;
+      }
+
+      await audit(req, {
+        action: 'submission.ungrade',
+        entityType: 'AssignmentSubmission',
+        entityId: hadSomething ? existing.id : null,
+        classId: cls.id,
+        summary: hadSomething
+          ? `Took back the grade for "${assignment.title}" — the submission stays, ungraded`
+          : `Took back the grade for "${assignment.title}" — nothing had been handed in`,
+        before: { rawScore: existing.rawScore, finalScore: existing.finalScore, status: existing.status },
+        after: { submissionRemoved: !hadSomething && !(existing.reopenedUntil && existing.reopenedUntil > now) },
+      }, tx);
+
+      return { hadSomething, notifications };
+    });
+
+    ok(res, {
+      status: result.hadSomething ? 'SUBMITTED' : 'NOT_SUBMITTED',
+      removed: !result.hadSomething,
+      notificationsRemoved: result.notifications,
+    });
+  },
+);
 
 /** Return graded work to students (all of it, or the selected students). */
 assignmentsRouter.post('/:assignmentId/return', validate({ params: assignmentParams, body: z.object({ studentIds: z.array(zId).max(1000).optional() }) }), async (req, res) => {

@@ -260,6 +260,102 @@ describe('grading and returning', () => {
     expect(await prisma.notification.count({ where: { userId: students[0].user.id, type: 'assignment.returned' } })).toBe(2);
   });
 
+  it('takes back a grade given to work that was never handed in, leaving the student missing', async () => {
+    const { teacher, cls, students } = await classroom(2);
+    const category = await categoryId(cls.id, 'ASSIGNMENT');
+    const id = (await create(teacher, cls, { categoryId: category, dueAt: iso(60) })).body.data.id;
+    await prisma.assignment.update({ where: { id }, data: { dueAt: minutesFromNow(-60) } });
+    const rosterOf = async () => (await teacher.get(`/api/assignments/${id}/submissions`)).body.data.students;
+    const statusOf = async (s) => (await rosterOf()).find((r) => r.student.id === s.user.id).status;
+
+    // The deadline has passed and they handed nothing in.
+    expect(await statusOf(students[0])).toBe('MISSING');
+    expect(await prisma.assignmentSubmission.count({ where: { assignmentId: id, studentId: students[0].user.id } })).toBe(0);
+
+    // A zero recorded before they had a chance to submit.
+    const graded = await grade(teacher, id, students[0], { score: 0, return: true });
+    expect(graded.status).toBe(200);
+    expect(await statusOf(students[0])).toBe('RETURNED');
+    const entry = async () => (await teacher.get(`/api/classes/${cls.id}/gradebook`)).body.data.students.find((r) => r.id === students[0].user.id).entries;
+    let book = await entry();
+    expect(Object.values(book)).toEqual([expect.objectContaining({ score: 0, status: 'GRADED' })]);
+
+    const cleared = await teacher.delete(`/api/assignments/${id}/submissions/${students[0].user.id}/grade`);
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.data).toMatchObject({ status: 'NOT_SUBMITTED', removed: true });
+    // Back to missing and ungraded — the row that only ever held the score is gone.
+    expect(await statusOf(students[0])).toBe('MISSING');
+    expect(await prisma.assignmentSubmission.count({ where: { assignmentId: id, studentId: students[0].user.id } })).toBe(0);
+    book = await entry();
+    // The gradebook reads MISSING, derived from the deadline — exactly as it would for a student
+    // who had never been graded at all.
+    expect(Object.values(book)).toEqual([expect.objectContaining({ score: null, status: 'MISSING', derived: true })]);
+    // The ungraded gradebook row no longer claims anybody graded it.
+    expect(await prisma.gradeEntry.findFirst({ where: { studentId: students[0].user.id, gradeItem: { classId: cls.id } }, select: { gradedById: true, gradedAt: true } })).toEqual({ gradedById: null, gradedAt: null });
+    // The student is told nothing, because the notice about the grade went with it.
+    expect(await prisma.notification.count({ where: { userId: students[0].user.id, type: 'assignment.returned' } })).toBe(0);
+    // Both the grade and its removal are in the history and the audit trail.
+    const actions = (await prisma.auditLog.findMany({ where: { classId: cls.id }, select: { action: true } })).map((a) => a.action);
+    expect(actions).toContain('submission.ungrade');
+    const history = await prisma.gradeHistory.findMany({ where: { gradeEntry: { studentId: students[0].user.id, gradeItem: { classId: cls.id } } }, orderBy: { createdAt: 'asc' }, select: { newStatus: true, newScore: true, reason: true } });
+    expect(history.at(-1)).toMatchObject({ newStatus: 'UNGRADED', newScore: null, reason: expect.stringContaining('taken back') });
+    // Nothing to take back now.
+    expect((await teacher.delete(`/api/assignments/${id}/submissions/${students[0].user.id}/grade`)).body.error.code).toBe('NOT_GRADED');
+  });
+
+  it('takes back a grade on handed-in work without losing the submission', async () => {
+    const { teacher, cls, students } = await classroom(1);
+    const category = await categoryId(cls.id, 'ASSIGNMENT');
+    const id = (await create(teacher, cls, { categoryId: category, dueAt: iso(60) })).body.data.id;
+    await submit(students[0], id, { textContent: '<p>The work I actually did.</p>' });
+    await grade(teacher, id, students[0], { score: 30, return: true });
+    expect(await prisma.notification.count({ where: { userId: students[0].user.id, type: 'assignment.returned' } })).toBe(1);
+
+    const cleared = await teacher.delete(`/api/assignments/${id}/submissions/${students[0].user.id}/grade`);
+    expect(cleared.body.data).toMatchObject({ status: 'SUBMITTED', removed: false });
+    // The work survives, the grade does not, and the student can see it is ungraded again.
+    const mine = (await students[0].get(`/api/assignments/${id}`)).body.data;
+    expect(mine).toMatchObject({ myStatus: 'SUBMITTED', submission: { textContent: '<p>The work I actually did.</p>', finalScore: null, feedback: null, rawScore: null } });
+    expect((await teacher.get(`/api/assignments/${id}/submissions/${students[0].user.id}`)).body.data.status).toBe('SUBMITTED');
+    expect(await prisma.notification.count({ where: { userId: students[0].user.id, type: 'assignment.returned' } })).toBe(0);
+  });
+
+  it('leaves a reopened student able to submit after a grade is taken back', async () => {
+    const { teacher, cls, students } = await classroom(1);
+    const id = (await create(teacher, cls, { dueAt: iso(60) })).body.data.id;
+    await prisma.assignment.update({ where: { id }, data: { dueAt: minutesFromNow(-60) } });
+    const until = minutesFromNow(60 * 24);
+    await teacher.post(`/api/assignments/${id}/submissions/${students[0].user.id}/reopen`, { until: until.toISOString() });
+    await grade(teacher, id, students[0], { score: 0 });
+    expect((await teacher.get(`/api/assignments/${id}/submissions/${students[0].user.id}`)).body.data.status).toBe('GRADED');
+
+    // The deadline has passed, so the roster still calls them missing — but the extension is still
+    // running, so the row holding it must survive, and they must still be able to hand work in.
+    expect((await teacher.delete(`/api/assignments/${id}/submissions/${students[0].user.id}/grade`)).status).toBe(200);
+    expect((await teacher.get(`/api/assignments/${id}/submissions/${students[0].user.id}`)).body.data.status).toBe('MISSING');
+    expect(await prisma.assignmentSubmission.count({ where: { assignmentId: id, studentId: students[0].user.id, reopenedUntil: { not: null }, rawScore: null } })).toBe(1);
+    expect((await students[0].get(`/api/assignments/${id}`)).body.data.window).toMatchObject({ open: true, extended: true });
+    expect((await submit(students[0], id)).status).toBe(200);
+  });
+
+  it('refuses to take back a grade the teacher does not own, or in a locked period', async () => {
+    const { teacher, cls, students } = await classroom(1);
+    const other = await actor('TEACHER');
+    // In the gradebook, so a locked period has a column to protect.
+    const category = await categoryId(cls.id, 'ASSIGNMENT');
+    const id = (await create(teacher, cls, { categoryId: category })).body.data.id;
+    await grade(teacher, id, students[0], { score: 10 });
+    // A teacher cannot see another's class at all, so they get 404, not 403.
+    expect((await other.delete(`/api/assignments/${id}/submissions/${students[0].user.id}/grade`)).status).toBe(404);
+    // A student cannot clear their own grade.
+    expect((await students[0].delete(`/api/assignments/${id}/submissions/${students[0].user.id}/grade`)).status).toBe(403);
+
+    const periodId = (await teacher.get(`/api/classes/${cls.id}/gradebook`)).body.data.structure.periods[0].id;
+    await teacher.post(`/api/classes/${cls.id}/gradebook/periods/${periodId}/lock`, {});
+    const locked = await teacher.delete(`/api/assignments/${id}/submissions/${students[0].user.id}/grade`);
+    expect([locked.status, locked.body]).toEqual([409, expect.objectContaining({ error: expect.objectContaining({ code: 'PERIOD_LOCKED' }) })]);
+  });
+
   it('sends scores to the gradebook and removes the column with the assignment', async () => {
     const { teacher, cls, students } = await classroom(2);
     const category = await categoryId(cls.id, 'ASSIGNMENT');
