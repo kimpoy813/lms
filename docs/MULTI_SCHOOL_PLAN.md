@@ -12,11 +12,15 @@ Philippine schools, colleges, and review centers — supporting:
 
 > **Current status:** **Phase 1 is built; billing is still a blueprint.** Schools, campuses,
 > per-school isolation of the catalogue and classes, the school switcher, the spreadsheet catalogue
-> template and the platform administrator account are live — with **no** `SUPER_ADMIN` role, plan
+> template and platform administrator accounts are live — with **no** `SUPER_ADMIN` role, plan
 > tiers or PayMongo billing, which remain below as the plan for Phase 2. A platform administrator is
 > an ordinary `ADMIN` whose account belongs to no school (`schoolId: null`); a school administrator
-> owns one school. The demo seed creates both: ISPSC (with its seven campuses) and a DEPED high
-> school, plus `platform@discenda.demo`. What follows is the original blueprint, kept for Phase 2.
+> owns one school. The demo seed creates **one school only** — ISPSC, with its seven campuses — while
+> ISPSC is being polished. The machinery for more schools stays in the code: Admin → Schools creates
+> and edits them, but only for a platform administrator, and nothing in the app grants that (the
+> seed no longer ships such an account). Until Phase 2 gives `SUPER_ADMIN` a home, a demo database
+> gets one by setting an administrator's `schoolId` to null. What follows is the original blueprint,
+> kept for Phase 2.
 
 ---
 

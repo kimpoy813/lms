@@ -24,6 +24,14 @@ beforeAll(async () => {
   await prepare();
 });
 
+/** Two campuses of the test school, to file the same code under each. */
+async function campusPair() {
+  const school = await testSchool();
+  const north = await prisma.campus.create({ data: { schoolId: school.id, code: uid('NORTH').toUpperCase(), name: `North ${uid()}` } });
+  const south = await prisma.campus.create({ data: { schoolId: school.id, code: uid('SOUTH').toUpperCase(), name: `South ${uid()}` } });
+  return { school, north, south };
+}
+
 /** A second school of its own, with an administrator who belongs to it. */
 async function otherSchool(name = `DepEd ${uid()}`) {
   const school = await prisma.school.create({
@@ -94,6 +102,79 @@ describe('campuses inside a school', () => {
     const res = await teacher.post('/api/classes', { courseId: course.id, semesterId: semester.id, sectionId: section.id, campusId: campus.id });
     expect(res.status).toBe(201);
     expect(res.body.data.schoolId).toBe(school.id);
+  });
+});
+
+describe('codes per campus', () => {
+  it('lets two campuses of one school have the same department code', async () => {
+    const admin = await actor('ADMIN');
+    const { north, south } = await campusPair();
+    const code = uid('CCS').toUpperCase().slice(0, 12);
+
+    const one = await admin.post('/api/catalog/departments', { code, name: 'Computer Studies (north)', campusId: north.id });
+    expect(one.status).toBe(201);
+    expect(one.body.data.campus.id).toBe(north.id);
+
+    const two = await admin.post('/api/catalog/departments', { code, name: 'Computer Studies (south)', campusId: south.id });
+    expect(two.status).toBe(201);
+    expect(two.body.data.campus.id).toBe(south.id);
+    expect(two.body.data.id).not.toBe(one.body.data.id);
+
+    // The same code in the same campus is still refused, and says where it is used.
+    const again = await admin.post('/api/catalog/departments', { code, name: 'Duplicate', campusId: north.id });
+    expect(again.status).toBe(422);
+    expect(again.body.error.details.fields.code).toContain(north.name);
+  });
+
+  it('lets two campuses offer the same programme and course, but not twice in one campus', async () => {
+    const admin = await actor('ADMIN');
+    const { north, south } = await campusPair();
+    const deptCode = uid('D').toUpperCase().slice(0, 8);
+    const northDept = (await admin.post('/api/catalog/departments', { code: deptCode, name: 'North dept', campusId: north.id })).body.data;
+    const southDept = (await admin.post('/api/catalog/departments', { code: deptCode, name: 'South dept', campusId: south.id })).body.data;
+
+    const programCode = uid('BS').toUpperCase().slice(0, 10);
+    const northProgram = await admin.post('/api/catalog/programs', { code: programCode, name: 'Programme north', departmentId: northDept.id });
+    expect(northProgram.status).toBe(201);
+    // No campus named: it takes the department's.
+    expect(northProgram.body.data.campus.id).toBe(north.id);
+    const southProgram = await admin.post('/api/catalog/programs', { code: programCode, name: 'Programme south', departmentId: southDept.id });
+    expect(southProgram.status).toBe(201);
+    expect(southProgram.body.data.campus.id).toBe(south.id);
+    expect((await admin.post('/api/catalog/programs', { code: programCode, name: 'Duplicate', departmentId: northDept.id })).status).toBe(422);
+
+    const courseCode = uid('CS').toUpperCase().slice(0, 10);
+    expect((await admin.post('/api/catalog/courses', { code: courseCode, title: 'Course north', departmentId: northDept.id })).status).toBe(201);
+    const southCourse = await admin.post('/api/catalog/courses', { code: courseCode, title: 'Course south', departmentId: southDept.id });
+    expect(southCourse.status).toBe(201);
+    expect(southCourse.body.data.campus.id).toBe(south.id);
+    expect((await admin.post('/api/catalog/courses', { code: courseCode, title: 'Duplicate', departmentId: northDept.id })).status).toBe(422);
+
+    // A course may name its campus directly, even with no department.
+    const free = await admin.post('/api/catalog/courses', { code: uid('F').toUpperCase().slice(0, 8), title: 'Campus-only course', campusId: south.id });
+    expect(free.status).toBe(201);
+    expect(free.body.data.campus.id).toBe(south.id);
+  });
+
+  it('keeps a section name to one campus, and files a new class under the right one', async () => {
+    const admin = await actor('ADMIN');
+    const { north, south } = await campusPair();
+    const name = uid('BSIT 1A').slice(0, 20);
+
+    expect((await admin.post('/api/catalog/sections', { name, campusId: north.id })).status).toBe(201);
+    const southSection = await admin.post('/api/catalog/sections', { name, campusId: south.id });
+    expect(southSection.status).toBe(201);
+    const again = await admin.post('/api/catalog/sections', { name, campusId: north.id });
+    expect(again.status).toBe(422);
+    expect(again.body.error.details.fields.name).toContain(north.name);
+
+    // Two sections of the same name now exist; a class that names a campus must get that campus's.
+    const semester = await createSemester();
+    const course = await prisma.course.create({ data: { schoolId: (await testSchool()).id, code: uid('CR').toUpperCase().slice(0, 8), title: 'Section campus check', units: 3 } });
+    const teacher = await actor('TEACHER');
+    const wrong = await teacher.post('/api/classes', { courseId: course.id, semesterId: semester.id, sectionId: southSection.body.data.id, campusId: north.id });
+    expect(wrong.status).toBe(422);
+    expect(wrong.body.error.details.fields.sectionId).toMatch(/another campus/i);
   });
 });
 
@@ -328,6 +409,45 @@ describe('the catalogue template', () => {
       })),
     ).toString('base64');
   }
+
+  it('imports the same programme and course code at two campuses, and updates them on the next upload', async () => {
+    const admin = await actor('ADMIN');
+    const { north, south } = await campusPair();
+    const deptCode = uid('IMP').toUpperCase().slice(0, 10);
+    await admin.post('/api/catalog/departments', { code: deptCode, name: 'Imported dept', campusId: north.id });
+    await admin.post('/api/catalog/departments', { code: deptCode, name: 'Imported dept', campusId: south.id });
+
+    const programCode = uid('PRG').toUpperCase().slice(0, 10);
+    const courseCode = uid('CRS').toUpperCase().slice(0, 10);
+    const csv = [
+      '# Sheet: Programs',
+      'Code,Name,Department (code),Campus (code),Years',
+      `${programCode},Programme ${programCode},${deptCode},${north.code},4`,
+      `${programCode},Programme ${programCode},${deptCode},${south.code},4`,
+      '# Sheet: Courses',
+      'Code,Title,Units,Department (code),Campus (code)',
+      `${courseCode},Course ${courseCode},3,${deptCode},${north.code}`,
+      `${courseCode},Course ${courseCode},3,${deptCode},${south.code}`,
+    ].join('\n');
+
+    const first = await admin.post('/api/catalog/template/import', { csv, dryRun: false });
+    expect(first.status).toBe(200);
+    expect(first.body.data.problems).toEqual([]);
+    expect(first.body.data.counts.create).toBe(4);
+    // One record per campus, not one per code.
+    const programs = await prisma.academicProgram.findMany({ where: { code: programCode }, orderBy: { campusId: 'asc' } });
+    expect(programs).toHaveLength(2);
+    expect(new Set(programs.map((p) => p.campusId))).toEqual(new Set([north.id, south.id]));
+    expect(await prisma.course.count({ where: { code: courseCode } })).toBe(2);
+
+    // Uploading the same file again updates the records it made rather than duplicating them.
+    const second = await admin.post('/api/catalog/template/import', { csv, dryRun: false });
+    expect(second.status).toBe(200);
+    expect(second.body.data.counts.create).toBe(0);
+    expect(second.body.data.counts.update).toBe(4);
+    expect(await prisma.academicProgram.count({ where: { code: programCode } })).toBe(2);
+    expect(await prisma.course.count({ where: { code: courseCode } })).toBe(2);
+  });
 
   it('downloads a workbook with a sheet per kind of record, filled with the school', async () => {
     const admin = await actor('ADMIN');

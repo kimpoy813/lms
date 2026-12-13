@@ -322,6 +322,8 @@ Open **Coding practice** to browse problems and select one. Read the problem sta
 
 ## 4.1 Set up a class and roster
 
+On **Classes** you can arrange your own class cards: drag a card by its handle, or use the up/down buttons on it, to put the classes you are teaching today at the front. The arrangement is yours alone and is kept in this browser — students and administrators see their own order, and **Reset order** returns you to the default (by school year, then course code). Only the **Active** list can be arranged; while you are searching, the matches stay in their usual order.
+
 Open **Classes** and choose a class you teach. Review its overview and **Settings** first:
 
 - Confirm the class details, schedule, room, syllabus and learning outcomes.
@@ -643,6 +645,8 @@ Assign the least privilege needed. Teacher roles can manage classes they own; ad
 ## 5.3 Academic catalogue, classes and enrollment
 
 - **Academic catalogue** manages the institution's terms, departments, programmes, courses and sections used to organize classes.
+
+  A department, programme or course **code is unique inside a campus**, not across the whole school. That is deliberate: a college with several campuses commonly offers BSIT — or records CCS as its college — at two of them, and the two are separate records the registrar edits independently. Enter the code again and choose the other campus; within one campus the code is still refused, and the message names the campus that already uses it. A programme or course left without a campus takes its department's campus. A **section** name works the same way, so every campus may have its own BSIT 1A. The spreadsheet template follows the same rule and has a Campus (code) column for these sheets.
 - **Classes** lets administrators review or manage classes beyond their own teaching assignment, including status and term context.
 - **Enrolment** provides institution-level tools to add or move students and manage enrollment records. Confirm the target class and student before bulk actions.
 - Class codes and teacher approval can be controlled by the class settings. Direct enrollment is available to authorized staff.

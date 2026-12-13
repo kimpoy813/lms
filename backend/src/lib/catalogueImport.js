@@ -218,14 +218,46 @@ export async function applyCatalogueImport({ schoolId, parsed, dryRun = true, re
     prisma.course.findMany({ where: { schoolId: school.id } }),
     prisma.gradingScale.findMany({ where: { schoolId: school.id }, include: { entries: true } }),
   ]);
-  const byCode = (list) => new Map(list.map((r) => [r.code.toUpperCase(), r]));
-  const campusByCode = byCode(campuses);
+  // Codes are unique inside a campus, so the same code may appear once per campus — keys carry
+  // both. A row that names no campus is keyed under '' and matched only against campus-less rows.
+  const key = (campusId, code) => `${campusId ?? ''}|${code.toUpperCase()}`;
+  const byCode = (list) => new Map(list.map((r) => [key(r.campusId, r.code), r]));
+  const campusByCode = new Map(campuses.map((c) => [c.code.toUpperCase(), c]));
+  const campusCodeById = new Map(campuses.map((c) => [c.id, c.code.toUpperCase()]));
   const deptByCode = byCode(departments);
   const programByCode = byCode(programs);
   const courseByCode = byCode(courses);
+  const campusIdFor = (campusCode) => (campusCode ? campusByCode.get(campusCode.toUpperCase())?.id ?? null : null);
+  /**
+   * The department a row names, matched by code and — when the row names a campus — by that
+   * campus too. Without a campus, a single department with that code is enough; two of them is
+   * ambiguous and the row is reported rather than guessed at.
+   */
+  const findDepartment = (deptCode, wantedCampusCode) => {
+    if (!deptCode) return null;
+    // A department already in the school carries its campus id, one planned from this file carries
+    // its campus code; both are read as a code so the two can be compared with the row's.
+    const campusCodeOf = (d) => (d.data ? d.data.campusCode ?? '' : campusCodeById.get(d.campusId) ?? '');
+    const codeOfRow = (d) => (d.data ? d.data.code : d.code);
+    const matches = (d) => codeOfRow(d) === deptCode && (!wantedCampusCode || campusCodeOf(d) === wantedCampusCode);
+    const hits = [...departments.filter(matches), ...plan.departments.filter(matches)];
+    return hits.length === 1 ? { ...hits[0], campusCode: campusCodeOf(hits[0]) || null } : null;
+  };
+  /**
+   * The programme a row names, matched by code and — when the row names a campus — by its campus.
+   * Without a campus, a single programme with that code is enough.
+   */
+  const findProgram = (programCode, wantedCampusCode) => {
+    if (!programCode) return null;
+    const campusCodeOf = (p) => (p.data ? p.data.campusCode ?? '' : campusCodeById.get(p.campusId) ?? '');
+    const codeOfRow = (p) => (p.data ? p.data.code : p.code);
+    const matches = (p) => codeOfRow(p) === programCode && (!wantedCampusCode || campusCodeOf(p) === wantedCampusCode);
+    const hits = [...programs.filter(matches), ...plan.programs.filter(matches)];
+    return hits.length === 1 ? { ...hits[0], campusCode: campusCodeOf(hits[0]) || null } : null;
+  };
   const yearByName = new Map(years.map((y) => [y.name.toLowerCase(), y]));
   const semesterByName = new Map(semesters.map((s) => [`${s.academicYearId}|${s.name.toLowerCase()}`, s]));
-  const sectionByName = new Map(sections.map((s) => [s.name.toLowerCase(), s]));
+  const sectionByName = new Map(sections.map((s) => [key(s.campusId, s.name), s]));
   const scaleByName = new Map(scales.map((s) => [s.name.toLowerCase(), s]));
 
   // Planned changes are collected, then written in one transaction (or only reported).
@@ -263,15 +295,17 @@ export async function applyCatalogueImport({ schoolId, parsed, dryRun = true, re
       continue;
     }
     // A campus named in this same file counts: it is created just before the department.
-    const campus = row.values.campusCode
-      ? campusByCode.get(codeOf(row.values.campusCode)) ?? plan.campuses.find((c) => c.data.code === codeOf(row.values.campusCode))
+    const wantedCampusCode = row.values.campusCode ? codeOf(row.values.campusCode) : '';
+    const campus = wantedCampusCode
+      ? campusByCode.get(wantedCampusCode) ?? plan.campuses.find((c) => c.data.code === wantedCampusCode)
       : null;
-    if (row.values.campusCode && !campus) {
+    if (wantedCampusCode && !campus) {
       report('departments', row, 'skip', code, `The campus "${row.values.campusCode}" is not in the file or in this school.`);
       continue;
     }
-    const existing = deptByCode.get(code);
-    plan.departments.push({ existing, data: { code, name, campusCode: campus ? codeOf(row.values.campusCode) : null, description: row.values.description ? text(row.values.description, 1000) : existing?.description ?? null } });
+    // Two campuses may both file a "CCS": the row matches the one at the campus it names.
+    const existing = deptByCode.get(key(campus?.id ?? null, code)) ?? null;
+    plan.departments.push({ existing, data: { code, name, campusCode: campus ? wantedCampusCode : null, description: row.values.description ? text(row.values.description, 1000) : existing?.description ?? null } });
     report('departments', row, existing ? 'update' : 'create', `${code} — ${name}`);
   }
 
@@ -284,9 +318,10 @@ export async function applyCatalogueImport({ schoolId, parsed, dryRun = true, re
       continue;
     }
     const deptCode = codeOf(row.values.departmentCode);
-    const department = deptByCode.get(deptCode) ?? plan.departments.find((d) => d.data.code === deptCode);
+    const wantedDeptCampus = row.values.campusCode ? codeOf(row.values.campusCode) : '';
+    const department = findDepartment(deptCode, wantedDeptCampus);
     if (!deptCode || !department) {
-      report('programs', row, 'skip', code, `The department "${row.values.departmentCode ?? ''}" is not in the file or in this school.`);
+      report('programs', row, 'skip', code, `The department "${row.values.departmentCode ?? ''}" is not in the file or in this school${wantedDeptCampus ? ` at campus "${row.values.campusCode}"` : ''}.`);
       continue;
     }
     const duration = row.values.durationYears === undefined ? undefined : Number(row.values.durationYears);
@@ -294,8 +329,11 @@ export async function applyCatalogueImport({ schoolId, parsed, dryRun = true, re
       report('programs', row, 'skip', code, 'The number of years must be a whole number from 1 to 10.');
       continue;
     }
-    const existing = programByCode.get(code);
-    plan.programs.push({ existing, data: { code, name, departmentCode: deptCode, durationYears: duration ?? existing?.durationYears ?? null, description: row.values.description ? text(row.values.description, 1000) : existing?.description ?? null } });
+    // The campus is the department's: the same programme may be listed under CCS at MAIN and
+    // under CCS at SM, and each row updates its own record.
+    const campusCode = department.campusCode;
+    const existing = programByCode.get(key(campusIdFor(campusCode), code)) ?? null;
+    plan.programs.push({ existing, data: { code, name, departmentCode: deptCode, campusCode, durationYears: duration ?? existing?.durationYears ?? null, description: row.values.description ? text(row.values.description, 1000) : existing?.description ?? null } });
     report('programs', row, existing ? 'update' : 'create', `${code} — ${name}`);
   }
 
@@ -349,16 +387,17 @@ export async function applyCatalogueImport({ schoolId, parsed, dryRun = true, re
       report('sections', row, 'skip', '—', 'A section needs a name.');
       continue;
     }
-    const programCode = row.values.programCode ? codeOf(row.values.programCode) : '';
-    const program = programCode ? programByCode.get(programCode) ?? plan.programs.find((p) => p.data.code === programCode) : null;
-    if (programCode && !program) {
-      report('sections', row, 'skip', name, `The programme "${row.values.programCode}" is not in the file or in this school.`);
-      continue;
-    }
     const campusCode = row.values.campusCode ? codeOf(row.values.campusCode) : '';
     const campus = campusCode ? campusByCode.get(campusCode) ?? plan.campuses.find((c) => c.data.code === campusCode) : null;
     if (campusCode && !campus) {
       report('sections', row, 'skip', name, `The campus "${row.values.campusCode}" is not in the file or in this school.`);
+      continue;
+    }
+    // A programme is found by code and by campus, since the same code may exist at several.
+    const programCode = row.values.programCode ? codeOf(row.values.programCode) : '';
+    const program = findProgram(programCode, campusCode);
+    if (programCode && !program) {
+      report('sections', row, 'skip', name, `The programme "${row.values.programCode}" is not in the file or in this school${campusCode ? ` at campus "${row.values.campusCode}"` : ''}.`);
       continue;
     }
     const yearLevel = row.values.yearLevel === undefined ? undefined : Number(row.values.yearLevel);
@@ -366,8 +405,10 @@ export async function applyCatalogueImport({ schoolId, parsed, dryRun = true, re
       report('sections', row, 'skip', name, 'The year level must be a whole number from 1 to 12.');
       continue;
     }
-    const existing = sectionByName.get(name.toLowerCase());
-    plan.sections.push({ existing, data: { name, programCode: programCode || null, campusCode: campusCode || null, yearLevel: yearLevel ?? existing?.yearLevel ?? null } });
+    // A section meets where it says; without a campus, where its programme is offered.
+    const sectionCampusCode = campusCode || program?.campusCode || null;
+    const existing = sectionByName.get(key(campusIdFor(sectionCampusCode), name)) ?? null;
+    plan.sections.push({ existing, data: { name, programCode: programCode || null, campusCode: sectionCampusCode, yearLevel: yearLevel ?? existing?.yearLevel ?? null } });
     report('sections', row, existing ? 'update' : 'create', name);
   }
 
@@ -385,13 +426,16 @@ export async function applyCatalogueImport({ schoolId, parsed, dryRun = true, re
       continue;
     }
     const deptCode = row.values.departmentCode ? codeOf(row.values.departmentCode) : '';
-    const department = deptCode ? deptByCode.get(deptCode) ?? plan.departments.find((d) => d.data.code === deptCode) : null;
+    const wantedDeptCampus = row.values.campusCode ? codeOf(row.values.campusCode) : '';
+    const department = deptCode ? findDepartment(deptCode, wantedDeptCampus) : null;
     if (deptCode && !department) {
-      report('courses', row, 'skip', code, `The department "${row.values.departmentCode}" is not in the file or in this school.`);
+      report('courses', row, 'skip', code, `The department "${row.values.departmentCode}" is not in the file or in this school${wantedDeptCampus ? ` at campus "${row.values.campusCode}"` : ''}.`);
       continue;
     }
-    const existing = courseByCode.get(code);
-    plan.courses.push({ existing, data: { code, title, units: units ?? existing?.units ?? 3, departmentCode: deptCode || null, description: row.values.description ? text(row.values.description, 2000) : existing?.description ?? null } });
+    // The campus is the one named, or the department's; the code is unique inside it.
+    const campusCode = wantedDeptCampus || department?.campusCode || null;
+    const existing = courseByCode.get(key(campusIdFor(campusCode), code)) ?? null;
+    plan.courses.push({ existing, data: { code, title, units: units ?? existing?.units ?? 3, departmentCode: deptCode || null, campusCode, description: row.values.description ? text(row.values.description, 2000) : existing?.description ?? null } });
     report('courses', row, existing ? 'update' : 'create', `${code} — ${title}`);
   }
 
@@ -457,7 +501,7 @@ export async function applyCatalogueImport({ schoolId, parsed, dryRun = true, re
     const yearId = new Map();
     for (const c of campuses) campusId.set(c.code.toUpperCase(), c.id);
     for (const d of departments) deptId.set(d.code.toUpperCase(), d.id);
-    for (const p of programs) programId.set(p.code.toUpperCase(), p.id);
+    for (const p of programs) programId.set(key(p.campusId, p.code), p.id);
     for (const y of years) yearId.set(y.name.toLowerCase(), y.id);
 
     for (const item of plan.campuses) {
@@ -474,11 +518,15 @@ export async function applyCatalogueImport({ schoolId, parsed, dryRun = true, re
       deptId.set(item.data.code, row.id);
     }
     for (const item of plan.programs) {
-      const data = { code: item.data.code, name: item.data.name, departmentId: deptId.get(item.data.departmentCode), durationYears: item.data.durationYears, description: item.data.description };
+      const data = {
+        code: item.data.code, name: item.data.name, departmentId: deptId.get(item.data.departmentCode),
+        campusId: item.data.campusCode ? campusId.get(item.data.campusCode) ?? null : null,
+        durationYears: item.data.durationYears, description: item.data.description,
+      };
       const row = item.existing
         ? await tx.academicProgram.update({ where: { id: item.existing.id }, data })
         : await tx.academicProgram.create({ data: { ...data, schoolId: school.id } });
-      programId.set(item.data.code, row.id);
+      programId.set(key(row.campusId, item.data.code), row.id);
     }
     for (const item of plan.years) {
       const data = { name: item.data.name, startDate: new Date(`${item.data.startDate}T00:00:00.000Z`), endDate: new Date(`${item.data.endDate}T00:00:00.000Z`) };
@@ -501,12 +549,17 @@ export async function applyCatalogueImport({ schoolId, parsed, dryRun = true, re
       }
     }
     // Section → programme → department, whichever of those the file has just created.
+    // A programme code may belong to more than one campus, so a section's programme is looked up by
+    // both its code and its campus (the section's own campus, or the programme's when it names none).
     const newProgramDepartment = new Map(plan.programs.map((p) => [p.data.code, p.data.departmentCode]));
+    const programCampus = new Map(plan.programs.map((p) => [p.data.code, p.data.campusCode]));
     for (const item of plan.sections) {
       const departmentCode = item.data.programCode ? newProgramDepartment.get(item.data.programCode) : null;
       const data = {
         name: item.data.name,
-        programId: item.data.programCode ? programId.get(item.data.programCode) ?? null : null,
+        programId: item.data.programCode
+          ? programId.get(key(campusId.get(item.data.campusCode ?? programCampus.get(item.data.programCode) ?? '') ?? null, item.data.programCode)) ?? null
+          : null,
         campusId: item.data.campusCode ? campusId.get(item.data.campusCode) ?? null : null,
         departmentId: departmentCode ? deptId.get(departmentCode) ?? null : null,
         yearLevel: item.data.yearLevel,
@@ -515,7 +568,12 @@ export async function applyCatalogueImport({ schoolId, parsed, dryRun = true, re
       else await tx.section.create({ data: { ...data, schoolId: school.id } });
     }
     for (const item of plan.courses) {
-      const data = { code: item.data.code, title: item.data.title, units: item.data.units, departmentId: item.data.departmentCode ? deptId.get(item.data.departmentCode) ?? null : null, description: item.data.description };
+      const data = {
+        code: item.data.code, title: item.data.title, units: item.data.units,
+        departmentId: item.data.departmentCode ? deptId.get(item.data.departmentCode) ?? null : null,
+        campusId: item.data.campusCode ? campusId.get(item.data.campusCode) ?? null : null,
+        description: item.data.description,
+      };
       if (item.existing) await tx.course.update({ where: { id: item.existing.id }, data });
       else await tx.course.create({ data: { ...data, schoolId: school.id } });
     }

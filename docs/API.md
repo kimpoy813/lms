@@ -65,9 +65,9 @@ In the tables, `name?` marks an optional field and `= value` a default.
 | POST | `/api/catalog/departments` | admin |  | `schoolId?`: string<br>`code`: string<br>`name`: string<br>`description?`: string \| null<br>`isActive?`: boolean<br>`campusId?`: string \| null |
 | PATCH | `/api/catalog/departments/:id` | admin |  | `schoolId?`: string<br>`code?`: string<br>`name?`: string<br>`description?`: string \| null<br>`isActive?`: boolean<br>`campusId?`: string \| null |
 | DELETE | `/api/catalog/departments/:id` | admin |  |  |
-| GET | `/api/catalog/programs` | admin, teacher | `search?`: string<br>`active?`: "true" \| "false"<br>`page?`: integer = 1<br>`pageSize?`: integer = 200 |  |
-| POST | `/api/catalog/programs` | admin |  | `schoolId?`: string<br>`code`: string<br>`name`: string<br>`departmentId`: string<br>`description?`: string \| null<br>`durationYears?`: integer \| null<br>`isActive?`: boolean |
-| PATCH | `/api/catalog/programs/:id` | admin |  | `schoolId?`: string<br>`code?`: string<br>`name?`: string<br>`departmentId?`: string<br>`description?`: string \| null<br>`durationYears?`: integer \| null<br>`isActive?`: boolean |
+| GET | `/api/catalog/programs` | admin, teacher | `search?`: string<br>`active?`: "true" \| "false"<br>`page?`: integer = 1<br>`pageSize?`: integer = 200<br>`campusId?`: string |  |
+| POST | `/api/catalog/programs` | admin |  | `schoolId?`: string<br>`code`: string<br>`name`: string<br>`departmentId`: string<br>`description?`: string \| null<br>`campusId?`: string \| null<br>`durationYears?`: integer \| null<br>`isActive?`: boolean |
+| PATCH | `/api/catalog/programs/:id` | admin |  | `schoolId?`: string<br>`code?`: string<br>`name?`: string<br>`departmentId?`: string<br>`description?`: string \| null<br>`campusId?`: string \| null<br>`durationYears?`: integer \| null<br>`isActive?`: boolean |
 | DELETE | `/api/catalog/programs/:id` | admin |  |  |
 | GET | `/api/catalog/academic-years` | admin, teacher | `search?`: string<br>`active?`: "true" \| "false"<br>`page?`: integer = 1<br>`pageSize?`: integer = 200 |  |
 | POST | `/api/catalog/academic-years` | admin |  | `name`: string<br>`startDate`: string<br>`endDate`: string<br>`isCurrent?`: boolean |
@@ -77,9 +77,9 @@ In the tables, `name?` marks an optional field and `= value` a default.
 | POST | `/api/catalog/semesters` | admin |  | `academicYearId`: string<br>`name`: string<br>`startDate`: string<br>`endDate`: string<br>`isCurrent?`: boolean |
 | PATCH | `/api/catalog/semesters/:id` | admin |  | `academicYearId?`: string<br>`name?`: string<br>`startDate?`: string<br>`endDate?`: string<br>`isCurrent?`: boolean |
 | DELETE | `/api/catalog/semesters/:id` | admin |  |  |
-| GET | `/api/catalog/courses` | admin, teacher | `search?`: string<br>`active?`: "true" \| "false"<br>`page?`: integer = 1<br>`pageSize?`: integer = 200<br>`departmentId?`: string |  |
-| POST | `/api/catalog/courses` | admin |  | `schoolId?`: string<br>`code`: string<br>`title`: string<br>`description?`: string \| null<br>`units?`: number<br>`departmentId?`: string \| null<br>`isActive?`: boolean |
-| PATCH | `/api/catalog/courses/:id` | admin |  | `schoolId?`: string<br>`code?`: string<br>`title?`: string<br>`description?`: string \| null<br>`units?`: number<br>`departmentId?`: string \| null<br>`isActive?`: boolean |
+| GET | `/api/catalog/courses` | admin, teacher | `search?`: string<br>`active?`: "true" \| "false"<br>`page?`: integer = 1<br>`pageSize?`: integer = 200<br>`departmentId?`: string<br>`campusId?`: string |  |
+| POST | `/api/catalog/courses` | admin |  | `schoolId?`: string<br>`code`: string<br>`title`: string<br>`description?`: string \| null<br>`units?`: number<br>`departmentId?`: string \| null<br>`campusId?`: string \| null<br>`isActive?`: boolean |
+| PATCH | `/api/catalog/courses/:id` | admin |  | `schoolId?`: string<br>`code?`: string<br>`title?`: string<br>`description?`: string \| null<br>`units?`: number<br>`departmentId?`: string \| null<br>`campusId?`: string \| null<br>`isActive?`: boolean |
 | DELETE | `/api/catalog/courses/:id` | admin |  |  |
 | GET | `/api/catalog/sections` | admin, teacher | `search?`: string<br>`active?`: "true" \| "false"<br>`page?`: integer = 1<br>`pageSize?`: integer = 200<br>`programId?`: string<br>`departmentId?`: string<br>`campusId?`: string |  |
 | POST | `/api/catalog/sections` | admin |  | `schoolId?`: string<br>`name`: string<br>`programId?`: string \| null<br>`departmentId?`: string \| null<br>`campusId?`: string \| null<br>`yearLevel?`: integer \| null<br>`isActive?`: boolean |

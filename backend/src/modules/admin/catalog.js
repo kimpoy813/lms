@@ -110,8 +110,8 @@ function crud({ model, label, createSchema, updateSchema, searchFields = [], inc
 }
 
 /**
- * The same, inside one school. Two schools may both have "CCS" or "BSIT 1A"; one school may not.
- * `schoolId` is the row's school (on an update) or the request's school (on a create).
+ * School years, semesters, campuses and grading scales are the whole school's, so their names are
+ * unique across it — unlike a department, programme, course or section, whose codes are per campus.
  */
 async function assertUniqueInSchool(model, field, value, schoolId, existing, message) {
   if (value === undefined || (existing && String(existing[field]).toLowerCase() === String(value).toLowerCase())) return;
@@ -121,6 +121,50 @@ async function assertUniqueInSchool(model, field, value, schoolId, existing, mes
     select: { id: true },
   });
   if (clash) throw fieldErrors({ [field]: `${message}${schoolId ? ' Use a different code, or choose another school.' : ''}` });
+}
+
+/**
+ * A code (or name), unique inside one campus of one school.
+ *
+ * Two schools may both have "CCS"; so may two campuses of one school — that is the point: BSIT at
+ * the Main campus and BSIT at Candon are two records a registrar edits separately. `campusId` is
+ * the campus the row is (or will be) filed under, `null` for the campus-less ones, which are
+ * unique among themselves. `label` names what is being checked, for the message.
+ */
+async function assertUniqueInCampus(model, field, value, { schoolId, campusId = null, existing = null }) {
+  if (value === undefined) return;
+  const unchangedField = existing && String(existing[field]).toLowerCase() === String(value).toLowerCase();
+  const unchangedCampus = !existing || (existing.campusId ?? null) === (campusId ?? null);
+  if (unchangedField && unchangedCampus) return;
+  const clash = await prisma[model].findFirst({
+    where: {
+      [field]: { equals: value, mode: 'insensitive' },
+      ...(schoolId ? { schoolId } : {}),
+      campusId: campusId ?? null,
+      ...(existing ? { id: { not: existing.id } } : {}),
+    },
+    select: { id: true, campus: { select: { name: true } } },
+  });
+  if (!clash) return;
+  const where = clash.campus?.name ?? 'a record that names no campus';
+  throw fieldErrors({ [field]: `Already used at ${where}. Use another code, or offer it at a different campus.` });
+}
+
+/**
+ * The campus a programme or course belongs to.
+ *
+ * Naming one settles it. Naming none (or null, which is what a form sends for an empty picker)
+ * means the department's campus — the new department's when the record moves, the current one
+ * otherwise. A record whose department names no campus belongs to no campus.
+ */
+async function campusForWrite({ campusId, departmentId, existing }) {
+  if (campusId !== undefined && campusId !== null) return campusId;
+  const departmentIdForCampus = departmentId ?? existing?.departmentId ?? null;
+  if (departmentIdForCampus) {
+    const department = await prisma.department.findUnique({ where: { id: departmentIdForCampus }, select: { campusId: true } });
+    return department?.campusId ?? null;
+  }
+  return existing?.campusId ?? null;
 }
 
 async function assertExists(model, id, field, message) {
@@ -233,7 +277,8 @@ const departments = crud({
   filter: { query: { campusId: zId.optional() }, where: (q) => (q.campusId ? { campusId: q.campusId } : {}) },
   check: async (body, existing) => {
     const schoolId = existing?.schoolId ?? (await defaultSchool())?.id ?? null;
-    await assertUniqueInSchool('department', 'code', body.code, schoolId, existing, 'This department code is already used.');
+    const campusId = body.campusId === undefined ? existing?.campusId ?? null : body.campusId;
+    await assertUniqueInCampus('department', 'code', body.code, { schoolId, campusId, existing });
     await assertExists('campus', body.campusId, 'campusId', 'Choose a campus.');
     return body;
   },
@@ -248,21 +293,29 @@ const programFields = {
   /** Platform administrators place a record in a chosen school. */
   schoolId: zId.optional(),
   code: code(), name: name(), departmentId: zId, description: optionalText(),
+  /** The campus that offers it; the department's campus unless named (null for campus-less). */
+  campusId: zId.nullable().optional(),
   durationYears: z.number().int().min(1).max(10).nullable().optional(), isActive: z.boolean().optional(),
 };
 const programs = crud({
   model: 'academicProgram', label: 'Programme', hasActive: true, searchFields: ['code', 'name'],
   orderBy: { code: 'asc' }, scope: scopeWhere,
-  include: { department: { select: { id: true, code: true, name: true } }, _count: { select: { students: true, sections: true } } },
+  include: {
+    department: { select: { id: true, code: true, name: true } },
+    campus: { select: { id: true, code: true, name: true } },
+    _count: { select: { students: true, sections: true } },
+  },
   createSchema: z.object(programFields),
   updateSchema: patchOf(z.object(programFields)),
+  filter: { query: { campusId: zId.optional() }, where: (q) => (q.campusId ? { campusId: q.campusId } : {}) },
   check: async (body, existing) => {
     const schoolId = existing?.schoolId ?? (await defaultSchool())?.id ?? null;
-    await assertUniqueInSchool('academicProgram', 'code', body.code, schoolId, existing, 'This programme code is already used.');
     await assertExists('department', body.departmentId, 'departmentId', 'Choose a department.');
-    return body;
+    const campusId = await campusForWrite({ campusId: body.campusId, departmentId: body.departmentId, existing });
+    await assertUniqueInCampus('academicProgram', 'code', body.code, { schoolId, campusId, existing });
+    return { ...body, campusId };
   },
-  serialize: (p) => ({ id: p.id, code: p.code, name: p.name, description: p.description, durationYears: p.durationYears, isActive: p.isActive, departmentId: p.departmentId, department: p.department, studentCount: p._count.students, sectionCount: p._count.sections }),
+  serialize: (p) => ({ id: p.id, code: p.code, name: p.name, description: p.description, durationYears: p.durationYears, isActive: p.isActive, departmentId: p.departmentId, department: p.department, campusId: p.campusId, campus: p.campus, studentCount: p._count.students, sectionCount: p._count.sections }),
 });
 
 // ── School years ──────────────────────────────────────────────────────────────
@@ -330,22 +383,33 @@ const courseFields = {
   /** Platform administrators place a record in a chosen school. */
   schoolId: zId.optional(),
   code: code(), title: name(), description: optionalText(2000), units: z.number().min(0).max(12).optional(),
-  departmentId: zId.nullable().optional(), isActive: z.boolean().optional(),
+  departmentId: zId.nullable().optional(),
+  /** The campus that offers it; the department's campus unless named (null for campus-less). */
+  campusId: zId.nullable().optional(),
+  isActive: z.boolean().optional(),
 };
 const courses = crud({
   model: 'course', label: 'Course', hasActive: true, searchFields: ['code', 'title'],
   orderBy: { code: 'asc' }, scope: scopeWhere,
-  include: { department: { select: { id: true, code: true, name: true } }, _count: { select: { classes: true } } },
+  include: {
+    department: { select: { id: true, code: true, name: true } },
+    campus: { select: { id: true, code: true, name: true } },
+    _count: { select: { classes: true } },
+  },
   createSchema: z.object(courseFields),
   updateSchema: patchOf(z.object(courseFields)),
-  filter: { query: { departmentId: zId.optional() }, where: (q) => (q.departmentId ? { departmentId: q.departmentId } : {}) },
+  filter: {
+    query: { departmentId: zId.optional(), campusId: zId.optional() },
+    where: (q) => ({ ...(q.departmentId ? { departmentId: q.departmentId } : {}), ...(q.campusId ? { campusId: q.campusId } : {}) }),
+  },
   check: async (body, existing) => {
     const schoolId = existing?.schoolId ?? (await defaultSchool())?.id ?? null;
-    await assertUniqueInSchool('course', 'code', body.code, schoolId, existing, 'This course code is already used.');
     await assertExists('department', body.departmentId, 'departmentId', 'Choose a department.');
-    return body;
+    const campusId = await campusForWrite({ campusId: body.campusId, departmentId: body.departmentId, existing });
+    await assertUniqueInCampus('course', 'code', body.code, { schoolId, campusId, existing });
+    return { ...body, campusId };
   },
-  serialize: (c) => ({ id: c.id, code: c.code, title: c.title, description: c.description, units: c.units, isActive: c.isActive, departmentId: c.departmentId, department: c.department, classCount: c._count.classes }),
+  serialize: (c) => ({ id: c.id, code: c.code, title: c.title, description: c.description, units: c.units, isActive: c.isActive, departmentId: c.departmentId, department: c.department, campusId: c.campusId, campus: c.campus, classCount: c._count.classes }),
 });
 
 // ── Sections ──────────────────────────────────────────────────────────────────
@@ -385,7 +449,6 @@ const sections = crud({
   },
   check: async (body, existing) => {
     const schoolId = existing?.schoolId ?? (await defaultSchool())?.id ?? null;
-    await assertUniqueInSchool('section', 'name', body.name, schoolId, existing, 'A section with this name already exists in this school.');
     await assertExists('academicProgram', body.programId, 'programId', 'Choose a programme.');
     await assertExists('department', body.departmentId, 'departmentId', 'Choose a department.');
     await assertExists('campus', body.campusId, 'campusId', 'Choose a campus.');
@@ -393,10 +456,10 @@ const sections = crud({
     // A section filed under a programme takes the programme's department — and that department's
     // campus — when it names neither.
     if (body.programId && (body.departmentId === undefined || body.departmentId === null)) {
-      const program = await prisma.academicProgram.findUnique({ where: { id: body.programId }, select: { departmentId: true, department: { select: { campusId: true } } } });
+      const program = await prisma.academicProgram.findUnique({ where: { id: body.programId }, select: { departmentId: true, campusId: true } });
       if (program?.departmentId) {
         data.departmentId = program.departmentId;
-        if (body.campusId === undefined || body.campusId === null) data.campusId = program.department?.campusId ?? null;
+        if (body.campusId === undefined || body.campusId === null) data.campusId = program.campusId ?? null;
       }
     }
     // …and a section in a department meets where the department sits, unless told otherwise.
@@ -404,6 +467,9 @@ const sections = crud({
       const department = await prisma.department.findUnique({ where: { id: data.departmentId }, select: { campusId: true } });
       if (department?.campusId) data.campusId = department.campusId;
     }
+    // A section name is unique inside its campus: every campus has its own "BSIT 1A".
+    const campusId = data.campusId ?? (body.campusId === undefined ? existing?.campusId ?? null : body.campusId ?? null);
+    await assertUniqueInCampus('section', 'name', body.name, { schoolId, campusId, existing });
     return data;
   },
   serialize: serializeSection,

@@ -81,6 +81,16 @@ const scheduleSchema = z
   .object({ dayOfWeek: z.number().int().min(0).max(6), startTime: zTime, endTime: zTime, room: z.string().trim().max(60).nullable().optional() })
   .refine((s) => minutesOf(s.endTime) > minutesOf(s.startTime), { message: 'End time must be after the start time', path: ['endTime'] });
 
+/**
+ * The campus a teacher works from: the one their department sits in. Catalogue codes are unique
+ * inside a campus, so this is where a course or section a teacher adds by name is filed.
+ */
+async function teacherCampusId(tx, departmentId) {
+  if (!departmentId) return null;
+  const department = await tx.department.findUnique({ where: { id: departmentId }, select: { campusId: true } });
+  return department?.campusId ?? null;
+}
+
 function assertNoScheduleOverlap(schedules) {
   for (let i = 0; i < schedules.length; i += 1) {
     for (let j = i + 1; j < schedules.length; j += 1) {
@@ -256,13 +266,18 @@ classesRouter.post('/', requireRole('TEACHER', 'ADMIN'), validate({ body: classB
       const code = plainText(body.newCourse.code, 20).toUpperCase().replace(/\s+/g, ' ');
       const title = plainText(body.newCourse.title, 150);
       if (!code || !title) throw fieldErrors({ 'newCourse.code': 'Enter a subject code and title.' });
-      const existing = await tx.course.findFirst({ where: { code: { equals: code, mode: 'insensitive' }, ...(schoolId ? { schoolId } : {}) } });
-      courseId = existing ? existing.id : (await tx.course.create({ data: { code, title, units: body.newCourse.units, departmentId: teacherDepartmentId, ...(schoolId ? { schoolId } : {}) } })).id;
-      if (existing && teacherDepartmentId) {
-        const existingCourse = await tx.course.findUnique({ where: { id: existing.id }, select: { departmentId: true } });
-        if (existingCourse?.departmentId && existingCourse.departmentId !== teacherDepartmentId) {
-          throw fieldErrors({ newCourse: 'This course code is already used by a different department.' });
-        }
+      // A course code is unique inside a campus, so the course this reuses is one of the campus the
+      // class meets in — another campus's "IT 101" is a different course, with its own record.
+      const campusId = body.campusId ?? (await teacherCampusId(tx, teacherDepartmentId));
+      const existing = await tx.course.findFirst({
+        where: { code: { equals: code, mode: 'insensitive' }, campusId: campusId ?? null, ...(schoolId ? { schoolId } : {}) },
+        select: { id: true, departmentId: true, campusId: true },
+      });
+      courseId = existing
+        ? existing.id
+        : (await tx.course.create({ data: { code, title, units: body.newCourse.units, departmentId: teacherDepartmentId, campusId: campusId ?? null, ...(schoolId ? { schoolId } : {}) } })).id;
+      if (existing && teacherDepartmentId && existing.departmentId && existing.departmentId !== teacherDepartmentId) {
+        throw fieldErrors({ newCourse: 'This course code is already used by a different department on this campus.' });
       }
     }
 
@@ -273,12 +288,22 @@ classesRouter.post('/', requireRole('TEACHER', 'ADMIN'), validate({ body: classB
         select: { id: true, campusId: true },
       });
       if (!section) throw fieldErrors({ sectionId: 'Choose a section from the list.' });
+      // The campus the class meets in and the section's own campus are the same: picking "BSIT 1A"
+      // of Candon while the class meets at Main is a mistake worth saying out loud. Without a
+      // campus on the form, the teacher's own campus is the one that has to match.
+      const wantedCampusId = body.campusId ?? (await teacherCampusId(tx, teacherDepartmentId));
+      if (wantedCampusId && section.campusId && wantedCampusId !== section.campusId) {
+        throw fieldErrors({ sectionId: 'That section belongs to another campus. Choose the campus it meets at, or another section.' });
+      }
     } else if (body.newSectionName) {
       const name = plainText(body.newSectionName, 60);
-      const existing = await tx.section.findFirst({ where: { name: { equals: name, mode: 'insensitive' }, ...(schoolId ? { schoolId } : {}) } });
+      // A section name is unique inside a campus: "BSIT 1A" exists at the Main campus and again at
+      // Candon, and a class at one must not be filed under the other's section.
+      const sectionCampusId = body.campusId ?? (await teacherCampusId(tx, teacherDepartmentId));
+      const existing = await tx.section.findFirst({ where: { name: { equals: name, mode: 'insensitive' }, campusId: sectionCampusId ?? null, ...(schoolId ? { schoolId } : {}) } });
       sectionId = existing
         ? existing.id
-        : (await tx.section.create({ data: { name, ...(schoolId ? { schoolId } : {}), ...(body.campusId ? { campusId: body.campusId } : teacherDepartmentId ? { departmentId: teacherDepartmentId } : {}) } })).id;
+        : (await tx.section.create({ data: { name, ...(schoolId ? { schoolId } : {}), campusId: sectionCampusId ?? null, ...(teacherDepartmentId ? { departmentId: teacherDepartmentId } : {}) } })).id;
     }
 
     const duplicate = await tx.class.findFirst({
@@ -475,8 +500,10 @@ classesRouter.post('/:classId/copy', requireRole('TEACHER', 'ADMIN'), validate({
       }
     } else if (body.newSectionName) {
       const name = plainText(body.newSectionName, 60);
-      const existing = await tx.section.findFirst({ where: { name: { equals: name, mode: 'insensitive' }, schoolId: source.schoolId } });
-      sectionId = existing ? existing.id : (await tx.section.create({ data: { name, schoolId: source.schoolId } })).id;
+      const existing = await tx.section.findFirst({ where: { name: { equals: name, mode: 'insensitive' }, campusId: source.section?.campusId ?? null, schoolId: source.schoolId } });
+      sectionId = existing
+        ? existing.id
+        : (await tx.section.create({ data: { name, schoolId: source.schoolId, campusId: source.section?.campusId ?? null } })).id;
     }
 
     const duplicate = await tx.class.findFirst({
