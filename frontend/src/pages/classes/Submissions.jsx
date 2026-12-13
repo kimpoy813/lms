@@ -1,6 +1,6 @@
 // Grading: the class list on the left, one student's work and the grading form on the right.
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, ArrowRight, CalendarClock, CheckCircle2, ChevronLeft, Download, Inbox, RotateCcw, Send, Sparkles, Upload } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CalendarClock, CheckCircle2, ChevronLeft, Download, Inbox, RotateCcw, Send, Sparkles, Undo2, Upload } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { useAuth } from '../../auth/AuthContext.jsx';
@@ -9,7 +9,7 @@ import LazyEditor from '../../components/LazyEditor.jsx';
 import AssignmentGradeImportModal from './AssignmentGradeImportModal.jsx';
 import RichText from '../../components/RichText.jsx';
 import { toast } from '../../components/toast.jsx';
-import { Alert, Avatar, Badge, Button, Card, Checkbox, cn, EmptyState, Field, Input, Modal, PageLoader, QueryState, Segmented, Select, Textarea } from '../../components/ui.jsx';
+import { Alert, Avatar, Badge, Button, Card, Checkbox, cn, ConfirmDialog, EmptyState, Field, Input, Modal, PageLoader, QueryState, Segmented, Select, Textarea } from '../../components/ui.jsx';
 import { api } from '../../lib/api.js';
 import { formatDateTime, formatScore, fromLocalInput, plural, toLocalInput } from '../../lib/format.js';
 import { useAction } from '../../lib/query.js';
@@ -201,6 +201,19 @@ function GradeForm({ data, invalidate, onNavigate }) {
     onError: (err) => { if (err.fields) { setErrors(err.fields); return true; } return false; },
   });
 
+  // A grade given to work that was never handed in can be taken back, leaving the student as they
+  // were: missing after the deadline, not submitted before it. Whether there is real work behind
+  // the grade — text, a file or a handed-in attempt — decides what the confirmation promises.
+  const gradeWasHandedIn = Boolean(s?.submittedAt) || Boolean(s?.textContent?.trim()) || (s?.files?.length ?? 0) > 0;
+  const canClear = s?.rawScore !== undefined && s?.rawScore !== null && !readOnly;
+  const [clearing, setClearing] = useState(false);
+  const clearGrade = useAction(() => api.delete(`/assignments/${a.id}/submissions/${student.id}/grade`), {
+    invalidate,
+    success: gradeWasHandedIn ? `${student.firstName} is ungraded; the submission is still there.` : `${student.firstName} is back to ${data.status === 'MISSING' ? 'missing' : 'not submitted'}, with no grade.`,
+    onSuccess: () => { setClearing(false); setErrors({}); },
+    onError: () => { setClearing(false); return false; },
+  });
+
   return (
     <div className="space-y-5">
       <Card>
@@ -355,7 +368,10 @@ function GradeForm({ data, invalidate, onNavigate }) {
         </fieldset>
 
         <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-4">
-          <Button variant="ghost" size="sm" icon={RotateCcw} onClick={() => setReopening(true)} disabled={readOnly || student.enrollmentStatus === 'DROPPED'}>Reopen for this student</Button>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="ghost" size="sm" icon={RotateCcw} onClick={() => setReopening(true)} disabled={readOnly || student.enrollmentStatus === 'DROPPED'}>Reopen for this student</Button>
+            {canClear && <Button variant="ghost" size="sm" icon={Undo2} onClick={() => setClearing(true)}>Take back grade</Button>}
+          </div>
           <div className="flex flex-wrap gap-2">
             {s?.status !== 'RETURNED' && <Button variant="secondary" loading={grade.isPending && grade.variables === false} disabled={final === null || readOnly} onClick={() => grade.mutate(false)}>Save grade</Button>}
             <Button icon={s?.status === 'RETURNED' ? CheckCircle2 : Send} loading={grade.isPending && grade.variables === true} disabled={final === null || readOnly} onClick={() => grade.mutate(true)}>{s?.status === 'RETURNED' ? 'Update returned grade' : 'Save and return'}</Button>
@@ -363,6 +379,24 @@ function GradeForm({ data, invalidate, onNavigate }) {
         </div>
         {s?.gradedAt && <p className="mt-3 text-right text-xs text-faint">Last graded {formatDateTime(s.gradedAt)}{s.gradedBy ? ` by ${s.gradedBy}` : ''}{s.returnedAt ? ` · returned ${formatDateTime(s.returnedAt)}` : ' · not returned yet'}</p>}
       </Card>
+
+      {clearing && (
+        <ConfirmDialog
+          open
+          onClose={() => setClearing(false)}
+          onConfirm={() => clearGrade.mutate()}
+          loading={clearGrade.isPending}
+          title={`Take back the grade for ${student.name}?`}
+          confirmLabel="Take back grade"
+          tone="danger"
+        >
+          {gradeWasHandedIn ? (
+            <>Their submission stays, ungraded. The score of {formatScore(s.rawScore)} and any feedback are removed, and the gradebook goes back to ungraded for this assignment.</>
+          ) : (
+            <>Nothing was handed in, so there is no work to keep. The grade of {formatScore(s.rawScore)} and any feedback disappear, {student.firstName} goes back to {data.status === 'MISSING' ? <strong>missing</strong> : <strong>not submitted</strong>}, and the gradebook is ungraded for this assignment.</>
+          )}
+        </ConfirmDialog>
+      )}
 
       {reopening && <ReopenDialog assignment={a} student={student} invalidate={invalidate} onClose={() => setReopening(false)} />}
     </div>

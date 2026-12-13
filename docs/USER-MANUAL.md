@@ -384,6 +384,8 @@ Module/lesson actions may include edit, reorder, duplicate/copy to other classes
 
 A late penalty may be none, a flat percentage or a percentage per late day with a cap. The system retains the raw score and shows the penalty separately. Assignment grade columns can flow into the class gradebook automatically. Review late, missing and resubmitted work before returning scores.
 
+**Graded something by mistake?** A student who handed nothing in still shows **Missing** after the deadline, or **Not submitted** before it, and you can record a score for work handed in on paper. If you did so, or typed a zero before the student had a chance to submit, open that student and choose **Take back grade**. Confirm the dialog: the score, feedback and penalty are removed, the gradebook column goes back to ungraded, and the student returns to **Missing** or **Not submitted** — exactly as before you graded. Any "Graded" notice already sent to them is removed too. If the student had in fact handed work in, the work itself is kept and only the grade is cleared, so it shows as awaiting a grade again. A grade cannot be taken back while its grading period is locked; unlock the period first.
+
 Assignments may be copied to additional classes. Confirm each target class, due date, rubric, category and attachments before publishing the copies.
 
 ![Teacher assignment list.](manual-assets/teacher-assignment-list.png)
@@ -757,6 +759,7 @@ Strict quiz controls can detect some browser events, but cannot reliably detect 
 | Problem | What to try |
 |---|---|
 | I cannot sign in | Check e-mail spelling and password case. Use password reset if configured; otherwise contact the administrator. Wait if the account is temporarily locked. |
+| I graded a student who handed nothing in | Open the student under **Submissions** and choose **Take back grade**. They return to **Missing** (or **Not submitted** before the deadline) with no score, and the gradebook column goes back to ungraded. If the grading period is locked, unlock it first. |
 | My class is missing | Check you are signed in to the correct account. A join request may still be pending; ask the teacher/admin to confirm enrollment. |
 | I cannot open a lesson or assessment | It may be a draft, scheduled for later, restricted by a prerequisite, outside its availability dates, or in a read-only archived class. Contact the teacher if the expected release date has passed. |
 | My upload is missing | Check file type/size and connection. Wait for upload completion and confirm the filename appears before submitting. A file that did not arrive stays on the page with **Try again** — the app has already retried a dropped connection a few times, so use that button rather than choosing the file again. Retry only after checking the submission status. |
