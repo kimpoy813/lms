@@ -1863,6 +1863,8 @@ attemptsRouter.post(
         data: {
           status: 'IN_PROGRESS', submittedAt: null, terminatedAt: null, terminationKind: null, violationCount: 0,
           autoScore: 0, manualScore: 0, totalScore: null, needsManualGrading: false,
+          // No score while it is answered again — and so nothing counted after a deduction either.
+          adjustedScore: null,
           reopenedAt: now, reopenedById: req.user.id, resumeSeconds: set.resumeSeconds, deadlineAt: set.deadlineAt,
           pageOpenedAt: null, awaySince: null,
         },
@@ -1913,6 +1915,9 @@ attemptsRouter.post('/:attemptId/count-answers', validate({ params: attemptParam
       data: { status: 'SUBMITTED', terminatedAt: null, terminationKind: null, autoScore: totals.autoScore, manualScore: 0, totalScore: totals.totalScore, needsManualGrading: totals.needsManualGrading },
     });
     await tx.quizAttemptEvent.create({ data: { attemptId: current.id, type: 'COUNTED', meta: { by: fullName(req.user), ...(note ? { note } : {}) } } });
+    // An attempt that ends as failed keeps no score; now that its answers count, lateness is
+    // counted again, from the start that it had.
+    await settleLateWork(tx, current.id);
     await audit(req, {
       action: 'quiz.attempt.count', entityType: 'QuizAttempt', entityId: current.id, classId: access.cls.id,
       summary: `Counted the answers of attempt ${current.attemptNumber} of ${fullName(attempt.student)} in "${quiz.title}", which had been ended for a rule violation${note ? ` — ${note}` : ''}`,

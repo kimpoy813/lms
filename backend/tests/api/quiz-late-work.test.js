@@ -297,6 +297,49 @@ describe('late work', () => {
     expect((await prisma.quizAttempt.findUnique({ where: { id: attempt.id } })).lateMark).toBe('LATE');
   });
 
+  it('clears the counted score while a reopened attempt is answered again, then counts it afresh', async () => {
+    const room = await classroom(1);
+    const { teacher, students: [student] } = room;
+    const quiz = await quizWith(room, [MC, TF], { lateWorkEnabled: true, latePenaltyPercent: 10, categoryId: await categoryId(room.cls.id) });
+    await closeInThePast(quiz.id, 1);
+    const attempt = await take(student, quiz.id, { answers: [true, true] });
+    expect((await prisma.quizAttempt.findUnique({ where: { id: attempt.id } })).adjustedScore).toBe(3.6);
+
+    // A teacher reopens it (as after a rule violation): it has no score while it is answered again.
+    await prisma.quizAttempt.update({ where: { id: attempt.id }, data: { terminatedAt: new Date(), terminationKind: 'TAB_HIDDEN' } });
+    // The quiz has closed, so the teacher says how long the student may continue.
+    const reopened = await teacher.post(`/api/attempts/${attempt.id}/reopen`, { minutes: 10, continueBy: new Date(Date.now() + 3_600_000).toISOString() });
+    expect(reopened.status).toBe(200);
+    let row = await prisma.quizAttempt.findUnique({ where: { id: attempt.id } });
+    expect(row.status).toBe('IN_PROGRESS');
+    expect(row.adjustedScore).toBeNull();
+    // The gradebook is not left holding a finished score for it either.
+    const item = await prisma.gradeItem.findUnique({ where: { quizId: quiz.id } });
+    const entry = await prisma.gradeEntry.findUnique({ where: { gradeItemId_studentId: { gradeItemId: item.id, studentId: student.user.id } } });
+    expect(entry?.status === 'GRADED' && entry.score > 0).toBe(false);
+
+    // Handing it in again counts lateness again, from the same start.
+    await student.post(`/api/attempts/${attempt.id}/submit`);
+    row = await prisma.quizAttempt.findUnique({ where: { id: attempt.id } });
+    expect(row.lateMark).toBe('LATE');
+    expect(row.adjustedScore).toBe(3.6);
+  });
+
+  it('counts lateness again when a failed attempt\'s answers are counted', async () => {
+    const room = await classroom(1);
+    const { teacher, students: [student] } = room;
+    const quiz = await quizWith(room, [MC, TF], { lateWorkEnabled: true, latePenaltyPercent: 10 });
+    await closeInThePast(quiz.id, 1);
+    const attempt = await take(student, quiz.id, { answers: [true, true] });
+    // Ended for a rule violation: failed with 0 and no counted score.
+    await prisma.quizAttempt.update({ where: { id: attempt.id }, data: { terminatedAt: new Date(), terminationKind: 'TAB_HIDDEN', totalScore: 0, adjustedScore: null, lateMark: null, lateDays: null, lateDeductionPercent: 0 } });
+    expect((await teacher.post(`/api/attempts/${attempt.id}/count-answers`, {})).status).toBe(200);
+    const row = await prisma.quizAttempt.findUnique({ where: { id: attempt.id } });
+    expect(row.totalScore).toBe(4);
+    expect(row.lateMark).toBe('LATE');
+    expect(row.adjustedScore).toBe(3.6);
+  });
+
   it('keeps the deduction in step with manual grading', async () => {
     const room = await classroom(1);
     const { teacher, students: [student] } = room;
