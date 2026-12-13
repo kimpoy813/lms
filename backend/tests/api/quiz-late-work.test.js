@@ -49,11 +49,12 @@ async function take(student, quizId, { password, answers = [true, true] } = {}) 
 
 /**
  * Move the quiz's closing time into the past, so that starting now is `days` days late.
- * A lateness of one day or more counts as a whole day (`ceil`), so the closing time is put just
- * inside the day before: 3 days means "between 2 and 3 days ago".
+ * Lateness is counted in whole days, rounding up, so the closing time goes half a day inside the
+ * day before: 3 days means "2.5 days ago", which is far from either boundary (a slow test run is
+ * not going to turn 3 into 2 or 4).
  */
 const closeInThePast = (quizId, days = 1) =>
-  prisma.quiz.update({ where: { id: quizId }, data: { availableUntil: new Date(Date.now() - (days * 24 - 1) * 3_600_000) } });
+  prisma.quiz.update({ where: { id: quizId }, data: { availableUntil: new Date(Date.now() - (days * 24 - 12) * 3_600_000) } });
 
 describe('the password to open a quiz', () => {
   it('is needed to start, is never sent back, and can be replaced or cleared', async () => {
@@ -143,7 +144,7 @@ describe('late work', () => {
     expect(closed.body.error.code).toBe('CLOSED');
 
     // Turned on: the student may start late. One whole day and a bit late: 20% off (2 days × 10%).
-    await prisma.quiz.update({ where: { id: quiz.id }, data: { lateWorkEnabled: true, latePenaltyPercent: 10, availableUntil: new Date(Date.now() - (2 * 24 - 1) * 3_600_000) } });
+    await prisma.quiz.update({ where: { id: quiz.id }, data: { lateWorkEnabled: true, latePenaltyPercent: 10, availableUntil: new Date(Date.now() - (2 * 24 - 12) * 3_600_000) } });
     const attempt = await take(student, quiz.id, { answers: [true, true] });
     const row = await prisma.quizAttempt.findUnique({ where: { id: attempt.id } });
     expect(row.lateMark).toBe('LATE');

@@ -8,15 +8,20 @@ const quiz = (over = {}) => ({ availableUntil: closed(2 * DAY + HOUR), lateWorkE
 const attempt = (over = {}) => ({ startedAt: closed(HOUR), lateMark: null, excusedAt: null, ...over });
 
 describe('how late an attempt is', () => {
+  // Fixed instants, and a little inside each day: a few milliseconds of test scheduling must
+  // never move a value across a whole-day boundary.
+  const at = (iso) => new Date(iso);
+  const closedAt = at('2026-12-01T09:00:00.000Z');
+
   it('counts whole days, rounding up: an hour late is one day', () => {
-    expect(daysLate(closed(0), new Date())).toBe(0);
-    expect(daysLate(closed(1), new Date())).toBe(1);
-    expect(daysLate(closed(HOUR), new Date())).toBe(1);
-    expect(daysLate(closed(DAY), new Date())).toBe(1);
-    expect(daysLate(closed(DAY + 1), new Date())).toBe(2);
-    expect(daysLate(closed(5 * DAY), new Date())).toBe(5);
+    expect(daysLate(closedAt, at('2026-12-01T09:00:00.000Z'))).toBe(0);
+    expect(daysLate(closedAt, at('2026-12-01T09:00:00.001Z'))).toBe(1);
+    expect(daysLate(closedAt, at('2026-12-01T10:00:00.000Z'))).toBe(1);
+    expect(daysLate(closedAt, at('2026-12-02T09:00:00.000Z'))).toBe(1);
+    expect(daysLate(closedAt, at('2026-12-02T09:00:00.001Z'))).toBe(2);
+    expect(daysLate(closedAt, at('2026-12-06T09:00:00.000Z'))).toBe(5);
     // Handed in before it closed: not late at all.
-    expect(daysLate(closed(-HOUR), new Date())).toBe(0);
+    expect(daysLate(closedAt, at('2026-12-01T08:00:00.000Z'))).toBe(0);
   });
 
   it('is measured from when the student started, not from when the attempt closed', () => {
@@ -38,7 +43,8 @@ describe('the deduction', () => {
     expect(lateDeductionPercent(quiz(), 1)).toBe(10);
     expect(lateDeductionPercent(quiz(), 3)).toBe(30);
     expect(lateDeductionPercent(quiz({ lateMaxDays: 2 }), 9)).toBe(20);
-    expect(lateDeductionPercent(quiz({ latePenaltyPercent: 60, lateMaxDays: 3 }), 9)).toBeGreaterThanOrEqual(100);
+    // Never more than everything.
+    expect(lateDeductionPercent(quiz({ latePenaltyPercent: 60, lateMaxDays: 3 }), 9)).toBe(100);
   });
 
   it('is nothing when the teacher does not count late work', () => {
@@ -63,8 +69,11 @@ describe('the mark on an attempt', () => {
   });
 
   it('is LATE with the rule\'s deduction, unless the teacher said otherwise', () => {
-    // Closed 2 days and an hour ago, started an hour ago: 2 whole days late, 20% off.
-    expect(lateOutcome(quiz(), attempt())).toMatchObject({ late: true, mark: 'LATE', days: 2, percent: 20 });
+    // Closed 2 days and an hour before the start: 2 whole days late, 20% off.
+    const q = { ...quiz(), availableUntil: new Date('2026-12-01T09:00:00.000Z') };
+    const started = { ...attempt(), startedAt: new Date('2026-12-03T08:00:00.000Z') };
+    expect(lateOutcome(q, started)).toMatchObject({ late: true, mark: 'LATE', days: 2, percent: 20 });
+    expect(lateOutcome(quiz(), attempt())).toMatchObject({ late: true, mark: 'LATE' });
     // Waived and excused pay nothing.
     expect(lateOutcome(quiz(), attempt({ lateMark: 'WAIVED' }))).toMatchObject({ mark: 'WAIVED', percent: 0 });
     expect(lateOutcome(quiz(), attempt({ lateMark: 'EXCUSED' }))).toMatchObject({ mark: 'EXCUSED', percent: 0 });
