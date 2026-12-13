@@ -10,10 +10,10 @@
 /** The longest password a quiz may have, in characters. */
 export const MAX_ACCESS_CODE_LENGTH = 40;
 
-/** Whole days after `closedAt`, rounding up: an hour late is one day. */
-export function daysLate(closedAt, submittedAt) {
-  if (!closedAt || !submittedAt) return 0;
-  const ms = submittedAt.getTime() - closedAt.getTime();
+/** Whole days between `closedAt` and `at` (the student's start), rounding up: an hour is a day. */
+export function daysLate(closedAt, at) {
+  if (!closedAt || !at) return 0;
+  const ms = at.getTime() - closedAt.getTime();
   return ms <= 0 ? 0 : Math.ceil(ms / 86_400_000);
 }
 
