@@ -25,11 +25,14 @@ describe('how late an attempt is', () => {
   });
 
   it('is measured from when the student started, not from when the attempt closed', () => {
-    const q = quiz();
+    // One instant for the whole check: taken twice, a millisecond of drift between building the quiz
+    // and building the attempt rounds two days up to three and fails at random.
+    const now = Date.now();
+    const q = { availableUntil: new Date(now - 2 * DAY - HOUR), lateWorkEnabled: true, latePenaltyPercent: 10, lateMaxDays: null };
     // Started before the closing time: on time, however long it stayed open.
-    expect(isLate(q, { startedAt: closed(5 * DAY), submittedAt: new Date() })).toBe(false);
+    expect(isLate(q, { startedAt: new Date(now - 5 * DAY), submittedAt: new Date(now) })).toBe(false);
     // Started an hour ago, closed two days and an hour ago: late by two whole days.
-    expect(daysLate(q.availableUntil, closed(HOUR))).toBe(2);
+    expect(daysLate(q.availableUntil, new Date(now - HOUR))).toBe(2);
     // Started after it: late.
     expect(isLate(q, { startedAt: closed(HOUR) })).toBe(true);
     expect(isLate(q, {})).toBe(false);
