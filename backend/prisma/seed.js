@@ -43,12 +43,6 @@ const COLLEGE_BANDS = [
   [82, '2.25', 'Satisfactory'], [79, '2.50', 'Satisfactory'], [76, '2.75', 'Fair'], [75, '3.00', 'Passed'],
   [0, '5.00', 'Failed'],
 ];
-/** A DepEd-style scale for a school of kind K12, SENIOR_HIGH or JUNIOR_HIGH. */
-const BASIC_EDUCATION_BANDS = [
-  [90, 'Outstanding', 'Outstanding'], [85, 'Very Satisfactory', 'Very Satisfactory'], [80, 'Satisfactory', 'Satisfactory'],
-  [75, 'Fairly Satisfactory', 'Fairly Satisfactory'], [0, 'Did Not Meet Expectations', 'Did Not Meet Expectations'],
-];
-
 /** One grading scale, created when the school has none of its own yet. */
 async function ensureScale(school, bands, { name, description }) {
   const existing = await prisma.gradingScale.findFirst({ where: { schoolId: school.id, isDefault: true } });
@@ -66,6 +60,9 @@ const PLACEHOLDER_SETTING_NAMES = ['', 'Discenda University'];
 
 const initialsOf = (name) => name.split(/\s+/).map((w) => w[0]).join('').toUpperCase().slice(0, 8);
 
+/** The school a demo installation is about: the college whose campuses and catalogue the seed fills in. */
+const DEMO_SCHOOL = { name: 'Ilocos Sur Polytechnic State College', code: 'ISPSC', shortName: 'ISPSC' };
+
 /**
  * The installation's first school, and the campuses it already has.
  *
@@ -74,18 +71,31 @@ const initialsOf = (name) => name.split(/\s+/).map((w) => w[0]).join('').toUpper
  * DISCENDA_SCHOOL_NAME/DISCENDA_SCHOOL_CODE, or as a placeholder; a school still carrying the
  * placeholder takes the name an administrator typed under Settings, and the setting follows the
  * school's name when the school has one — so a demo seeded as a college says so on the sign-in page.
+ * A demo on a still-unnamed database is ISPSC's (`demoSchool`), since its campuses and catalogue are.
  */
-async function firstSchool() {
+async function firstSchool(demoSchool = null) {
   let school = await defaultSchool();
   if (!school) throw new Error('No school exists. Run the database migration first.');
   const setting = await prisma.systemSetting.findUnique({ where: { key: 'institution.name' } });
   const settingName = setting?.value?.trim() ?? '';
-  if (PLACEHOLDER_SCHOOL_NAMES.includes(school.name) && !PLACEHOLDER_SETTING_NAMES.includes(settingName)) {
+  const placeholderName = PLACEHOLDER_SCHOOL_NAMES.includes(school.name);
+  if (placeholderName && !PLACEHOLDER_SETTING_NAMES.includes(settingName)) {
     school = await prisma.school.update({
       where: { id: school.id },
       data: { name: settingName, code: school.code === 'MAIN' ? initialsOf(settingName) : school.code },
     });
     log(`named the school "${school.name}" after the institution name in settings`);
+  } else if (placeholderName && demoSchool) {
+    school = await prisma.school.update({
+      where: { id: school.id },
+      data: { name: demoSchool.name, shortName: demoSchool.shortName, code: school.code === 'MAIN' ? demoSchool.code : school.code },
+    });
+    await prisma.systemSetting.upsert({
+      where: { key: 'institution.name' },
+      create: { key: 'institution.name', value: school.name },
+      update: { value: school.name },
+    });
+    log(`named the demo school "${school.name}"`);
   } else if (!PLACEHOLDER_SCHOOL_NAMES.includes(school.name) && PLACEHOLDER_SETTING_NAMES.includes(settingName)) {
     // The sign-in page would otherwise show the shipped placeholder instead of the school's name.
     await prisma.systemSetting.upsert({
@@ -108,10 +118,10 @@ async function firstSchool() {
   return school;
 }
 
-async function essentials() {
+async function essentials(demoSchool = null) {
   await ensureStorage();
   await syncPermissionCatalog();
-  const school = await firstSchool();
+  const school = await firstSchool(demoSchool);
   await ensureScale(school, COLLEGE_BANDS, {
     name: 'Collegiate 1.00–5.00',
     description: 'Numeric college grading system (1.00 highest, 3.00 passing, 5.00 failed).',
@@ -244,26 +254,6 @@ async function demo() {
       },
     }));
   }
-  // A second institution, and the account that creates schools: an administrator belonging to no
-  // one school, who therefore sees every school and may add more. (Its own catalogue is empty on
-  // purpose — filling it in is what the spreadsheet template is for.)
-  const deped = await prisma.school.create({
-    data: {
-      code: 'ISNHS', name: 'Ilocos Sur National High School', shortName: 'ISNHS', kind: 'SENIOR_HIGH',
-      address: 'Vigan City, Ilocos Sur', isDefault: false,
-      campuses: { create: [{ code: 'MAIN', name: 'ISNHS Main Campus', shortName: 'Main', address: 'Vigan City, Ilocos Sur' }] },
-    },
-  });
-  // The high school grades the DepEd way, not the way the college does.
-  await ensureScale(deped, BASIC_EDUCATION_BANDS, {
-    name: 'DepEd (Senior High)',
-    description: 'DepEd descriptors: Outstanding (90 and above) to Did Not Meet Expectations.',
-  });
-  await prisma.user.create({
-    data: {
-      ...base, schoolId: null, email: `platform@${DEMO_DOMAIN}`, role: 'ADMIN', firstName: 'Ilocos', lastName: 'Platform',
-    },
-  });
   // One account waiting for approval, for the administrator's dashboard.
   await prisma.user.create({ data: { ...base, isDemo: true, status: 'PENDING', email: `pending.teacher@${DEMO_DOMAIN}`, role: 'TEACHER', firstName: 'Liza', lastName: 'Domingo', teacherProfile: { create: {} } } });
   log(`created ${names.length} students, 2 teachers and an administrator`);
@@ -568,7 +558,7 @@ async function demo() {
 console.log(`Seeding ${env.isProduction ? 'essentials (production)' : 'essentials and demo data'}…`);
 let seededDemo = false;
 try {
-  await essentials();
+  await essentials(env.isProduction ? null : DEMO_SCHOOL);
   if (!env.isProduction) seededDemo = await demo();
   else log('NODE_ENV=production: demo accounts are not created');
 } catch (err) {
@@ -582,10 +572,6 @@ if (seededDemo) {
   console.log(`  Administrator  admin@${DEMO_DOMAIN}`);
   console.log(`  Teacher        teacher@${DEMO_DOMAIN}   (also teacher2@${DEMO_DOMAIN})`);
   console.log(`  Student        student@${DEMO_DOMAIN}   (also student2 … student10@${DEMO_DOMAIN})`);
-  // A second school, to try the schools and campuses of an installation that serves more than one
-  // institution — and the account that creates schools (an administrator belonging to no school).
-  const platform = await prisma.user.findUnique({ where: { email: `platform@${DEMO_DOMAIN}` } });
-  if (platform) console.log(`  Platform admin platform@${DEMO_DOMAIN}   (every school; creates new ones)`);
 }
 if (warnings.length > 0) {
   console.warn(`\nSeed finished with ${warnings.length} warning(s):`);
