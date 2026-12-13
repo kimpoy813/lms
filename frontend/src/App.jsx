@@ -66,6 +66,7 @@ const AiStudio = page(() => import('./pages/AiStudio.jsx'));
 const AdminUsers = page(() => import('./pages/admin/Users.jsx'));
 const AdminReports = page(() => import('./pages/admin/Reports.jsx'));
 const AdminCatalog = page(() => import('./pages/admin/Catalog.jsx'));
+const AdminSchools = page(() => import('./pages/admin/Schools.jsx'));
 const AdminEnrollments = page(() => import('./pages/admin/Enrollments.jsx'));
 const AdminSettings = page(() => import('./pages/admin/Settings.jsx'));
 const AdminPermissions = page(() => import('./pages/admin/Permissions.jsx'));
@@ -250,6 +251,7 @@ export default function App() {
             <Route path="users" element={<AdminUsers />} />
             <Route path="reports" element={<AdminReports />} />
             <Route path="catalog" element={<AdminCatalog />} />
+            <Route path="schools" element={<AdminSchools />} />
             <Route path="enrollments" element={<AdminEnrollments />} />
             <Route path="settings" element={<AdminSettings />} />
             <Route path="permissions" element={<AdminPermissions />} />

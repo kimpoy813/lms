@@ -3,7 +3,7 @@
 // Covers what that situation needs from the API: the administrator's set-up guide, and honest
 // answers where a message would have been promised. (Migrations have a file of their own.)
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { actor, anonymous, clearSetting, createClass, createCourse, createUser, loginAs, PASSWORD, prepare, prisma, setSetting, uid } from '../helpers/index.js';
+import { actor, anonymous, clearSetting, createClass, createCourse, createSemester, createUser, loginAs, PASSWORD, prepare, prisma, setSetting, testSchool, uid } from '../helpers/index.js';
 import { passwordPolicyError } from '../../src/lib/password.js';
 import { setMailAvailable } from '../../src/services/mail.js';
 
@@ -30,8 +30,9 @@ describe('the administrator’s set-up guide', () => {
       // Each step is done when the thing exists — nobody ticks a box.
       await admin.patch('/api/admin/settings', { values: { 'institution.name': 'Ilocos Sur Polytechnic State College' } });
       await admin.patch('/api/auth/profile', { firstName: 'Kim Dave', lastName: 'Rafael' });
-      const year = await prisma.academicYear.create({ data: { name: uid('AY'), startDate: new Date('2026-08-03'), endDate: new Date('2027-05-28'), isCurrent: true } });
-      const semester = await prisma.semester.create({ data: { academicYearId: year.id, name: 'First Semester', startDate: new Date('2026-08-03'), endDate: new Date('2026-12-18'), isCurrent: true } });
+      const semester = await createSemester();
+      await prisma.semester.update({ where: { id: semester.id }, data: { isCurrent: true } });
+      await prisma.academicYear.update({ where: { id: semester.academicYearId }, data: { isCurrent: true } });
       const course = await createCourse();
       const teacher = await createUser('TEACHER');
       await createClass(teacher, { courseId: course.id, semesterId: semester.id });
@@ -55,8 +56,8 @@ describe('the administrator’s set-up guide', () => {
 
   it('names a semester by its school year without repeating "AY"', async () => {
     const admin = await actor('ADMIN');
-    const year = await prisma.academicYear.create({ data: { name: 'AY 2031–2032', startDate: new Date('2031-08-01'), endDate: new Date('2032-05-31') } });
-    await prisma.semester.create({ data: { academicYearId: year.id, name: 'First Semester', startDate: new Date('2031-08-01'), endDate: new Date('2031-12-20') } });
+    const year = await prisma.academicYear.create({ data: { schoolId: (await testSchool()).id, name: 'AY 2031–2032', startDate: new Date('2031-08-01'), endDate: new Date('2032-05-31') } });
+    await prisma.semester.create({ data: { schoolId: year.schoolId, academicYearId: year.id, name: 'First Semester', startDate: new Date('2031-08-01'), endDate: new Date('2031-12-20') } });
     const list = await admin.get('/api/catalog/semesters');
     expect(list.body.data.map((s) => s.label)).toContain('First Semester, AY 2031–2032');
   });

@@ -189,9 +189,12 @@ function CreateClassDialog({ onClose }) {
   const semesters = useQuery({ queryKey: ['catalog', 'semesters'], queryFn: () => api.get('/catalog/semesters') });
   const courses = useQuery({ queryKey: ['catalog', 'courses'], queryFn: () => api.get('/catalog/courses') });
   const sections = useQuery({ queryKey: ['catalog', 'sections'], queryFn: () => api.get('/catalog/sections') });
+  // ISPSC has seven campuses, each with its own colleges: a teacher picks the campus first, and the
+  // section list is then the sections that meet there.
+  const campuses = useQuery({ queryKey: ['catalog', 'campuses'], queryFn: () => api.get('/catalog/campuses') });
   const teachers = useQuery({ queryKey: ['admin', 'users', 'teachers'], queryFn: () => api.get('/admin/users', { role: 'TEACHER', status: 'ACTIVE', pageSize: 100 }), enabled: isAdmin });
   const mayAddCatalog = can('catalog.create');
-  const form = useForm({ courseId: '', newCode: '', newTitle: '', newUnits: '3', sectionId: '', newSectionName: '', semesterId: '', teacherId: '', room: '', color: 'indigo', description: '', enrollmentRequiresApproval: false });
+  const form = useForm({ courseId: '', newCode: '', newTitle: '', newUnits: '3', campusId: '', sectionId: '', newSectionName: '', semesterId: '', teacherId: '', room: '', color: 'indigo', description: '', enrollmentRequiresApproval: false });
   const [schedules, setSchedules] = useState([]);
   const [error, setError] = useState(null);
 
@@ -214,12 +217,23 @@ function CreateClassDialog({ onClose }) {
   const departmentId = isAdmin ? selectedTeacher?.teacherProfile?.departmentId : user.teacherProfile?.departmentId;
   const visibleCourses = (courses.data ?? []).filter((c) => c.isActive && (!departmentId || !c.departmentId || c.departmentId === departmentId));
   const semesterId = v.semesterId || semesters.data?.find((s) => s.isCurrent)?.id || semesters.data?.[0]?.id || '';
+  const campusList = (campuses.data ?? []).filter((c) => c.isActive !== false);
+  // Sections of the chosen campus (a section without one is offered everywhere, so an old catalogue
+  // does not disappear from the form).
+  const sectionList = (sections.data ?? []).filter((s) => s.isActive && (!v.campusId || !s.campusId || s.campusId === v.campusId));
+  // A choice of campus narrows the sections: one that meets elsewhere is not left selected.
+  const chooseCampus = (campusId) => {
+    form.set('campusId', campusId);
+    const chosen = (sections.data ?? []).find((s) => s.id === v.sectionId);
+    if (chosen?.campusId && campusId && chosen.campusId !== campusId) form.set('sectionId', '');
+  };
   const submit = (e) => {
     e.preventDefault();
     setError(null);
     create.mutate({
       semesterId,
       ...(v.courseId === 'new' ? { newCourse: { code: v.newCode.trim(), title: v.newTitle.trim(), units: v.newUnits === '' ? 3 : Number(v.newUnits) } } : { courseId: v.courseId }),
+      ...(v.campusId ? { campusId: v.campusId } : {}),
       ...(v.sectionId === 'new' ? { newSectionName: v.newSectionName.trim() } : v.sectionId ? { sectionId: v.sectionId } : {}),
       ...(isAdmin && v.teacherId ? { teacherId: v.teacherId } : {}),
       room: v.room.trim() || null,
@@ -260,11 +274,19 @@ function CreateClassDialog({ onClose }) {
               <Field label="Units" error={form.errors['newCourse.units']}><Input type="number" min="0" max="12" step="any" inputMode="decimal" placeholder="e.g. 4.25" {...form.bind('newUnits')} /></Field>
             </div>
           )}
+          {campusList.length > 1 && (
+            <Field label="Campus" optional hint="The section list shows the sections that meet on this campus.">
+              <Select value={v.campusId} onChange={(e) => chooseCampus(e.target.value)} aria-label="Campus">
+                <option value="">All campuses</option>
+                {campusList.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </Select>
+            </Field>
+          )}
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Section" optional error={form.errors.sectionId}>
-              <Select {...form.bind('sectionId')}>
+              <Select {...form.bind('sectionId')} aria-label="Section">
                 <option value="">No section</option>
-                {(sections.data ?? []).filter((s) => s.isActive).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                {sectionList.map((s) => <option key={s.id} value={s.id}>{s.name}{s.campus?.name ? ` — ${s.campus.name}` : ''}</option>)}
                 {mayAddCatalog && <option value="new">＋ Add a new section…</option>}
               </Select>
             </Field>

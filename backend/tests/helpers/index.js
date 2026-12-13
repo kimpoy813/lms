@@ -7,6 +7,7 @@ import { hashPassword } from '../../src/lib/password.js';
 import { randomCode } from '../../src/lib/tokens.js';
 import { createDefaultGradeSetup } from '../../src/modules/gradebook/defaults.js';
 import { syncPermissionCatalog } from '../../src/services/permissions.js';
+import { defaultSchool } from '../../src/services/school.js';
 import { invalidateSettings } from '../../src/services/settings.js';
 import { ensureStorage } from '../../src/services/storage.js';
 
@@ -28,23 +29,39 @@ export function prepare() {
   prepared ??= (async () => {
     await ensureStorage();
     await syncPermissionCatalog();
+    await testSchool();
   })();
   return prepared;
 }
 
+/** This test run's school, made once. Every fixture and account belongs to it. */
+let schoolPromise;
+export function testSchool() {
+  schoolPromise ??= (async () => {
+    const existing = await defaultSchool();
+    if (existing) return existing;
+    return prisma.school.create({
+      data: { code: 'TEST', name: 'Test Polytechnic College', shortName: 'TPC', kind: 'COLLEGE', isDefault: true },
+    });
+  })();
+  return schoolPromise;
+}
+
 export async function createUser(role, overrides = {}) {
   const id = uid(role[0].toLowerCase());
-  const { studentNumber, ...rest } = overrides;
+  const { studentNumber, schoolId, platform, ...rest } = overrides;
+  const school = platform ? null : schoolId ?? (await testSchool()).id;
   return prisma.user.create({
     data: {
       email: `${id}@test.edu`,
       passwordHash: await sharedPasswordHash(),
       role,
+      schoolId: school,
       status: 'ACTIVE',
       firstName: role === 'TEACHER' ? 'Tess' : role === 'ADMIN' ? 'Ada' : 'Sam',
       lastName: id,
       emailVerifiedAt: new Date(),
-      ...(role === 'STUDENT' ? { studentProfile: { create: { studentNumber: studentNumber ?? `SN-${id}` } } } : {}),
+      ...(role === 'STUDENT' ? { studentProfile: { create: { studentNumber: studentNumber ?? `SN-${id}`, ...(school ? { schoolId: school } : {}) } } } : {}),
       ...(role === 'TEACHER' ? { teacherProfile: { create: {} } } : {}),
       ...rest,
     },
@@ -96,32 +113,72 @@ export async function actor(role, overrides) {
  */
 export const SEMESTER = Object.freeze({ startDate: '2026-08-01', endDate: '2026-12-20' });
 
-export async function createSemester() {
+export async function createSemester(overrides = {}) {
+  const schoolId = overrides.schoolId ?? (await testSchool()).id;
   const year = await prisma.academicYear.create({
-    data: { name: uid('AY'), startDate: new Date('2026-06-01'), endDate: new Date('2027-05-31') },
+    data: { schoolId, name: uid('AY'), startDate: new Date('2026-06-01'), endDate: new Date('2027-05-31') },
   });
   return prisma.semester.create({
     data: {
+      schoolId,
       academicYearId: year.id,
       name: 'First Semester',
       startDate: new Date(`${SEMESTER.startDate}T00:00:00.000Z`),
       endDate: new Date(`${SEMESTER.endDate}T00:00:00.000Z`),
+      ...overrides,
+      ...(overrides.academicYearId ? {} : { academicYearId: year.id }),
     },
   });
 }
 
+let campusPromise;
+/** A campus of the test school, made once, for fixtures that place a department or section on one. */
+export function testCampus() {
+  campusPromise ??= (async () => {
+    const school = await testSchool();
+    const existing = await prisma.campus.findFirst({ where: { schoolId: school.id } });
+    if (existing) return existing;
+    return prisma.campus.create({ data: { schoolId: school.id, code: 'MAIN', name: 'Test Main Campus' } });
+  })();
+  return campusPromise;
+}
+
+export async function createDepartment(overrides = {}) {
+  const schoolId = overrides.schoolId ?? (await testSchool()).id;
+  return prisma.department.create({
+    data: { schoolId, code: uid('DEP').toUpperCase(), name: `Department ${uid()}`, ...overrides },
+  });
+}
+
+export async function createProgram(overrides = {}) {
+  const schoolId = overrides.schoolId ?? (await testSchool()).id;
+  const departmentId = overrides.departmentId ?? (await createDepartment({ schoolId })).id;
+  const code = overrides.code ?? uid('PRG').toUpperCase();
+  return prisma.academicProgram.create({
+    data: { schoolId, code, name: `Program ${code}`, durationYears: 4, ...overrides, departmentId },
+  });
+}
+
+export async function createSection(overrides = {}) {
+  const schoolId = overrides.schoolId ?? (await testSchool()).id;
+  return prisma.section.create({ data: { schoolId, name: `Section ${uid('SEC')}`, ...overrides } });
+}
+
 export async function createCourse(overrides = {}) {
   const code = uid('CS').toUpperCase();
-  return prisma.course.create({ data: { code, title: `Course ${code}`, units: 3, ...overrides } });
+  const schoolId = overrides.schoolId ?? (await testSchool()).id;
+  return prisma.course.create({ data: { schoolId, code, title: `Course ${code}`, units: 3, ...overrides } });
 }
 
 /** A class owned by `teacher`, created directly in the database (with the default gradebook). */
 export async function createClass(teacher, overrides = {}) {
-  const semester = overrides.semesterId ? null : await createSemester();
-  const course = overrides.courseId ? null : await createCourse();
+  const schoolId = overrides.schoolId ?? teacher.schoolId ?? (await testSchool()).id;
+  const semester = overrides.semesterId ? null : await createSemester({ schoolId });
+  const course = overrides.courseId ? null : await createCourse({ schoolId });
   return prisma.$transaction(async (tx) => {
     const cls = await tx.class.create({
       data: {
+        schoolId,
         courseId: overrides.courseId ?? course.id,
         semesterId: overrides.semesterId ?? semester.id,
         teacherId: teacher.id,
@@ -172,20 +229,21 @@ export async function categoryId(classId, kind = 'ASSIGNMENT') {
 
 /** The institution's default grading scale (a 1.00–5.00 scale), created on first use. */
 export async function defaultScale() {
-  const existing = await prisma.gradingScale.findFirst({ where: { isDefault: true }, include: { entries: true } });
+  const schoolId = (await testSchool()).id;
+  const existing = await prisma.gradingScale.findFirst({ where: { isDefault: true, schoolId }, include: { entries: true } });
   if (existing) return existing;
   const bands = [[97, '1.00', 'Excellent'], [94, '1.25', 'Very Good'], [91, '1.50', 'Very Good'], [88, '1.75', 'Good'], [85, '2.00', 'Good'], [82, '2.25', 'Satisfactory'], [79, '2.50', 'Satisfactory'], [76, '2.75', 'Fair'], [75, '3.00', 'Passed']];
   try {
     return await prisma.gradingScale.create({
       data: {
-        name: 'Test 1.00–5.00', isDefault: true,
+        schoolId, name: 'Test 1.00–5.00', isDefault: true,
         entries: { create: [...bands.map(([minPercent, label, remark]) => ({ minPercent, label, remark, isPassing: true })), { minPercent: 0, label: '5.00', remark: 'Failed', isPassing: false }] },
       },
       include: { entries: true },
     });
   } catch {
     // Another test file created it at the same moment.
-    return prisma.gradingScale.findFirst({ where: { isDefault: true }, include: { entries: true } });
+    return prisma.gradingScale.findFirst({ where: { isDefault: true, schoolId }, include: { entries: true } });
   }
 }
 

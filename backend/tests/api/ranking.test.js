@@ -256,10 +256,10 @@ describe('teacher-controlled anonymous grade-release ranking', () => {
 
     // Rollover carries over gradeRankingEnabled & gradeRankingShowScores without copying enrollments or codes
     const ay = await prisma.academicYear.create({
-      data: { name: `AY-RANK-${Date.now()}`, startDate: new Date('2028-08-01'), endDate: new Date('2029-05-31') },
+      data: { schoolId: cls.schoolId, name: `AY-RANK-${Date.now()}`, startDate: new Date('2028-08-01'), endDate: new Date('2029-05-31') },
     });
     const nextSem = await prisma.semester.create({
-      data: { academicYearId: ay.id, name: 'Second Semester', startDate: new Date('2028-11-01'), endDate: new Date('2029-03-31'), isCurrent: false },
+      data: { schoolId: cls.schoolId, academicYearId: ay.id, name: 'Second Semester', startDate: new Date('2028-11-01'), endDate: new Date('2029-03-31'), isCurrent: false },
     });
     const copied = await teacher.post(`/api/classes/${cls.id}/copy`, { semesterId: nextSem.id });
     expect(copied.status).toBe(201);

@@ -18,6 +18,9 @@ export function serializeSelf(user) {
     emailNotifications: user.emailNotifications,
     isDemo: user.isDemo,
     lastLoginAt: user.lastLoginAt,
+    // The school this account works in; null for a platform administrator who serves them all.
+    school: user.school ? { id: user.school.id, code: user.school.code, name: user.school.name, shortName: user.school.shortName, kind: user.school.kind } : null,
+    platform: user.role === 'ADMIN' && !user.schoolId,
     studentProfile: user.studentProfile
       ? {
           studentNumber: user.studentProfile.studentNumber,
@@ -60,6 +63,8 @@ export function serializeAdminUser(user) {
     anonymizedAt: user.anonymizedAt,
     lastLoginAt: user.lastLoginAt,
     createdAt: user.createdAt,
+    school: user.school ? { id: user.school.id, code: user.school.code, name: user.school.name, shortName: user.school.shortName, kind: user.school.kind } : null,
+    platform: user.role === 'ADMIN' && !user.schoolId,
     studentProfile: user.studentProfile
       ? {
           studentNumber: user.studentProfile.studentNumber,

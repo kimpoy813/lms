@@ -345,6 +345,9 @@ model User {
   email              String     @unique
   passwordHash       String
   role               Role
+  /// The school this account belongs to. Null for a platform administrator, who may serve several
+  /// schools from one installation.
+  schoolId           String?
   status             UserStatus @default(ACTIVE)
   firstName          String
   lastName           String
@@ -366,6 +369,7 @@ model User {
   createdAt          DateTime   @default(now()) @db.Timestamptz(3)
   updatedAt          DateTime   @updatedAt @db.Timestamptz(3)
 
+  school         School?         @relation(fields: [schoolId], references: [id], onDelete: SetNull)
   avatar         File?           @relation("UserAvatar", fields: [avatarFileId], references: [id], onDelete: SetNull)
   studentProfile StudentProfile?
   teacherProfile TeacherProfile?
@@ -434,6 +438,7 @@ model User {
 
   @@index([role, status])
   @@index([lastName, firstName])
+  @@index([schoolId])
 }
 
 model Session {
@@ -491,19 +496,25 @@ model RolePermission {
 model StudentProfile {
   id            String   @id @default(cuid())
   userId        String   @unique
-  studentNumber String   @unique
+  schoolId      String
+  /// Unique inside the school: a college and a high school sharing an installation both number
+  /// their students from 1.
+  studentNumber String
   programId     String?
   sectionId     String?
   yearLevel     Int?
   createdAt     DateTime @default(now()) @db.Timestamptz(3)
   updatedAt     DateTime @updatedAt @db.Timestamptz(3)
 
+  school  School           @relation(fields: [schoolId], references: [id], onDelete: Restrict)
   user    User             @relation(fields: [userId], references: [id], onDelete: Restrict)
   program AcademicProgram? @relation(fields: [programId], references: [id], onDelete: SetNull)
   section Section?         @relation(fields: [sectionId], references: [id], onDelete: SetNull)
 
+  @@unique([schoolId, studentNumber])
   @@index([programId])
   @@index([sectionId])
+  @@index([schoolId])
 }
 
 model TeacherProfile {
@@ -526,23 +537,87 @@ model TeacherProfile {
 
 // ───────────────────────── Institution structure ─────────────────────────
 
-model Department {
+/// One school that uses this installation — a college (ISPSC), or a DEPED high school that shares
+/// the same server. Each school has its own catalogue, grading scales, accounts and classes;
+/// nothing in one is visible to the other. An account belongs to one school (or, for a platform
+/// administrator, to none and may look at all of them).
+model School {
   id          String   @id @default(cuid())
   code        String   @unique
+  name        String
+  shortName   String?
+  /// COLLEGE, SENIOR_HIGH, JUNIOR_HIGH, K12 or OTHER.
+  kind        String   @default("COLLEGE")
+  address     String?
+  timezone    String   @default("Asia/Manila")
+  isActive    Boolean  @default(true)
+  isDefault   Boolean  @default(false)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  campuses      Campus[]
+  departments   Department[]
+  programs      AcademicProgram[]
+  courses       Course[]
+  sections      Section[]
+  academicYears AcademicYear[]
+  semesters     Semester[]
+  gradingScales GradingScale[]
+  users         User[]
+  students      StudentProfile[]
+  classes       Class[]
+
+  @@index([isActive])
+}
+
+/// A campus inside a school (ISPSC has seven). Departments sit in a campus, sections meet at a
+/// campus, and the class form shows only the sections of the campus being worked in.
+model Campus {
+  id        String   @id @default(cuid())
+  schoolId  String
+  code      String
+  name      String
+  shortName String?
+  address   String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  school      School          @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  departments Department[]
+  sections    Section[]
+
+  @@unique([schoolId, code])
+  @@index([schoolId])
+}
+
+model Department {
+  id          String   @id @default(cuid())
+  schoolId    String
+  campusId    String?
+  code        String
   name        String
   description String?
   isActive    Boolean  @default(true)
   createdAt   DateTime @default(now()) @db.Timestamptz(3)
   updatedAt   DateTime @updatedAt @db.Timestamptz(3)
 
+  school   School          @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  campus   Campus?         @relation(fields: [campusId], references: [id], onDelete: SetNull)
   programs AcademicProgram[]
   courses  Course[]
+  sections Section[]       @relation("SectionDepartment")
   teachers TeacherProfile[]
+
+  @@unique([schoolId, code])
+  @@index([schoolId])
+  @@index([campusId])
 }
 
 model AcademicProgram {
   id            String   @id @default(cuid())
-  code          String   @unique
+  schoolId      String
+  code          String
   name          String
   departmentId  String
   description   String?
@@ -551,27 +626,36 @@ model AcademicProgram {
   createdAt     DateTime @default(now()) @db.Timestamptz(3)
   updatedAt     DateTime @updatedAt @db.Timestamptz(3)
 
-  department Department       @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  school     School         @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  department Department     @relation(fields: [departmentId], references: [id], onDelete: Restrict)
   sections   Section[]
   students   StudentProfile[]
 
+  @@unique([schoolId, code])
   @@index([departmentId])
+  @@index([schoolId])
 }
 
 model AcademicYear {
   id        String   @id @default(cuid())
-  name      String   @unique
+  schoolId  String
+  name      String
   startDate DateTime @db.Date
   endDate   DateTime @db.Date
   isCurrent Boolean  @default(false)
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
+  school    School     @relation(fields: [schoolId], references: [id], onDelete: Restrict)
   semesters Semester[]
+
+  @@unique([schoolId, name])
+  @@index([schoolId])
 }
 
 model Semester {
   id             String   @id @default(cuid())
+  schoolId       String
   academicYearId String
   name           String
   startDate      DateTime @db.Date
@@ -580,15 +664,18 @@ model Semester {
   createdAt      DateTime @default(now()) @db.Timestamptz(3)
   updatedAt      DateTime @updatedAt @db.Timestamptz(3)
 
+  school       School       @relation(fields: [schoolId], references: [id], onDelete: Restrict)
   academicYear AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
   classes      Class[]
 
   @@unique([academicYearId, name])
+  @@index([schoolId])
 }
 
 model Course {
   id           String   @id @default(cuid())
-  code         String   @unique
+  schoolId     String
+  code         String
   title        String
   description  String?
   units        Float    @default(3)
@@ -597,38 +684,59 @@ model Course {
   createdAt    DateTime @default(now()) @db.Timestamptz(3)
   updatedAt    DateTime @updatedAt @db.Timestamptz(3)
 
+  school     School      @relation(fields: [schoolId], references: [id], onDelete: Restrict)
   department Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
   classes    Class[]
 
+  @@unique([schoolId, code])
   @@index([departmentId])
+  @@index([schoolId])
 }
 
+/// A class section (BSIT 1A, Grade 11 – STEM A …). A section belongs to a programme when the
+/// school has programmes, and may name its department or campus directly (a high school section
+/// is often just "Grade 7 – Rizal" at one campus).
 model Section {
-  id        String   @id @default(cuid())
-  name      String   @unique
-  programId String?
-  yearLevel Int?
-  isActive  Boolean  @default(true)
-  createdAt DateTime @default(now()) @db.Timestamptz(3)
-  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  id           String   @id @default(cuid())
+  schoolId     String
+  campusId     String?
+  name         String
+  programId    String?
+  departmentId String?
+  yearLevel    Int?
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @db.Timestamptz(3)
 
-  program  AcademicProgram? @relation(fields: [programId], references: [id], onDelete: SetNull)
-  classes  Class[]
-  students StudentProfile[]
+  school     School           @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  campus     Campus?          @relation(fields: [campusId], references: [id], onDelete: SetNull)
+  program    AcademicProgram? @relation(fields: [programId], references: [id], onDelete: SetNull)
+  department Department?      @relation("SectionDepartment", fields: [departmentId], references: [id], onDelete: SetNull)
+  classes    Class[]
+  students   StudentProfile[]
 
+  @@unique([schoolId, name])
   @@index([programId])
+  @@index([departmentId])
+  @@index([campusId])
+  @@index([schoolId])
 }
 
 model GradingScale {
   id          String   @id @default(cuid())
-  name        String   @unique
+  schoolId    String
+  name        String
   description String?
   isDefault   Boolean  @default(false)
   createdAt   DateTime @default(now()) @db.Timestamptz(3)
   updatedAt   DateTime @updatedAt @db.Timestamptz(3)
 
+  school  School              @relation(fields: [schoolId], references: [id], onDelete: Restrict)
   entries GradingScaleEntry[]
   classes Class[]
+
+  @@unique([schoolId, name])
+  @@index([schoolId])
 }
 
 model GradingScaleEntry {
@@ -649,6 +757,8 @@ model GradingScaleEntry {
 
 model Class {
   id                         String      @id @default(cuid())
+  /// The school the class belongs to — the school of its course and teacher.
+  schoolId                   String
   courseId                   String
   sectionId                  String?
   semesterId                 String
@@ -680,6 +790,7 @@ model Class {
   createdAt                  DateTime    @default(now()) @db.Timestamptz(3)
   updatedAt                  DateTime    @updatedAt @db.Timestamptz(3)
 
+  school       School        @relation(fields: [schoolId], references: [id], onDelete: Restrict)
   course       Course        @relation(fields: [courseId], references: [id], onDelete: Restrict)
   section      Section?      @relation(fields: [sectionId], references: [id], onDelete: SetNull)
   semester     Semester      @relation(fields: [semesterId], references: [id], onDelete: Restrict)
@@ -712,6 +823,7 @@ model Class {
   @@index([teacherId, status])
   @@index([semesterId])
   @@index([courseId])
+  @@index([schoolId])
 }
 
 model ClassSchedule {

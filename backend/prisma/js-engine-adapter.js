@@ -70,6 +70,29 @@ function applyScriptsWhole(connection) {
   return connection;
 }
 
+/**
+ * A migration that needs to know something a deployment knows names it in its session
+ * (`discenda.school_name`, for example). Prisma does not open one session for the whole
+ * deployment, so the settings are put on every connection as it opens. See
+ * scripts/migrate-deploy.js; without DISCENDA_DEPLOY_SQL this does nothing.
+ */
+function applyDeploySettings(connection) {
+  const sql = process.env.DISCENDA_DEPLOY_SQL;
+  if (!sql) return connection;
+  // The client is a plain object of methods, so the session setting is put in front of the first
+  // statement that runs on it.
+  const query = connection.client.query.bind(connection.client);
+  let done = false;
+  connection.client.query = async (...args) => {
+    if (!done) {
+      done = true;
+      await query(sql);
+    }
+    return query(...args);
+  };
+  return connection;
+}
+
 export function createMigrationAdapter(databaseUrl) {
   patchPgClient();
   // Discrete parameters (not `connectionString`) so the adapter can swap the database name when
@@ -78,7 +101,7 @@ export function createMigrationAdapter(databaseUrl) {
   const factory = new PrismaPg({ ...pgFieldsFromUrl(databaseUrl), allowExitOnIdle: true });
   for (const method of ['connect', 'connectToShadowDb']) {
     const original = factory[method].bind(factory);
-    factory[method] = async (...args) => applyScriptsWhole(await original(...args));
+    factory[method] = async (...args) => applyDeploySettings(applyScriptsWhole(await original(...args)));
   }
   return factory;
 }

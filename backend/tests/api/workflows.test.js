@@ -6,7 +6,7 @@
 //   • Web Push subscription registration & stale subscription cleanup
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import * as webpushNs from 'web-push';
-import { actor, createClass, createUser, enroll, loginAs, prepare, prisma, uid } from '../helpers/index.js';
+import { actor, createClass, createSection, createUser, enroll, loginAs, prepare, prisma, uid } from '../helpers/index.js';
 import { buildPushPayload, sendPushToUsers, setPushSenderForTest } from '../../src/services/push.js';
 import { notify } from '../../src/services/notifications.js';
 import { env } from '../../src/config/env.js';
@@ -151,7 +151,7 @@ describe('Academic workflows & Web Push API', () => {
   it('enrolls an entire section into an active class in one click while skipping duplicates', async () => {
     const admin = await actor('ADMIN');
     const teacher = await actor('TEACHER');
-    const section = await prisma.section.create({ data: { name: uid('BSIT-3A') } });
+    const section = await createSection({ name: uid('BSIT-3A') });
     const cls = await createClass(teacher.user, { sectionId: section.id });
 
     const s1 = await createUser('STUDENT');

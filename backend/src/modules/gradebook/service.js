@@ -30,9 +30,12 @@ export async function loadStructure(classId, db = prisma) {
 
 /** Settings object consumed by compute.js. */
 export async function gradingSettings(cls, db = prisma) {
+  // A class with no scale of its own uses the default of its school (or the installation's default
+  // when the school has none yet).
   const scale = cls.gradingScaleId
     ? await db.gradingScale.findUnique({ where: { id: cls.gradingScaleId }, include: { entries: true } })
-    : await db.gradingScale.findFirst({ where: { isDefault: true }, include: { entries: true } });
+    : (await db.gradingScale.findFirst({ where: { isDefault: true, ...(cls.schoolId ? { schoolId: cls.schoolId } : {}) }, include: { entries: true } }))
+      ?? (await db.gradingScale.findFirst({ where: { isDefault: true }, include: { entries: true } }));
   return {
     treatMissingAsZero: cls.treatMissingAsZero,
     transmutationBase: cls.transmutationBase,

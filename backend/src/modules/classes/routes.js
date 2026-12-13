@@ -14,6 +14,7 @@ import { validate } from '../../middleware/validate.js';
 import { audit } from '../../services/audit.js';
 import { hasPermission } from '../../services/permissions.js';
 import { getSetting } from '../../services/settings.js';
+import { schoolOfRequest } from '../../services/school.js';
 import { createDefaultGradeSetup } from '../gradebook/defaults.js';
 import { copyModule } from '../content/routes.js';
 import { loadClassAccess, requireClassManager, requireWritableClassManager } from './access.js';
@@ -26,7 +27,7 @@ export const CLASS_COLORS = ['indigo', 'violet', 'sky', 'teal', 'emerald', 'ambe
 
 const listInclude = {
   course: { select: { id: true, code: true, title: true, units: true } },
-  section: { select: { id: true, name: true } },
+  section: { select: { id: true, name: true, campusId: true, yearLevel: true, programId: true } },
   semester: { select: { id: true, name: true, startDate: true, endDate: true, isCurrent: true, academicYear: { select: { id: true, name: true } } } },
   teacher: { select: { ...userSelect, email: true } },
   schedules: { orderBy: [{ dayOfWeek: 'asc' }, { startTime: 'asc' }] },
@@ -36,6 +37,9 @@ export function serializeClass(cls, { role, counts } = {}) {
   const manage = role === 'TEACHER' || role === 'ADMIN';
   return {
     id: cls.id,
+    // The school (and, through the section, the campus) the class belongs to: a teacher of one
+    // school never sees a class of another, and the class form filters sections by campus.
+    schoolId: cls.schoolId,
     course: cls.course,
     section: cls.section,
     semester: cls.semester
@@ -146,7 +150,11 @@ classesRouter.get(
     };
     if (req.user.role === 'TEACHER') where.teacherId = req.user.id;
     else if (req.user.role === 'STUDENT') where.enrollments = { some: { studentId: req.user.id, status: 'ENROLLED' } };
-    else if (q.teacherId) where.teacherId = q.teacherId;
+    else {
+      // An administrator sees the classes of their school (a platform administrator, of every one).
+      if (req.user.schoolId) where.schoolId = req.user.schoolId;
+      if (q.teacherId) where.teacherId = q.teacherId;
+    }
 
     const [total, classes] = await Promise.all([
       prisma.class.count({ where }),
@@ -191,6 +199,8 @@ const classBody = z.object({
     .optional(),
   sectionId: zId.nullable().optional(),
   newSectionName: z.string().trim().min(1).max(60).optional(),
+  /** The campus the class meets in: the section list is filtered by it, and a new section joins it. */
+  campusId: zId.nullable().optional(),
   semesterId: zId,
   teacherId: zId.optional(),
   description: z.string().trim().max(2000).nullable().optional(),
@@ -215,24 +225,29 @@ classesRouter.post('/', requireRole('TEACHER', 'ADMIN'), validate({ body: classB
 
   let teacherId = req.user.id;
   let teacherDepartmentId = req.user.role === 'TEACHER' ? req.user.teacherProfile?.departmentId ?? null : null;
+  let teacherSchoolId = req.user.schoolId ?? null;
   if (req.user.role === 'ADMIN') {
     if (!body.teacherId) throw fieldErrors({ teacherId: 'Choose the teacher for this class.' });
     const teacher = await prisma.user.findFirst({
       where: { id: body.teacherId, role: 'TEACHER', status: 'ACTIVE' },
-      select: { id: true, teacherProfile: { select: { departmentId: true } } },
+      select: { id: true, schoolId: true, teacherProfile: { select: { departmentId: true } } },
     });
     if (!teacher) throw fieldErrors({ teacherId: 'Choose an active teacher account.' });
     teacherId = teacher.id;
     teacherDepartmentId = teacher.teacherProfile?.departmentId ?? null;
+    teacherSchoolId = teacher.schoolId ?? teacherSchoolId ?? (await schoolOfRequest(req))?.id ?? null;
   }
   const semester = await prisma.semester.findUnique({ where: { id: body.semesterId } });
   if (!semester) throw fieldErrors({ semesterId: 'Choose a semester.' });
+  // A class belongs to one school: its teacher's, or (for a platform administrator) the semester's.
+  const schoolId = req.user.role === 'TEACHER' ? teacherSchoolId : (teacherSchoolId ?? semester.schoolId);
+  if (req.user.schoolId && semester.schoolId !== req.user.schoolId) throw fieldErrors({ semesterId: 'Choose a semester of your school.' });
   const classmatesDefault = await getSetting('privacy.classmatesVisibleDefault');
 
   const cls = await prisma.$transaction(async (tx) => {
     let courseId = body.courseId;
     if (courseId) {
-      const course = await tx.course.findFirst({ where: { id: courseId, isActive: true }, select: { id: true, departmentId: true } });
+      const course = await tx.course.findFirst({ where: { id: courseId, isActive: true, ...(schoolId ? { schoolId } : {}) }, select: { id: true, departmentId: true, schoolId: true } });
       if (!course) throw fieldErrors({ courseId: 'Choose a course from the list.' });
       if (teacherDepartmentId && course.departmentId && course.departmentId !== teacherDepartmentId) {
         throw fieldErrors({ courseId: 'Choose a course from your assigned department.' });
@@ -241,8 +256,8 @@ classesRouter.post('/', requireRole('TEACHER', 'ADMIN'), validate({ body: classB
       const code = plainText(body.newCourse.code, 20).toUpperCase().replace(/\s+/g, ' ');
       const title = plainText(body.newCourse.title, 150);
       if (!code || !title) throw fieldErrors({ 'newCourse.code': 'Enter a subject code and title.' });
-      const existing = await tx.course.findFirst({ where: { code: { equals: code, mode: 'insensitive' } } });
-      courseId = existing ? existing.id : (await tx.course.create({ data: { code, title, units: body.newCourse.units, departmentId: teacherDepartmentId } })).id;
+      const existing = await tx.course.findFirst({ where: { code: { equals: code, mode: 'insensitive' }, ...(schoolId ? { schoolId } : {}) } });
+      courseId = existing ? existing.id : (await tx.course.create({ data: { code, title, units: body.newCourse.units, departmentId: teacherDepartmentId, ...(schoolId ? { schoolId } : {}) } })).id;
       if (existing && teacherDepartmentId) {
         const existingCourse = await tx.course.findUnique({ where: { id: existing.id }, select: { departmentId: true } });
         if (existingCourse?.departmentId && existingCourse.departmentId !== teacherDepartmentId) {
@@ -253,13 +268,17 @@ classesRouter.post('/', requireRole('TEACHER', 'ADMIN'), validate({ body: classB
 
     let sectionId = body.sectionId ?? null;
     if (sectionId) {
-      if (!(await tx.section.findUnique({ where: { id: sectionId }, select: { id: true } }))) {
-        throw fieldErrors({ sectionId: 'Choose a section from the list.' });
-      }
+      const section = await tx.section.findFirst({
+        where: { id: sectionId, ...(schoolId ? { schoolId } : {}) },
+        select: { id: true, campusId: true },
+      });
+      if (!section) throw fieldErrors({ sectionId: 'Choose a section from the list.' });
     } else if (body.newSectionName) {
       const name = plainText(body.newSectionName, 60);
-      const existing = await tx.section.findFirst({ where: { name: { equals: name, mode: 'insensitive' } } });
-      sectionId = existing ? existing.id : (await tx.section.create({ data: { name } })).id;
+      const existing = await tx.section.findFirst({ where: { name: { equals: name, mode: 'insensitive' }, ...(schoolId ? { schoolId } : {}) } });
+      sectionId = existing
+        ? existing.id
+        : (await tx.section.create({ data: { name, ...(schoolId ? { schoolId } : {}), ...(body.campusId ? { campusId: body.campusId } : teacherDepartmentId ? { departmentId: teacherDepartmentId } : {}) } })).id;
     }
 
     const duplicate = await tx.class.findFirst({
@@ -276,6 +295,7 @@ classesRouter.post('/', requireRole('TEACHER', 'ADMIN'), validate({ body: classB
         sectionId,
         semesterId: body.semesterId,
         teacherId,
+        ...(schoolId ? { schoolId } : {}),
         description: body.description ? plainText(body.description, 2000) : null,
         room: body.room ? plainText(body.room, 60) : null,
         color: body.color ?? CLASS_COLORS[Math.floor(Math.random() * CLASS_COLORS.length)],
@@ -361,7 +381,7 @@ classesRouter.patch('/:classId', validate({ params: idParams('classId'), body: u
   if (body.syllabusHtml !== undefined) data.syllabusHtml = sanitizeRichText(body.syllabusHtml);
   if (body.learningOutcomes !== undefined) data.learningOutcomes = body.learningOutcomes.map((o) => plainText(o, 500)).filter(Boolean);
   if (body.sectionId !== undefined) {
-    if (body.sectionId && !(await prisma.section.findUnique({ where: { id: body.sectionId }, select: { id: true } }))) {
+    if (body.sectionId && !(await prisma.section.findFirst({ where: { id: body.sectionId, schoolId: cls.schoolId }, select: { id: true } }))) {
       throw fieldErrors({ sectionId: 'Choose a section from the list.' });
     }
     data.sectionId = body.sectionId;
@@ -438,6 +458,7 @@ classesRouter.post('/:classId/copy', requireRole('TEACHER', 'ADMIN'), validate({
   }
   const semester = await prisma.semester.findUnique({ where: { id: body.semesterId } });
   if (!semester) throw fieldErrors({ semesterId: 'Choose a semester.' });
+  if (semester.schoolId !== source.schoolId) throw fieldErrors({ semesterId: 'Choose a semester of the same school as this class.' });
 
   let teacherId = source.teacherId;
   if (req.user.role === 'ADMIN' && body.teacherId) {
@@ -449,13 +470,13 @@ classesRouter.post('/:classId/copy', requireRole('TEACHER', 'ADMIN'), validate({
   const outcome = await prisma.$transaction(async (tx) => {
     let sectionId = body.sectionId !== undefined ? body.sectionId : source.sectionId;
     if (sectionId) {
-      if (!(await tx.section.findUnique({ where: { id: sectionId }, select: { id: true } }))) {
+      if (!(await tx.section.findFirst({ where: { id: sectionId, schoolId: source.schoolId }, select: { id: true } }))) {
         throw fieldErrors({ sectionId: 'Choose a section from the list.' });
       }
     } else if (body.newSectionName) {
       const name = plainText(body.newSectionName, 60);
-      const existing = await tx.section.findFirst({ where: { name: { equals: name, mode: 'insensitive' } } });
-      sectionId = existing ? existing.id : (await tx.section.create({ data: { name } })).id;
+      const existing = await tx.section.findFirst({ where: { name: { equals: name, mode: 'insensitive' }, schoolId: source.schoolId } });
+      sectionId = existing ? existing.id : (await tx.section.create({ data: { name, schoolId: source.schoolId } })).id;
     }
 
     const duplicate = await tx.class.findFirst({
@@ -472,6 +493,7 @@ classesRouter.post('/:classId/copy', requireRole('TEACHER', 'ADMIN'), validate({
         sectionId,
         semesterId: body.semesterId,
         teacherId,
+        schoolId: source.schoolId,
         description: source.description,
         room: body.room !== undefined ? (body.room ? plainText(body.room, 60) : null) : source.room,
         color: body.color ?? source.color,

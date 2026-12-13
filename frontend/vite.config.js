@@ -7,7 +7,10 @@ import { defineConfig } from 'vite';
 const apiTarget = process.env.VITE_API_PROXY ?? 'http://127.0.0.1:4000';
 // Extra host names the dev server answers to (comma separated), e.g. ".example.dev" when the
 // dev server sits behind a tunnel or a cloud workspace proxy.
-const extraHosts = (process.env.DEV_ALLOWED_HOSTS ?? '').split(',').map((h) => h.trim()).filter(Boolean);
+// A cloud workspace serves the dev server through a proxy under its own host name (Arena/E2B:
+// 5173-<sandbox>.e2b.app), which is also answered — so the live preview loads without setting
+// DEV_ALLOWED_HOSTS by hand.
+const extraHosts = [...(process.env.DEV_ALLOWED_HOSTS ?? '').split(','), '.e2b.app'].map((h) => h.trim()).filter(Boolean);
 
 const proxy = {
   // xfwd passes X-Forwarded-* on, so the API sees the original protocol and client address.

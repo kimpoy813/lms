@@ -11,6 +11,7 @@ import { runDueJobs } from './services/scheduler.js';
 import { adminSystemRouter } from './modules/admin/system.js';
 import { adminUsersRouter } from './modules/admin/users.js';
 import { catalogRouter } from './modules/admin/catalog.js';
+import { schoolsRouter } from './modules/admin/schools.js';
 import { aiRouter } from './modules/ai/routes.js';
 import { classAnalyticsRouter } from './modules/analytics/routes.js';
 import { announcementsRouter } from './modules/announcements/routes.js';
@@ -99,6 +100,7 @@ apiRouter.use('/programming', programmingRouter);
 apiRouter.use('/ai', aiRouter);
 apiRouter.use(CONTENT_PREFIXES, requireAuth);
 apiRouter.use('/', contentRouter);
+apiRouter.use('/admin/schools', requireAuth, schoolsRouter);
 apiRouter.use('/admin/users', requireAuth, adminUsersRouter);
 apiRouter.use('/admin', requireAuth, adminSystemRouter);
 

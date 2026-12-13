@@ -14,13 +14,14 @@ describe('whole-class semester rollover (POST /api/classes/:classId/copy)', () =
     // Create a second semester & section to roll over into
     const ay = await prisma.academicYear.create({
       data: {
+        schoolId: cls.schoolId,
         name: `2027-2028-${Date.now()}`,
         startDate: new Date('2027-08-01'),
         endDate: new Date('2028-05-31'),
       },
     });
     const nextSem = await prisma.semester.create({
-      data: { academicYearId: ay.id, name: 'Second Semester', startDate: new Date('2027-11-01'), endDate: new Date('2028-03-31'), isCurrent: false },
+      data: { schoolId: cls.schoolId, academicYearId: ay.id, name: 'Second Semester', startDate: new Date('2027-11-01'), endDate: new Date('2028-03-31'), isCurrent: false },
     });
 
     // Populate source class: syllabus, custom grade period, module + 2 lessons (with prerequisite), assignment, quiz

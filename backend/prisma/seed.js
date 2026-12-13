@@ -19,34 +19,111 @@ const { prisma, disconnect } = await import('../src/db/prisma.js');
 const { hashPassword, passwordPolicyError } = await import('../src/lib/password.js');
 const { syncPermissionCatalog } = await import('../src/services/permissions.js');
 const { ensureStorage } = await import('../src/services/storage.js');
+const { defaultSchool } = await import('../src/services/school.js');
 
 const DEMO_PASSWORD = 'Demo-Pass-2026';
 const DEMO_DOMAIN = 'discenda.demo';
 const warnings = [];
 const log = (msg) => console.log(`  ${msg}`);
 
+// The seven campuses of Ilocos Sur Polytechnic State College, for a first look at the pickers. An
+// installation that is not ISPSC renames or removes them in Admin → Schools.
+const ISPSC_CAMPUSES = [
+  ['MAIN', 'Main Campus', 'Candon City', 'Brgy. San Nicolas, Candon City, Ilocos Sur'],
+  ['STA-MARIA', 'Santa Maria Campus', 'Santa Maria', 'Santa Maria, Ilocos Sur'],
+  ['NARVACAN', 'Narvacan Campus', 'Narvacan', 'Narvacan, Ilocos Sur'],
+  ['SANTIAGO', 'Santiago Campus', 'Santiago', 'Santiago, Ilocos Sur'],
+  ['TAGUDIN', 'Tagudin Campus', 'Tagudin', 'Tagudin, Ilocos Sur'],
+  ['CANDON', 'Candon City Campus', 'Candon City', 'Candon City, Ilocos Sur'],
+  ['CERVANTES', 'Cervantes Campus', 'Cervantes', 'Cervantes, Ilocos Sur'],
+];
+
+const COLLEGE_BANDS = [
+  [97, '1.00', 'Excellent'], [94, '1.25', 'Very Good'], [91, '1.50', 'Very Good'], [88, '1.75', 'Good'], [85, '2.00', 'Good'],
+  [82, '2.25', 'Satisfactory'], [79, '2.50', 'Satisfactory'], [76, '2.75', 'Fair'], [75, '3.00', 'Passed'],
+  [0, '5.00', 'Failed'],
+];
+/** A DepEd-style scale for a school of kind K12, SENIOR_HIGH or JUNIOR_HIGH. */
+const BASIC_EDUCATION_BANDS = [
+  [90, 'Outstanding', 'Outstanding'], [85, 'Very Satisfactory', 'Very Satisfactory'], [80, 'Satisfactory', 'Satisfactory'],
+  [75, 'Fairly Satisfactory', 'Fairly Satisfactory'], [0, 'Did Not Meet Expectations', 'Did Not Meet Expectations'],
+];
+
+/** One grading scale, created when the school has none of its own yet. */
+async function ensureScale(school, bands, { name, description }) {
+  const existing = await prisma.gradingScale.findFirst({ where: { schoolId: school.id, isDefault: true } });
+  if (existing) return existing;
+  return prisma.gradingScale.create({
+    data: {
+      schoolId: school.id, name, description, isDefault: true,
+      entries: { create: bands.map(([minPercent, label, remark]) => ({ minPercent, label, remark, isPassing: minPercent > 0 })) },
+    },
+  });
+}
+
+const PLACEHOLDER_SCHOOL_NAMES = ['Main school', 'Discenda University'];
+const PLACEHOLDER_SETTING_NAMES = ['', 'Discenda University'];
+
+const initialsOf = (name) => name.split(/\s+/).map((w) => w[0]).join('').toUpperCase().slice(0, 8);
+
+/**
+ * The installation's first school, and the campuses it already has.
+ *
+ * The school *is* the institution, so its name is the name that counts: the sign-in page shows it
+ * (GET /api/auth/config prefers it over the setting). The migration creates `school-main` from
+ * DISCENDA_SCHOOL_NAME/DISCENDA_SCHOOL_CODE, or as a placeholder; a school still carrying the
+ * placeholder takes the name an administrator typed under Settings, and the setting follows the
+ * school's name when the school has one — so a demo seeded as a college says so on the sign-in page.
+ */
+async function firstSchool() {
+  let school = await defaultSchool();
+  if (!school) throw new Error('No school exists. Run the database migration first.');
+  const setting = await prisma.systemSetting.findUnique({ where: { key: 'institution.name' } });
+  const settingName = setting?.value?.trim() ?? '';
+  if (PLACEHOLDER_SCHOOL_NAMES.includes(school.name) && !PLACEHOLDER_SETTING_NAMES.includes(settingName)) {
+    school = await prisma.school.update({
+      where: { id: school.id },
+      data: { name: settingName, code: school.code === 'MAIN' ? initialsOf(settingName) : school.code },
+    });
+    log(`named the school "${school.name}" after the institution name in settings`);
+  } else if (!PLACEHOLDER_SCHOOL_NAMES.includes(school.name) && PLACEHOLDER_SETTING_NAMES.includes(settingName)) {
+    // The sign-in page would otherwise show the shipped placeholder instead of the school's name.
+    await prisma.systemSetting.upsert({
+      where: { key: 'institution.name' },
+      create: { key: 'institution.name', value: school.name },
+      update: { value: school.name },
+    });
+    log(`set the institution name to "${school.name}"`);
+  }
+  if ((await prisma.campus.count({ where: { schoolId: school.id } })) === 0) {
+    const isp = /ilocos\s+sur\s+polytechnic/i.test(school.name);
+    const rows = isp ? ISPSC_CAMPUSES : [['MAIN', 'Main Campus', 'Main', null]];
+    await prisma.campus.createMany({
+      data: rows.map(([code, campusName, shortName, address]) => ({
+        schoolId: school.id, code, name: isp ? `ISPSC ${campusName}` : campusName, shortName, address, isActive: true,
+      })),
+    });
+    log(`created ${rows.length} campus${rows.length === 1 ? '' : 'es'} for ${school.name}`);
+  }
+  return school;
+}
+
 async function essentials() {
   await ensureStorage();
   await syncPermissionCatalog();
-  if (!(await prisma.gradingScale.findFirst({ where: { isDefault: true } }))) {
-    const bands = [
-      [97, '1.00', 'Excellent'], [94, '1.25', 'Very Good'], [91, '1.50', 'Very Good'], [88, '1.75', 'Good'], [85, '2.00', 'Good'],
-      [82, '2.25', 'Satisfactory'], [79, '2.50', 'Satisfactory'], [76, '2.75', 'Fair'], [75, '3.00', 'Passed'],
-    ];
-    await prisma.gradingScale.create({
-      data: {
-        name: 'Collegiate 1.00–5.00', description: 'Numeric college grading system (1.00 highest, 3.00 passing, 5.00 failed).', isDefault: true,
-        entries: { create: [...bands.map(([minPercent, label, remark]) => ({ minPercent, label, remark, isPassing: true })), { minPercent: 0, label: '5.00', remark: 'Failed', isPassing: false }] },
-      },
-    });
-    log('created the default grading scale');
-  }
+  const school = await firstSchool();
+  await ensureScale(school, COLLEGE_BANDS, {
+    name: 'Collegiate 1.00–5.00',
+    description: 'Numeric college grading system (1.00 highest, 3.00 passing, 5.00 failed).',
+  });
   const email = process.env.SEED_ADMIN_EMAIL?.trim().toLowerCase();
   const password = process.env.SEED_ADMIN_PASSWORD;
+  // The first administrator belongs to the first school. (An account with no school is a platform
+  // administrator, who may create further schools; see Admin → Schools.)
   if (email && password && (await prisma.user.count({ where: { role: 'ADMIN', isDemo: false } })) === 0) {
     const problem = passwordPolicyError(password, { email });
     if (problem) throw new Error(`SEED_ADMIN_PASSWORD is not acceptable: ${problem}`);
-    await prisma.user.create({ data: { email, passwordHash: await hashPassword(password), role: 'ADMIN', status: 'ACTIVE', firstName: 'System', lastName: 'Administrator', emailVerifiedAt: new Date(), mustChangePassword: true } });
+    await prisma.user.create({ data: { email, passwordHash: await hashPassword(password), role: 'ADMIN', schoolId: school.id, status: 'ACTIVE', firstName: 'System', lastName: 'Administrator', emailVerifiedAt: new Date(), mustChangePassword: true } });
     log(`created the administrator ${email} (must change the password at first sign-in)`);
   }
 }
@@ -110,24 +187,42 @@ async function demo() {
   const now = new Date();
 
   // ── Catalogue ──────────────────────────────────────────────────────────────
-  const dept = await prisma.department.create({ data: { code: 'CCS', name: 'College of Computer Studies' } });
-  const gen = await prisma.department.create({ data: { code: 'CAS', name: 'College of Arts and Sciences' } });
-  const bsit = await prisma.academicProgram.create({ data: { code: 'BSIT', name: 'Bachelor of Science in Information Technology', departmentId: dept.id, durationYears: 4 } });
-  const bscs = await prisma.academicProgram.create({ data: { code: 'BSCS', name: 'Bachelor of Science in Computer Science', departmentId: dept.id, durationYears: 4 } });
-  const year = await prisma.academicYear.create({ data: { name: 'AY 2026–2027', startDate: new Date('2026-08-01'), endDate: new Date('2027-05-31'), isCurrent: true } });
-  const semester = await prisma.semester.create({ data: { academicYearId: year.id, name: 'First Semester', startDate: new Date('2026-08-03'), endDate: new Date('2026-12-18'), isCurrent: true } });
-  await prisma.semester.create({ data: { academicYearId: year.id, name: 'Second Semester', startDate: new Date('2027-01-11'), endDate: new Date('2027-05-28') } });
+  // The demo lives in the main school, on its Main Campus: the campus picker then has something to
+  // filter by, and the second campus has a department and a section so filtering is visible.
+  const school = await defaultSchool();
+  if (!school) throw new Error('No school exists. Run "npm run db:migrate" first.');
+  const campuses = await prisma.campus.findMany({ where: { schoolId: school.id }, orderBy: { createdAt: 'asc' } });
+  const mainCampus = campuses.find((c) => c.code === 'MAIN') ?? campuses[0] ?? null;
+  const otherCampus = campuses.find((c) => c.id !== mainCampus?.id) ?? null;
+  const dept = await prisma.department.create({ data: { schoolId: school.id, campusId: mainCampus?.id ?? null, code: 'CCS', name: 'College of Computer Studies' } });
+  const gen = await prisma.department.create({ data: { schoolId: school.id, campusId: mainCampus?.id ?? null, code: 'CAS', name: 'College of Arts and Sciences' } });
+  const teched = otherCampus
+    ? await prisma.department.create({ data: { schoolId: school.id, campusId: otherCampus.id, code: 'CTE', name: 'College of Teacher Education' } })
+    : null;
+  const bsit = await prisma.academicProgram.create({ data: { schoolId: school.id, code: 'BSIT', name: 'Bachelor of Science in Information Technology', departmentId: dept.id, durationYears: 4 } });
+  const bscs = await prisma.academicProgram.create({ data: { schoolId: school.id, code: 'BSCS', name: 'Bachelor of Science in Computer Science', departmentId: dept.id, durationYears: 4 } });
+  const bsed = teched
+    ? await prisma.academicProgram.create({ data: { schoolId: school.id, code: 'BSEd', name: 'Bachelor of Secondary Education', departmentId: teched.id, durationYears: 4 } })
+    : null;
+  const year = await prisma.academicYear.create({ data: { schoolId: school.id, name: 'AY 2026–2027', startDate: new Date('2026-08-01'), endDate: new Date('2027-05-31'), isCurrent: true } });
+  const semester = await prisma.semester.create({ data: { schoolId: school.id, academicYearId: year.id, name: 'First Semester', startDate: new Date('2026-08-03'), endDate: new Date('2026-12-18'), isCurrent: true } });
+  await prisma.semester.create({ data: { schoolId: school.id, academicYearId: year.id, name: 'Second Semester', startDate: new Date('2027-01-11'), endDate: new Date('2027-05-28') } });
   const courses = {};
   for (const [code, title, departmentId] of [['IT 101', 'Introduction to Computing', dept.id], ['CS 201', 'Data Structures and Algorithms', dept.id], ['GE 105', 'Purposive Communication', gen.id], ['IT 205', 'Web Systems and Technologies', dept.id]]) {
-    courses[code] = await prisma.course.create({ data: { code, title, units: 3, departmentId } });
+    courses[code] = await prisma.course.create({ data: { schoolId: school.id, code, title, units: 3, departmentId } });
   }
   const sections = {};
-  for (const [name, programId, yearLevel] of [['BSIT 1A', bsit.id, 1], ['BSIT 1B', bsit.id, 1], ['BSCS 2A', bscs.id, 2]]) {
-    sections[name] = await prisma.section.create({ data: { name, programId, yearLevel } });
+  for (const [name, programId, yearLevel, campusId] of [
+    ['BSIT 1A', bsit.id, 1, mainCampus?.id ?? null],
+    ['BSIT 1B', bsit.id, 1, mainCampus?.id ?? null],
+    ['BSCS 2A', bscs.id, 2, mainCampus?.id ?? null],
+    ...(bsed ? [['BSEd 1A', bsed.id, 1, otherCampus.id]] : []),
+  ]) {
+    sections[name] = await prisma.section.create({ data: { schoolId: school.id, name, programId, yearLevel, campusId } });
   }
 
   // ── People ─────────────────────────────────────────────────────────────────
-  const base = { passwordHash, status: 'ACTIVE', emailVerifiedAt: now, isDemo: true };
+  const base = { passwordHash, schoolId: school.id, status: 'ACTIVE', emailVerifiedAt: now, isDemo: true };
   await prisma.user.create({ data: { ...base, email: `admin@${DEMO_DOMAIN}`, role: 'ADMIN', firstName: 'Andrea', lastName: 'Villanueva' } });
   await prisma.user.create({
     data: { ...base, email: `teacher@${DEMO_DOMAIN}`, role: 'TEACHER', firstName: 'Maria', lastName: 'Santos', teacherProfile: { create: { employeeNumber: 'EMP-2015-014', departmentId: dept.id, position: 'Assistant Professor', specialization: 'Software Engineering', consultationHours: 'Tue & Thu, 3:00–5:00 PM, CCS Faculty Room' } } },
@@ -145,10 +240,30 @@ async function demo() {
     studentRows.push(await prisma.user.create({
       data: {
         ...base, email: i === 0 ? `student@${DEMO_DOMAIN}` : `student${i + 1}@${DEMO_DOMAIN}`, role: 'STUDENT', firstName, lastName,
-        studentProfile: { create: { studentNumber: `2026-${String(1001 + i).padStart(5, '0')}`, programId: second ? bscs.id : bsit.id, sectionId: (second ? sections['BSCS 2A'] : sections['BSIT 1A']).id, yearLevel: second ? 2 : 1 } },
+        studentProfile: { create: { studentNumber: `2026-${String(1001 + i).padStart(5, '0')}`, schoolId: school.id, programId: second ? bscs.id : bsit.id, sectionId: (second ? sections['BSCS 2A'] : sections['BSIT 1A']).id, yearLevel: second ? 2 : 1 } },
       },
     }));
   }
+  // A second institution, and the account that creates schools: an administrator belonging to no
+  // one school, who therefore sees every school and may add more. (Its own catalogue is empty on
+  // purpose — filling it in is what the spreadsheet template is for.)
+  const deped = await prisma.school.create({
+    data: {
+      code: 'ISNHS', name: 'Ilocos Sur National High School', shortName: 'ISNHS', kind: 'SENIOR_HIGH',
+      address: 'Vigan City, Ilocos Sur', isDefault: false,
+      campuses: { create: [{ code: 'MAIN', name: 'ISNHS Main Campus', shortName: 'Main', address: 'Vigan City, Ilocos Sur' }] },
+    },
+  });
+  // The high school grades the DepEd way, not the way the college does.
+  await ensureScale(deped, BASIC_EDUCATION_BANDS, {
+    name: 'DepEd (Senior High)',
+    description: 'DepEd descriptors: Outstanding (90 and above) to Did Not Meet Expectations.',
+  });
+  await prisma.user.create({
+    data: {
+      ...base, schoolId: null, email: `platform@${DEMO_DOMAIN}`, role: 'ADMIN', firstName: 'Ilocos', lastName: 'Platform',
+    },
+  });
   // One account waiting for approval, for the administrator's dashboard.
   await prisma.user.create({ data: { ...base, isDemo: true, status: 'PENDING', email: `pending.teacher@${DEMO_DOMAIN}`, role: 'TEACHER', firstName: 'Liza', lastName: 'Domingo', teacherProfile: { create: {} } } });
   log(`created ${names.length} students, 2 teachers and an administrator`);
@@ -467,6 +582,10 @@ if (seededDemo) {
   console.log(`  Administrator  admin@${DEMO_DOMAIN}`);
   console.log(`  Teacher        teacher@${DEMO_DOMAIN}   (also teacher2@${DEMO_DOMAIN})`);
   console.log(`  Student        student@${DEMO_DOMAIN}   (also student2 … student10@${DEMO_DOMAIN})`);
+  // A second school, to try the schools and campuses of an installation that serves more than one
+  // institution — and the account that creates schools (an administrator belonging to no school).
+  const platform = await prisma.user.findUnique({ where: { email: `platform@${DEMO_DOMAIN}` } });
+  if (platform) console.log(`  Platform admin platform@${DEMO_DOMAIN}   (every school; creates new ones)`);
 }
 if (warnings.length > 0) {
   console.warn(`\nSeed finished with ${warnings.length} warning(s):`);

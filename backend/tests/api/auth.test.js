@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   actor, anonymous, app, clearSetting, createUser, loginAs, PASSWORD, prepare, prisma, setSetting, uid,
+  createDepartment,
 } from '../helpers/index.js';
 import request from 'supertest';
 
@@ -236,7 +237,7 @@ describe('self-registration', () => {
       const missingDepartment = await anonymous().post('/api/auth/register').send(form({ role: 'TEACHER', studentNumber: undefined }));
       expect(missingDepartment.status).toBe(422);
       expect(missingDepartment.body.error.details.fields.departmentId).toBeTruthy();
-      const department = await prisma.department.create({ data: { code: uid('DEP').toUpperCase(), name: 'Teacher Signup Department' } });
+      const department = await createDepartment({ name: 'Teacher Signup Department' });
       const body = form({ role: 'TEACHER', studentNumber: undefined, departmentId: department.id });
       const open = await anonymous().post('/api/auth/register').send(body);
       expect(open.status).toBe(201);
@@ -254,7 +255,7 @@ describe('self-registration', () => {
     // An admin whose queue the request should land in, plus one who can no longer act on it.
     const onDuty = await createUser('ADMIN');
     const retired = await createUser('ADMIN', { status: 'SUSPENDED' });
-    const department = await prisma.department.create({ data: { code: uid('DEP').toUpperCase(), name: 'Notification Department' } });
+    const department = await createDepartment({ name: 'Notification Department' });
     await setSetting('registration.allowTeacherSelfSignup', true);
     try {
       const body = form({ role: 'TEACHER', studentNumber: undefined, departmentId: department.id });
@@ -389,11 +390,11 @@ describe('changing the password', () => {
 describe('profile', () => {
   it('lets a teacher choose an active department on their profile', async () => {
     const teacher = await actor('TEACHER');
-    const department = await prisma.department.create({ data: { code: uid('DEP').toUpperCase(), name: 'Profile Department' } });
+    const department = await createDepartment({ name: 'Profile Department' });
     const updated = await teacher.patch('/api/auth/profile', { teacherProfile: { departmentId: department.id } });
     expect(updated.status).toBe(200);
     expect(updated.body.data.teacherProfile.departmentId).toBe(department.id);
-    const inactive = await prisma.department.create({ data: { code: uid('DEP').toUpperCase(), name: 'Inactive Department', isActive: false } });
+    const inactive = await createDepartment({ name: 'Inactive Department', isActive: false });
     const rejected = await teacher.patch('/api/auth/profile', { teacherProfile: { departmentId: inactive.id } });
     expect(rejected.status).toBe(422);
     expect(rejected.body.error.details.fields['teacherProfile.departmentId']).toMatch(/active department/);

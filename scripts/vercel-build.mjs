@@ -165,7 +165,22 @@ if (!migrate) {
   await settleFailedMigrations(databaseUrl);
   // NODE_ENV is set here on purpose: outside production the seed would load the demo school.
   const env = { ...prismaEnv, DATABASE_URL: databaseUrl, NODE_ENV: 'production' };
-  run('Creating or updating the database tables', [prisma, 'migrate', 'deploy'], { cwd: backend, env });
+  // The database was created with an unknown database, so the session setting a migration may
+  // read (`discenda.school_name`) is taken from the environment instead — and the deployment has
+  // no database at all, so the variable is forwarded inside each migration script (see below).
+  const schoolName = env.DISCENDA_SCHOOL_NAME?.trim();
+  const schoolCode = env.DISCENDA_SCHOOL_CODE?.trim();
+  if (schoolName || schoolCode) {
+    // A migration may name the database's first school. It reads the name and code from its
+    // session, which this entry script sets before handing over to `prisma migrate deploy`.
+    console.log(`\n▸ The database's first school: ${schoolName ?? '(from the deployment)'}${schoolCode ? ` (${schoolCode})` : ''}`);
+    run('Creating or updating the database tables', [path.join(backend, 'scripts', 'migrate-deploy.js')], {
+      cwd: backend,
+      env: { ...env, DISCENDA_SCHOOL_NAME: schoolName ?? '', DISCENDA_SCHOOL_CODE: schoolCode ?? '' },
+    });
+  } else {
+    run('Creating or updating the database tables', [prisma, 'migrate', 'deploy'], { cwd: backend, env });
+  }
   run('Role permissions, default grading scale, first administrator', ['prisma/seed.js'], { cwd: backend, env });
 }
 
