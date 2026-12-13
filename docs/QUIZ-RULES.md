@@ -23,6 +23,10 @@ examination.
 | Strict rules while answering | On: the rules below apply. Off: leaving the tab is only noted for you, as before |
 | Warnings before an attempt is ended | 0 (the default): the first violation ends the attempt. 1 to 5: that many violations only draw a warning, and the one after them ends the attempt |
 
+The next fieldset, **Access and late work**, holds a password that a student must type to open
+the quiz and the rule for late work; both are described in
+[QUIZ-LATE-WORK.md](QUIZ-LATE-WORK.md).
+
 With no warnings, something the student did not choose — a pop-up of another program that takes
 over the screen, a call on a phone — ends the attempt too, and you reopen it. One or two warnings
 spare you most of that.

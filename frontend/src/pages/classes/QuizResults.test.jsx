@@ -105,6 +105,47 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
+describe('excusing a student', () => {
+  it('offers an excuse with a reason, and marks a missed quiz as excused rather than missed', async () => {
+    // This test needs a different class: put it back afterwards for the others.
+    const before = { students: mockResults.students, stats: mockResults.stats };
+    mockResults.students = [{
+      ...mockResults.students[0],
+      status: 'MISSING',
+      attempts: [],
+      countedAttemptId: null,
+      excused: null,
+    }];
+    mockResults.stats = { ...mockResults.stats, inProgress: 0 };
+    const { api } = await import('../../lib/api.js');
+    const { container, cleanup } = renderResults();
+    await flush();
+
+    // The missed quiz is named as missed until the teacher excuses the student...
+    expect(container.textContent).toContain('Missed');
+
+    // ...and the row offers the excuse in its menu.
+    const menuButton = container.querySelector('button[aria-label^="More for"]');
+    expect(menuButton).toBeTruthy();
+    await act(async () => { menuButton.click(); });
+    await flush();
+    const excuseItem = [...document.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent.includes('Excuse from this quiz'));
+    expect(excuseItem).toBeTruthy();
+    await act(async () => { excuseItem.click(); });
+    await flush();
+
+    // A reason can be written, and excusing posts it.
+    expect(document.body.textContent).toContain('excuse');
+    const save = [...document.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Excuse' && button.closest('[role="dialog"]'));
+    await act(async () => { save.click(); });
+    await flush();
+    expect(api.post).toHaveBeenCalledWith('/quizzes/quiz-1/excusals', expect.objectContaining({ studentId: 'student-1' }));
+
+    cleanup();
+    Object.assign(mockResults, before);
+  });
+});
+
 describe('quiz live monitoring', () => {
   it('shows current question progress and lets the teacher follow an active attempt', async () => {
     const { container, cleanup } = renderResults();

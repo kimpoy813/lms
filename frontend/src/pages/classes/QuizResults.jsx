@@ -22,6 +22,8 @@ const STATUS = {
   TERMINATED: { label: 'Ended: rule violation', tone: 'bad' },
   NEEDS_GRADING: { label: 'Needs grading', tone: 'info' },
   GRADED: { label: 'Done', tone: 'ok' },
+  // Excused by the teacher and not taken: not counted as missed.
+  EXCUSED: { label: 'Excused', tone: 'info' },
 };
 
 export default function QuizResults() {
@@ -51,6 +53,18 @@ export default function QuizResults() {
     invalidate: [...invalidate, ['attempt']],
     success: (r) => (r.answers === 0 ? 'Nothing changed: every answer was checked already.'
       : `${plural(r.answers, 'answer')} checked${r.raised > 0 ? `, ${r.raised} of them right` : ''}.${r.complete > 0 ? ` ${plural(r.complete, 'student')} now ${r.complete === 1 ? 'has' : 'have'} a complete score.` : ''}`),
+  });
+  // Excuse a student from the quiz (or take it back). A reason is asked for when excusing.
+  const [excuseFor, setExcuseFor] = useState(null);
+  const [reason, setReason] = useState('');
+  const excuse = useAction(() => api.post(`/quizzes/${quizId}/excusals`, { studentId: excuseFor.student.id, reason: reason.trim() || null }), {
+    invalidate,
+    success: () => `${excuseFor.student.firstName} is excused: late work costs nothing, and a missed quiz does not count against them.`,
+    onSuccess: () => { setExcuseFor(null); setReason(''); },
+  });
+  const unexcuse = useAction((studentId) => api.delete(`/quizzes/${quizId}/excusals/${studentId}`), {
+    invalidate,
+    success: 'The excusal is taken back: the quiz’s rules apply again.',
   });
   const exportAs = async (format) => {
     try {
@@ -144,11 +158,32 @@ export default function QuizResults() {
                             </div>
                           </div>
                         </Td>
-                        <Td><Badge tone={st.tone} icon={s.status === 'TERMINATED' ? ShieldAlert : undefined}>{st.label}</Badge>{note && <span className="mt-1 block text-xs text-faint">{note}</span>}</Td>
+                        <Td>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge tone={st.tone} icon={s.status === 'TERMINATED' ? ShieldAlert : undefined}>{st.label}</Badge>
+                            {(s.excused || s.attempts.some((a) => a.late && a.late.mark === 'LATE')) && (
+                              <Badge tone={s.excused ? 'info' : 'warn'}>{s.excused ? 'Excused' : 'Late'}</Badge>
+                            )}
+                          </div>
+                          {note && <span className="mt-1 block text-xs text-faint">{note}</span>}
+                          {s.excused?.reason && <span className="mt-1 block text-xs text-faint">Excused: {s.excused.reason}</span>}
+                          {s.attempts.filter((a) => a.late).map((a) => (
+                            <span key={a.id} className="mt-1 block text-xs text-faint">
+                              {a.late.mark === 'LATE' ? `${a.late.percent}% off (${a.late.text})` : a.late.mark === 'WAIVED' ? `nothing off (${a.late.text}, waived)` : `nothing off (${a.late.text}, excused)`}
+                            </span>
+                          ))}
+                        </Td>
                         <Td className="text-right font-semibold tabular-nums">{s.score === null ? '—' : <>{formatScore(s.score)}<span className="font-normal text-faint"> / {formatScore(quiz.totalPoints)}</span></>}</Td>
                         <Td className={cn('hidden text-right tabular-nums sm:table-cell', s.passed === false ? 'text-bad' : 'text-soft')}>{s.percent === null ? '—' : formatPercent(s.percent)}</Td>
                         <Td className="hidden text-soft md:table-cell">{s.lastSubmittedAt ? formatDateTime(s.lastSubmittedAt) : '—'}</Td>
                         <Td className="text-right">
+                          {cls.status === 'ARCHIVED' ? null : (
+                            <Menu trigger={({ toggle, props }) => <Button size="sm" variant="ghost" aria-label={`More for ${s.student.name}`} onClick={toggle} {...props}><History className="size-4" aria-hidden="true" /></Button>}>
+                              {s.excused
+                                ? <MenuItem onClick={() => unexcuse.mutate(s.student.id)}>Take the excusal back</MenuItem>
+                                : <MenuItem onClick={() => { setReason(''); setExcuseFor(s); }}>Excuse from this quiz</MenuItem>}
+                            </Menu>
+                          )}
                           {s.attempts.length === 0 ? null : s.attempts.length === 1
                             ? <Button size="sm" variant={last.needsManualGrading || last.terminated ? 'primary' : 'secondary'} onClick={() => setParams({ attempt: last.id })}>{last.status === 'IN_PROGRESS' ? 'Follow' : last.terminated ? 'Decide' : last.needsManualGrading ? 'Grade' : 'View'}</Button>
                             : (
@@ -169,6 +204,15 @@ export default function QuizResults() {
             )}
 
             {attemptId && <AttemptDialog attemptId={attemptId} invalidate={invalidate} onClose={() => setParams(tab === 'students' ? {} : { tab })} />}
+            <Modal open={Boolean(excuseFor)} onClose={() => setExcuseFor(null)} title={excuseFor ? `Excuse ${excuseFor.student.name}?` : ''}
+              footer={<><Button variant="secondary" onClick={() => setExcuseFor(null)}>Cancel</Button><Button loading={excuse.isPending} onClick={() => excuse.mutate()}>Excuse</Button></>}>
+              <div className="space-y-3 text-sm text-soft">
+                <p>An excused student <strong className="font-semibold text-ink">pays nothing for lateness</strong>, and one who did not take the quiz is not counted as missing it. The student is told that they are excused, without the reason.</p>
+                <Field label="Reason" optional hint="Kept for you and the other teachers of the class, for example “at the regional sports meet”.">
+                  <Textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} maxLength={300} />
+                </Field>
+              </div>
+            </Modal>
             <ConfirmDialog open={confirm === 'pending'} onClose={() => setConfirm(null)} onConfirm={() => release.mutate(true)} loading={release.isPending} tone="primary" title="Some answers are not graded yet" confirmLabel="Release anyway">
               {plural(stats.needsGrading, 'student')} still {stats.needsGrading === 1 ? 'has' : 'have'} answers waiting for your grade. If you release now, those students see “waiting for grading” until you finish.
             </ConfirmDialog>
@@ -337,6 +381,21 @@ function AttemptDialog({ attemptId, invalidate, onClose }) {
     invalidate, success: 'Attempt removed. The student can take the quiz again.', onSuccess: onClose,
     onError: (err) => { setReasonError(err.fields?.reason ?? err.message); return true; },
   });
+  // What lateness cost this attempt, and the teacher's decision about it.
+  const [lateOpen, setLateOpen] = useState(false);
+  const [lateMark, setLateMark] = useState(null);
+  const [latePercent, setLatePercent] = useState('');
+  const [lateNote, setLateNote] = useState('');
+  const decideLate = useAction((mark) => api.patch(`/attempts/${attemptId}/late`, {
+    mark,
+    percent: mark === 'LATE' && latePercent !== '' ? Number(latePercent) : undefined,
+    note: lateNote.trim() || undefined,
+  }), {
+    invalidate,
+    success: (data) => (data.late?.mark === 'LATE' ? `Late: ${data.late.percent}% is taken off.` : 'Nothing is taken off for lateness.'),
+    onSuccess: (data) => { client.setQueryData(key, data); setLateOpen(false); },
+    onError: (err) => { setReasonError(err.fields?.percent ?? err.message); return true; },
+  });
   const onGraded = (data) => {
     client.setQueryData(key, data);
     for (const queryKey of invalidate) client.invalidateQueries({ queryKey });
@@ -405,6 +464,26 @@ function AttemptDialog({ attemptId, invalidate, onClose }) {
                 <MonitorOff className="mr-1 inline size-3.5" aria-hidden="true" />This is only a signal: a notification, a phone call or a weak connection also causes it. Talk to the student before drawing conclusions.
               </Alert>
             )}
+            {attempt.late?.mark && (
+              <div className="rounded-xl border border-warn/40 bg-warn-soft/40 p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 text-sm">
+                    <p className="font-semibold text-ink">
+                      {attempt.late.mark === 'LATE' ? `Late: ${attempt.late.days === 1 ? '1 day' : `${attempt.late.days} days`} — ${attempt.late.percent}% taken off` : attempt.late.mark === 'EXCUSED' ? `Excused: ${attempt.late.days === 1 ? '1 day' : `${attempt.late.days} days`} late, nothing taken off` : `Waived: ${attempt.late.days === 1 ? '1 day' : `${attempt.late.days} days`} late, nothing taken off`}
+                    </p>
+                    <p className="mt-1 text-soft">
+                      {attempt.needsManualGrading
+                        ? 'The deduction is applied when your grading finishes.'
+                        : <>Before the deduction: <strong className="text-ink">{formatScore(attempt.late.rawScore)}</strong> of {formatScore(attempt.maxScore)}. After it: <strong className="text-ink">{formatScore(attempt.late.adjustedScore)}</strong>, which is what counts in the gradebook.</>}
+                    </p>
+                    {attempt.late.note && <p className="mt-1 text-xs text-faint">Your note: {attempt.late.note}</p>}
+                  </div>
+                  {!readOnly && !running && (
+                    <Button size="sm" variant="secondary" onClick={() => { setLateNote(attempt.late.note ?? ''); setLatePercent(attempt.late.mark === 'LATE' ? String(attempt.late.percent) : ''); setLateMark(attempt.late.mark); setLateOpen(true); }}>Change</Button>
+                  )}
+                </div>
+              </div>
+            )}
             {attempt.events.length > 0 && <Timeline events={attempt.events} />}
             {attempt.questions?.map((item, i) => (
               <Fragment key={item.position}>
@@ -420,6 +499,33 @@ function AttemptDialog({ attemptId, invalidate, onClose }) {
         <p>The attempt and its answers are deleted so the student can take the quiz again — for example after a power interruption. This is recorded in the audit log.</p>
         <Field label="Reason" className="mt-3" error={reasonError}><Textarea rows={2} value={reason} onChange={(e) => { setReason(e.target.value); setReasonError(null); }} placeholder="e.g. Brownout during the quiz" maxLength={500} /></Field>
       </ConfirmDialog>
+      <Modal open={lateOpen} onClose={() => setLateOpen(false)} title="What does this lateness cost?" description={a ? `${a.student.name} · ${a.quiz.title}` : ''}
+        footer={<><Button variant="secondary" onClick={() => setLateOpen(false)}>Cancel</Button><Button loading={decideLate.isPending} onClick={() => decideLate.mutate(lateMark)}>Save</Button></>}>
+        <div className="space-y-4">
+          <p className="text-sm text-soft">This decides about this attempt only. To let the student off every quiz, excuse them from the results list.</p>
+          <div className="space-y-2">
+            {[
+              ['LATE', 'Late: the deduction applies', 'The quiz’s rule, or a percentage of your own.'],
+              ['WAIVED', 'Nothing taken off', 'The student was late for a reason you accept — the bus broke down, the connection failed.'],
+              ['EXCUSED', 'Nothing taken off, excused', 'The student’s absence was excused. It is marked as excused everywhere.'],
+              [null, 'No decision', 'The quiz’s rule decides again.'],
+            ].map(([value, title, hint]) => (
+              <label key={String(value)} className={cn('flex cursor-pointer items-start gap-3 rounded-xl border p-3', lateMark === value ? 'border-brand bg-brand-soft/40' : 'border-line hover:bg-raised')}>
+                <input type="radio" name="late-mark" className="mt-1" checked={lateMark === value} onChange={() => setLateMark(value)} />
+                <span className="min-w-0 text-sm"><span className="block font-medium text-ink">{title}</span><span className="block text-faint">{hint}</span></span>
+              </label>
+            ))}
+          </div>
+          {lateMark === 'LATE' && (
+            <Field label="Percentage taken off" optional hint={`Empty = the quiz’s rule (${a?.late?.days ?? 0} day(s) late).`} error={reasonError}>
+              <Input type="number" min="0" max="100" step="any" value={latePercent} onChange={(e) => setLatePercent(e.target.value)} />
+            </Field>
+          )}
+          <Field label="Note" optional hint="Kept with the attempt and shown to you; the student is told what was decided.">
+            <Textarea rows={2} value={lateNote} onChange={(e) => setLateNote(e.target.value)} maxLength={500} />
+          </Field>
+        </div>
+      </Modal>
       {dialog === 'reopen' && a && <ReopenDialog attempt={a} onClose={() => setDialog(null)} onDone={onGraded} />}
       {dialog === 'count' && a && <CountDialog attempt={a} onClose={() => setDialog(null)} onDone={onGraded} />}
     </Modal>

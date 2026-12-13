@@ -676,6 +676,12 @@ function Review({ attempt, back }) {
             <>
               <p className="mt-5 text-5xl font-bold tabular-nums text-ink">{formatScore(attempt.totalScore)}<span className="text-2xl font-semibold text-faint"> / {formatScore(attempt.maxScore)}</span></p>
               {attempt.percent != null && <p className={cn('mt-1 text-base font-semibold', attempt.passed === false ? 'text-bad' : 'text-ok')}>{formatPercent(attempt.percent)}{attempt.passed === true ? ' · Passed' : attempt.passed === false ? ' · Below the passing score' : ''}</p>}
+              {/* What lateness cost: the score above is the one after the deduction. */}
+              {attempt.late && (
+                <p className="mx-auto mt-3 max-w-md rounded-xl bg-warn-soft px-3 py-2 text-sm text-ink">
+                  You took this quiz {attempt.late.days === 1 ? '1 day' : `${attempt.late.days} days`} late, so {attempt.late.percent}% was taken off: {formatScore(attempt.late.rawScore)} became {formatScore(attempt.totalScore)}.
+                </p>
+              )}
             </>
           ) : <p className="mx-auto mt-4 max-w-md text-sm text-soft">{message}</p>}
           <Button to={back} variant="secondary" className="mt-6">Back to the quiz</Button>

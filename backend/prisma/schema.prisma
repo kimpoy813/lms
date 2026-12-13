@@ -167,6 +167,38 @@ enum QuizKind {
   PRACTICE
 }
 
+/// A student the teacher excused from a quiz: ill, at a competition, kept by a family matter.
+/// Late work by this student carries no deduction, and they may start after the quiz closed.
+/// Kept apart from the attempt so that it can be given before the student has taken anything.
+model QuizExcusal {
+  id        String   @id @default(cuid())
+  quizId    String
+  studentId String
+  reason    String?
+  /// The teacher (or an administrator) who wrote it down.
+  byId      String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  quiz    Quiz @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  student User @relation("QuizExcusalStudent", fields: [studentId], references: [id], onDelete: Cascade)
+  by      User @relation("QuizExcusalBy", fields: [byId], references: [id], onDelete: Restrict)
+
+  @@unique([quizId, studentId])
+  @@index([studentId])
+}
+
+/// Where a late attempt stands. Nothing is deducted unless the teacher turns late work on for the
+/// quiz; an excused student never has a deduction, and the teacher may overrule either way with a
+/// note (docs/QUIZ-LATE-WORK.md).
+enum LateMark {
+  /// Later than the closing time, and a deduction applies.
+  LATE
+  /// Later than the closing time, but the student was excused: no deduction.
+  EXCUSED
+  /// Later than the closing time, and the teacher took the deduction off for another reason.
+  WAIVED
+}
+
 enum AttemptScoring {
   HIGHEST
   LATEST
@@ -403,6 +435,9 @@ model User {
   quizAttempts           QuizAttempt[]                 @relation("AttemptStudent")
   quizAttemptsGraded     QuizAttempt[]                 @relation("AttemptGrader")
   quizAttemptsReopened   QuizAttempt[]                 @relation("AttemptReopener")
+  quizAttemptsExcused    QuizAttempt[]                 @relation("AttemptExcuser")
+  quizExcusals           QuizExcusal[]                 @relation("QuizExcusalStudent")
+  quizExcusalsGiven     QuizExcusal[]                 @relation("QuizExcusalBy")
   answersGraded          StudentAnswer[]
   programmingProblems    ProgrammingProblem[]
   programmingSubmissions ProgrammingSubmission[]
@@ -1474,6 +1509,16 @@ model Quiz {
   strictMode         Boolean          @default(true)
   /// How many violations are answered with a warning before the attempt is ended (0 = none).
   violationWarnings  Int              @default(0)
+  /// A password the teacher shows in class; a student has to type it to open the quiz. Stored as
+  /// a hash, never as the password itself (docs/QUIZ-RULES.md, "The password").
+  accessCodeHash     String?
+  /// Counting late work: a student who takes the quiz after it closed is marked with a deduction,
+  /// and one who was excused is not (docs/QUIZ-LATE-WORK.md).
+  lateWorkEnabled    Boolean          @default(false)
+  /// Percent taken off per whole day late, for a student the teacher has not excused.
+  latePenaltyPercent Float            @default(0)
+  /// Days after the closing time before the deduction stops growing; null = it never stops.
+  lateMaxDays        Int?
   resultVisibility   ResultVisibility @default(MANUAL)
   answerVisibility   AnswerVisibility @default(SCORE_ONLY)
   /// Set by the teacher's "Publish results" action (used when resultVisibility = MANUAL).
@@ -1491,6 +1536,7 @@ model Quiz {
   questions QuizQuestion[]
   pools     QuizQuestionPool[]
   attempts  QuizAttempt[]
+  excusals  QuizExcusal[]
   gradeItem GradeItem?
 
   @@index([classId, status])
@@ -1563,6 +1609,20 @@ model QuizAttempt {
   terminationKind    String?
   reopenedAt         DateTime?     @db.Timestamptz(3)
   reopenedById       String?
+  /// Set by the teacher: this student was excused, so late work carries no deduction.
+  excusedAt          DateTime?     @db.Timestamptz(3)
+  excusedById        String?
+  /// Set by the teacher, or by the deduction rule when the teacher has not said otherwise.
+  lateMark           LateMark?
+  /// The teacher took the deduction off (or made it larger) and said why.
+  lateMarkOverrideAt DateTime?     @db.Timestamptz(3)
+  lateMarkNote       String?
+  /// How late the attempt was, in whole days after the quiz closed; null = not late.
+  lateDays           Int?
+  /// The percentage taken off for lateness (of the attempt's total).
+  lateDeductionPercent Float     @default(0)
+  /// The score after the deduction: this is what counts toward the grade.
+  adjustedScore      Float?
   /// After a reopening: the seconds the student gets from the moment they continue. Until then
   /// `deadlineAt` is the time by which they must continue. Null once the clock runs (or none was given).
   resumeSeconds      Int?
@@ -1579,6 +1639,7 @@ model QuizAttempt {
   student    User               @relation("AttemptStudent", fields: [studentId], references: [id], onDelete: Restrict)
   gradedBy   User?              @relation("AttemptGrader", fields: [gradedById], references: [id], onDelete: SetNull)
   reopenedBy User?              @relation("AttemptReopener", fields: [reopenedById], references: [id], onDelete: SetNull)
+  excusedBy  User?              @relation("AttemptExcuser", fields: [excusedById], references: [id], onDelete: SetNull)
   answers    StudentAnswer[]
   events     QuizAttemptEvent[]
 

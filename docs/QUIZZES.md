@@ -371,6 +371,14 @@ of that quiz again, by the answer key each attempt holds:
 
 `POST /quizzes/:quizId/results/recheck` is the same action; it answers with what changed.
 
+## A password, and taking a quiz late
+
+A quiz can be given a **password** that the teacher shows in class, and late work can be counted:
+a percentage off per whole day after the closing time, with nothing taken off a student the
+teacher excused. Neither changes how an attempt is marked: the deduction is applied to the total
+afterwards, and it is the deducted score that reaches the gradebook. See
+[QUIZ-LATE-WORK.md](QUIZ-LATE-WORK.md).
+
 ## When students see their score
 
 Marking and showing are two different settings. The system marks at once; the quiz's *Scores
@@ -391,4 +399,7 @@ setting.
 | `backend/tests/unit/quiz-parts.test.js` | Which part a question belongs to, the order questions are given in, the parts an attempt shows |
 | `backend/tests/api/quiz-marking-parts.test.js` | Through the API: a shuffled quiz taken part by part by a whole class, random questions, moving a part; short answers marked at once, a sentence by its key words; what waits for the teacher; trying an answer; marking again |
 | `e2e/tests/quiz-parts.spec.js` | In a browser: the builder with its parts, the key words and the try-out box of a question, a student taking a shuffled examination part by part, the score that is there on handing in |
+| `backend/tests/unit/late-work.test.js` | The password's rules, and lateness: whole days from the start, the percentage per day and its limit, an excused or waived attempt paying nothing, the adjusted score |
+| `backend/tests/api/quiz-late-work.test.js` | Through the API: a quiz that will not start without its password, a late attempt deducted in the review and in the gradebook, an excused student paying nothing, a teacher's own decision about one attempt, the deduction following manual grading |
+| `frontend/src/pages/classes/QuizDetail.test.jsx` | The student asked for the password; the late and excused notices |
 | `e2e/tests/quiz-key-words.spec.js` | In a browser: a student who answers in their own words and has the score at once, an answer with a "not" that waits, and what the teacher is shown of it; the box *Check by key words* for a phrase, with *Try an answer* |
