@@ -17,13 +17,13 @@ in the gradebook column — is the score after the deduction.
 | In the form | What happens |
 |---|---|
 | Empty | No password: the quiz opens as before |
-| Typed (3–40 characters) | The password is saved, and the form shows it once with **Copy**, so that it can be written on the board |
+| **Generate password** | A random password is shown with **Copy**. Copy it before saving; it cannot be read back later |
 | **Remove**, on a quiz that has one | The quiz opens with no password again |
 
 The password is kept as a **scrypt hash**, the same way as a user's password
 (`backend/src/lib/password.js`): nobody — not the class teacher, not an administrator — can read
 it back. That is why the form says *a password is set* rather than showing the old one, and why
-the only way to change it is to type a new one. A password that is lost is replaced, not
+the only way to change it is to generate a new one. A password that is lost is replaced, not
 recovered.
 
 A student sees **Password** in the dialog that starts the quiz, and the Start button stays

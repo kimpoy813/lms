@@ -11,6 +11,13 @@ import { fromLocalInput, toLocalInput } from '../../lib/format.js';
 import { useAction } from '../../lib/query.js';
 import { useClass } from './useClass.js';
 
+// 64-bit random code, readable and safe to share with the class.
+export function generateQuizPassword() {
+  const bytes = new Uint8Array(8);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('').toUpperCase();
+}
+
 export const QUIZ_KINDS = { QUIZ: 'Quiz', EXAM: 'Examination', PRACTICE: 'Practice (not graded)' };
 export const RESULT_VISIBILITY = {
   IMMEDIATE: 'Right after submitting',
@@ -53,8 +60,7 @@ export default function QuizDialog({ quiz, initialModuleId = '', initialLessonId
       resultVisibility: v.resultVisibility, answerVisibility: v.answerVisibility, moduleId: v.moduleId || null, lessonId: v.lessonId || null, categoryId: v.kind === 'PRACTICE' ? null : v.categoryId || null,
       // Left out until the teacher chooses, so that a new quiz follows its kind.
       ...(v.strictMode === null ? {} : { strictMode: v.strictMode }), violationWarnings: Number(v.violationWarnings) || 0,
-      // The password is sent only when it was typed; left out, the quiz keeps the one it has.
-      // An empty box on a quiz that has one is not a change (that is what "Remove" is for).
+      // Only send a newly generated password or an explicit removal; otherwise keep the old one.
       ...(v.accessCode.trim() ? { accessCode: v.accessCode.trim() } : v.clearPassword ? { accessCode: null } : {}),
       lateWorkEnabled: Boolean(v.lateWorkEnabled),
       latePenaltyPercent: Number(v.latePenaltyPercent) || 0,
@@ -144,15 +150,16 @@ export default function QuizDialog({ quiz, initialModuleId = '', initialLessonId
         <fieldset className="space-y-4 rounded-xl border border-line p-4">
           <legend className="px-1 text-sm font-medium text-ink">Access and late work</legend>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Password to open the quiz" optional error={errors.accessCode}
-              hint={v.passwordSet ? 'A password is set. The old one cannot be shown — type a new one to replace it.' : 'Students type it before they start. Leave empty for no password.'}>
+            <fieldset>
+              <legend className="mb-1.5 text-sm font-medium text-ink">Password to open the quiz <span className="text-xs font-normal text-faint">optional</span></legend>
               <div className="flex gap-2">
-                <Input value={v.accessCode} maxLength={40} autoComplete="new-password" onChange={(e) => set('accessCode', e.target.value)} placeholder={v.passwordSet ? '••••••••' : 'e.g. SUNFLOWER-42'} />
-                {v.passwordSet && (
-                  <Button type="button" variant="secondary" onClick={() => setV((state) => ({ ...state, accessCode: '', passwordSet: false, clearPassword: true }))}>Remove</Button>
+                <Button type="button" variant="secondary" onClick={() => setV((state) => ({ ...state, accessCode: generateQuizPassword(), clearPassword: false }))}>{v.accessCode || v.passwordSet ? 'Generate new password' : 'Generate password'}</Button>
+                {(v.passwordSet || v.accessCode) && (
+                  <Button type="button" variant="secondary" onClick={() => setV((state) => ({ ...state, accessCode: '', passwordSet: false, clearPassword: Boolean(quiz?.passwordSet) }))}>Remove</Button>
                 )}
               </div>
-            </Field>
+              <p className="mt-1.5 text-[13px] text-faint">{errors.accessCode || (v.passwordSet ? 'A password is set. Generate a new one to replace it; the old one cannot be shown.' : 'Optional. Generate a password for students to enter before they start.')}</p>
+            </fieldset>
             <div className="space-y-1.5 text-[13px] text-faint">
               {v.accessCode.trim() && (
                 <div className="flex items-center gap-2 rounded-xl bg-brand-soft px-3 py-2 text-ink">
@@ -160,7 +167,7 @@ export default function QuizDialog({ quiz, initialModuleId = '', initialLessonId
                   <Button type="button" variant="secondary" size="sm" icon={Copy} onClick={() => navigator.clipboard?.writeText(v.accessCode.trim())}>Copy</Button>
                 </div>
               )}
-              <p>It is kept scrambled on the server, so nobody — not even an administrator — can read it back. Write it on the board, or give it in class. You can replace it at any time; students who already started keep their attempt.</p>
+              <p>Copy the generated password before saving; it cannot be shown again. It is kept scrambled on the server, so nobody — not even an administrator — can read it back. Write it on the board, or give it in class. You can replace it at any time; students who already started keep their attempt.</p>
             </div>
           </div>
           <div className="grid gap-4 border-t border-line pt-4 sm:grid-cols-2">
