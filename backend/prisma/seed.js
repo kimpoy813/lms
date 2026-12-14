@@ -259,10 +259,10 @@ async function demo() {
   const base = { passwordHash, schoolId: school.id, status: 'ACTIVE', emailVerifiedAt: now, isDemo: true };
   await prisma.user.create({ data: { ...base, email: `admin@${DEMO_DOMAIN}`, role: 'ADMIN', firstName: 'Andrea', lastName: 'Villanueva' } });
   await prisma.user.create({
-    data: { ...base, email: `teacher@${DEMO_DOMAIN}`, role: 'TEACHER', firstName: 'Maria', lastName: 'Santos', teacherProfile: { create: { employeeNumber: 'EMP-2015-014', departmentId: dept.id, position: 'Assistant Professor', specialization: 'Software Engineering', consultationHours: 'Tue & Thu, 3:00–5:00 PM, CCS Faculty Room' } } },
+    data: { ...base, email: `teacher@${DEMO_DOMAIN}`, role: 'TEACHER', firstName: 'Maria', lastName: 'Santos', teacherProfile: { create: { employeeNumber: 'EMP-2015-014', departmentId: dept.id, campusId: mainCampus?.id ?? null, position: 'Assistant Professor', specialization: 'Software Engineering', consultationHours: 'Tue & Thu, 3:00–5:00 PM, CCS Faculty Room' } } },
   });
   await prisma.user.create({
-    data: { ...base, email: `teacher2@${DEMO_DOMAIN}`, role: 'TEACHER', firstName: 'Jose', lastName: 'Reyes', teacherProfile: { create: { employeeNumber: 'EMP-2018-031', departmentId: gen.id, position: 'Instructor', specialization: 'English and Communication' } } },
+    data: { ...base, email: `teacher2@${DEMO_DOMAIN}`, role: 'TEACHER', firstName: 'Jose', lastName: 'Reyes', teacherProfile: { create: { employeeNumber: 'EMP-2018-031', departmentId: gen.id, campusId: mainCampus?.id ?? null, position: 'Instructor', specialization: 'English and Communication' } } },
   });
   const names = [
     ['Juan', 'Dela Cruz'], ['Angelica', 'Ramos'], ['Mark', 'Bautista'], ['Kristine', 'Garcia'], ['Paolo', 'Mendoza'],

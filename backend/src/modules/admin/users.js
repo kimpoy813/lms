@@ -23,7 +23,7 @@ adminUsersRouter.use(requireRole('ADMIN'));
 const include = {
   school: { select: { id: true, code: true, name: true, shortName: true, kind: true } },
   studentProfile: { include: { program: true, section: true } },
-  teacherProfile: { include: { department: true } },
+  teacherProfile: { include: { department: true, campus: true } },
 };
 
 /** The school a new account belongs to: the one chosen (a platform administrator), or the request's. */
@@ -52,6 +52,7 @@ const profileFields = {
   yearLevel: z.number().int().min(1).max(10).nullable().optional(),
   employeeNumber: z.string().trim().max(40).nullable().optional(),
   departmentId: zId.nullable().optional(),
+  campusId: zId.nullable().optional(),
   position: z.string().trim().max(120).nullable().optional(),
 };
 
@@ -77,6 +78,16 @@ async function validateReferences(body) {
   }
   if (body.departmentId && !(await prisma.department.findUnique({ where: { id: body.departmentId }, select: { id: true } }))) {
     throw fieldErrors({ departmentId: 'Choose a department from the list.' });
+  }
+  if (body.campusId && !(await prisma.campus.findUnique({ where: { id: body.campusId }, select: { id: true } }))) {
+    throw fieldErrors({ campusId: 'Choose a campus from the list.' });
+  }
+  // A department names its campus; recording a teacher in both, disagreeing, is a contradiction.
+  const campusOfDepartment = body.departmentId
+    ? (await prisma.department.findUnique({ where: { id: body.departmentId }, select: { campusId: true } }))?.campusId ?? null
+    : null;
+  if (campusOfDepartment && body.campusId && body.campusId !== campusOfDepartment) {
+    throw fieldErrors({ campusId: 'This department belongs to another campus. Choose the campus it sits in, or none.' });
   }
 }
 
@@ -131,7 +142,7 @@ async function createAccount(req, body) {
           ? { studentProfile: { create: { studentNumber: plainText(body.studentNumber, 40), schoolId, programId: body.programId ?? null, sectionId: body.sectionId ?? null, yearLevel: body.yearLevel ?? null } } }
           : {}),
         ...(body.role === 'TEACHER'
-          ? { teacherProfile: { create: { employeeNumber: body.employeeNumber || null, departmentId: body.departmentId ?? null, position: body.position ? plainText(body.position, 120) : null } } }
+          ? { teacherProfile: { create: { employeeNumber: body.employeeNumber || null, departmentId: body.departmentId ?? null, campusId: body.campusId ?? null, position: body.position ? plainText(body.position, 120) : null } } }
           : {}),
       },
       include,
@@ -336,6 +347,7 @@ adminUsersRouter.patch('/:userId', validate({ params: idParams('userId'), body: 
       profile.employeeNumber = body.employeeNumber || null;
     }
     if (body.departmentId !== undefined) profile.departmentId = body.departmentId;
+    if (body.campusId !== undefined) profile.campusId = body.campusId;
     if (body.position !== undefined) profile.position = body.position ? plainText(body.position, 120) : null;
     if (Object.keys(profile).length > 0) data.teacherProfile = { upsert: { create: profile, update: profile } };
   }

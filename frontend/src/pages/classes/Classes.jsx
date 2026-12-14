@@ -23,17 +23,35 @@ export const scheduleSummary = (schedules = []) => {
 };
 
 export default function Classes() {
-  const { user, isStudent, isAdmin, can } = useAuth();
+  const { user, isStudent, isTeacher, isAdmin, can } = useAuth();
   const [status, setStatus] = useState('ACTIVE');
   const [search, setSearch] = useState('');
   const [joining, setJoining] = useState(false);
   const [creating, setCreating] = useState(false);
   const [copying, setCopying] = useState(null);
   const term = useDebounced(search.trim());
-  const classes = useQuery({ queryKey: ['classes', { status, term }], queryFn: () => api.get('/classes', { status, search: term || undefined }) });
+  // A teacher's classes are filtered by campus and department. They open on their own campus, and
+  // "All campuses" is one choice away; an administrator starts with everything in the school.
+  const ownCampusId = user?.teacherProfile?.campusId ?? '';
+  // Undefined until the teacher chooses: their own campus is the default, not a filter they set.
+  const [campusChoice, setCampusChoice] = useState(undefined);
+  const campusId = campusChoice === undefined ? (isTeacher ? ownCampusId : '') : campusChoice;
+  const [departmentId, setDepartmentId] = useState('');
+  const campuses = useQuery({ queryKey: ['catalog', 'campuses'], queryFn: () => api.get('/catalog/campuses', { active: true }), enabled: !isStudent, staleTime: 60_000 });
+  const departments = useQuery({ queryKey: ['catalog', 'departments'], queryFn: () => api.get('/catalog/departments', { active: true }), enabled: !isStudent, staleTime: 60_000 });
+  const campusList = (campuses.data ?? []).filter((c) => c.isActive !== false);
+  // The college list follows the campus: a department names the campus it sits in.
+  const departmentList = (departments.data ?? []).filter((d) => d.isActive !== false && (!campusId || !d.campusId || d.campusId === campusId));
+
+  const classes = useQuery({
+    queryKey: ['classes', { status, term, campusId, departmentId }],
+    queryFn: () => api.get('/classes', { status, search: term || undefined, campusId: campusId || undefined, departmentId: departmentId || undefined }),
+  });
   // A teacher may drag their own class cards into the order they like — private to them, on this
   // device (see classOrder.js). Students and administrators keep the order the server gives.
-  const canArrange = !isStudent && !isAdmin && status === 'ACTIVE' && !term;
+  // A campus or department narrowing the list beyond its default: arranging is for the whole list.
+  const filtered = Boolean(departmentId) || (campusChoice !== undefined && campusChoice !== ownCampusId);
+  const canArrange = !isStudent && !isAdmin && status === 'ACTIVE' && !term && !filtered;
   const [order, setOrder] = useState(() => readClassOrder(user?.id));
   const [dragging, setDragging] = useState(null);
   // Where the card being dragged would land: null for "not over any card yet".
@@ -49,6 +67,7 @@ export default function Classes() {
   const pending = (mine.data?.enrollments ?? []).filter((e) => e.status === 'PENDING' || e.status === 'REJECTED');
   const invitations = mine.data?.invitations ?? [];
   const canCreate = !isStudent && can('class.create');
+
 
   return (
     <>
@@ -82,6 +101,28 @@ export default function Classes() {
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <SearchInput value={search} onChange={setSearch} placeholder="Search classes…" className="w-full sm:w-72" />
         <Segmented label="Show" value={status} onChange={setStatus} options={[{ value: 'ACTIVE', label: 'Active' }, { value: 'ARCHIVED', label: 'Archived' }]} />
+        {!isStudent && campusList.length > 0 && (
+          <Select
+            value={campusId}
+            onChange={(e) => {
+              setCampusChoice(e.target.value);
+              // A department of another campus is not left chosen.
+              const chosen = (departments.data ?? []).find((d) => d.id === departmentId);
+              if (chosen?.campusId && chosen.campusId !== e.target.value) setDepartmentId('');
+            }}
+            aria-label="Campus"
+            className="w-full sm:w-56"
+          >
+            <option value="">{isAdmin ? 'All campuses' : 'All my campuses'}</option>
+            {campusList.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </Select>
+        )}
+        {!isStudent && departmentList.length > 0 && (
+          <Select value={departmentId} onChange={(e) => setDepartmentId(e.target.value)} aria-label="Department" className="w-full sm:w-64">
+            <option value="">All departments</option>
+            {departmentList.map((d) => <option key={d.id} value={d.id}>{d.code} — {d.name}</option>)}
+          </Select>
+        )}
       </div>
 
       <QueryState query={classes} loader={<div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-52 rounded-2xl" />)}</div>}>
@@ -89,9 +130,9 @@ export default function Classes() {
           <Card>
             <EmptyState
               icon={status === 'ARCHIVED' ? Archive : BookOpen}
-              title={term ? `No classes match “${term}”` : status === 'ARCHIVED' ? 'No archived classes' : isStudent ? 'You are not in a class yet' : 'No classes yet'}
-              description={term || status === 'ARCHIVED' ? null : isStudent ? 'Ask your teacher for the class code, then join.' : canCreate ? 'Create your first class to add lessons, take attendance and record grades.' : 'Classes are created by the administrator.'}
-              action={term || status === 'ARCHIVED' ? null : isStudent ? <Button icon={KeyRound} onClick={() => setJoining(true)}>Join with a class code</Button> : canCreate ? <Button icon={Plus} onClick={() => setCreating(true)}>New class</Button> : null}
+              title={term ? `No classes match “${term}”` : filtered ? 'No classes match these filters' : status === 'ARCHIVED' ? 'No archived classes' : isStudent ? 'You are not in a class yet' : 'No classes yet'}
+              description={term ? null : filtered ? 'Try another campus or department, or show all campuses.' : status === 'ARCHIVED' ? null : isStudent ? 'Ask your teacher for the class code, then join.' : canCreate ? 'Create your first class to add lessons, take attendance and record grades.' : 'Classes are created by the administrator.'}
+              action={term || filtered ? (filtered && !term ? <Button variant="secondary" onClick={() => { setCampusChoice(''); setDepartmentId(''); }}>Show all campuses</Button> : null) : status === 'ARCHIVED' ? null : isStudent ? <Button icon={KeyRound} onClick={() => setJoining(true)}>Join with a class code</Button> : canCreate ? <Button icon={Plus} onClick={() => setCreating(true)}>New class</Button> : null}
             />
           </Card>
         ) : (
@@ -182,6 +223,12 @@ function ClassCard({ cls, showTeacher, onCopy }) {
         <div className={cn('relative h-24 bg-gradient-to-br p-4 text-white', color.banner)}>
           <p className="pr-10 text-lg font-bold leading-tight tracking-tight">{classLabel(cls)}</p>
           <p className="mt-0.5 line-clamp-2 text-[13px] text-white/85">{cls.course.title}</p>
+          {/* Where the class meets and who offers it, when the list is looked at across campuses. */}
+          {(cls.campus || cls.department) && (
+            <p className="mt-0.5 truncate text-[11px] text-white/75">
+              {[cls.campus?.shortName || cls.campus?.name, cls.department?.code].filter(Boolean).join(' · ')}
+            </p>
+          )}
           {cls.status === 'ARCHIVED' && <span className="absolute right-3 top-3 rounded-full bg-black/30 px-2 py-0.5 text-[11px] font-semibold">Archived</span>}
         </div>
         <div className="flex flex-1 flex-col gap-2.5 p-4 text-[13px] text-soft">
@@ -274,7 +321,8 @@ function CreateClassDialog({ onClose }) {
   const campuses = useQuery({ queryKey: ['catalog', 'campuses'], queryFn: () => api.get('/catalog/campuses') });
   const teachers = useQuery({ queryKey: ['admin', 'users', 'teachers'], queryFn: () => api.get('/admin/users', { role: 'TEACHER', status: 'ACTIVE', pageSize: 100 }), enabled: isAdmin });
   const mayAddCatalog = can('catalog.create');
-  const form = useForm({ courseId: '', newCode: '', newTitle: '', newUnits: '3', campusId: '', sectionId: '', newSectionName: '', semesterId: '', teacherId: '', room: '', color: 'indigo', description: '', enrollmentRequiresApproval: false });
+  // A teacher's own campus is where their class meets unless they say otherwise.
+  const form = useForm({ courseId: '', newCode: '', newTitle: '', newUnits: '3', campusId: isAdmin ? '' : user?.teacherProfile?.campusId ?? '', sectionId: '', newSectionName: '', semesterId: '', teacherId: '', room: '', color: 'indigo', description: '', enrollmentRequiresApproval: false });
   const [schedules, setSchedules] = useState([]);
   const [error, setError] = useState(null);
 

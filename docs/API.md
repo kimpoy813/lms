@@ -30,7 +30,7 @@ In the tables, `name?` marks an optional field and `= value` a default.
 | GET | `/api/auth/session` | public | `optional?`: "1" \| "true" |  |
 | POST | `/api/auth/login` | public<br>rate limited |  | `email`: string<br>`password`: string |
 | POST | `/api/auth/logout` | public |  |  |
-| POST | `/api/auth/register` | public<br>rate limited |  | `role?`: "STUDENT" \| "TEACHER" = "STUDENT"<br>`firstName`: string<br>`lastName`: string<br>`email`: string<br>`password`: string<br>`studentNumber?`: string<br>`departmentId?`: string<br>`acceptPrivacyNotice`: true |
+| POST | `/api/auth/register` | public<br>rate limited |  | `role?`: "STUDENT" \| "TEACHER" = "STUDENT"<br>`firstName`: string<br>`lastName`: string<br>`email`: string<br>`password`: string<br>`studentNumber?`: string<br>`departmentId?`: string<br>`campusId?`: string<br>`acceptPrivacyNotice`: true |
 | POST | `/api/auth/verify-email` | public<br>rate limited |  | `token`: string |
 | POST | `/api/auth/resend-verification` | public<br>rate limited |  | `email`: string |
 | POST | `/api/auth/forgot-password` | public<br>rate limited |  | `email`: string |
@@ -39,7 +39,7 @@ In the tables, `name?` marks an optional field and `= value` a default.
 | POST | `/api/auth/change-password` | signed in<br>rate limited |  | `currentPassword`: string<br>`newPassword`: string |
 | GET | `/api/auth/sessions` | signed in |  |  |
 | DELETE | `/api/auth/sessions/:sessionId` | signed in |  |  |
-| PATCH | `/api/auth/profile` | signed in |  | `firstName?`: string<br>`lastName?`: string<br>`middleName?`: string \| null<br>`phone?`: string \| null<br>`emailNotifications?`: boolean<br>`avatarFileId?`: string \| null<br>`teacherProfile?`: { departmentId, position, specialization, consultationHours, bio } |
+| PATCH | `/api/auth/profile` | signed in |  | `firstName?`: string<br>`lastName?`: string<br>`middleName?`: string \| null<br>`phone?`: string \| null<br>`emailNotifications?`: boolean<br>`avatarFileId?`: string \| null<br>`teacherProfile?`: { departmentId, campusId, position, specialization, consultationHours, bio } |
 
 ## Files
 
@@ -113,7 +113,7 @@ In the tables, `name?` marks an optional field and `= value` a default.
 
 | Method | Path | Access | Query | Body |
 |---|---|---|---|---|
-| GET | `/api/classes` | signed in | `status?`: "ACTIVE" \| "ARCHIVED" \| "ALL" = "ACTIVE"<br>`semesterId?`: string<br>`search?`: string<br>`teacherId?`: string<br>`page?`: integer = 1<br>`pageSize?`: integer = 100 |  |
+| GET | `/api/classes` | signed in | `status?`: "ACTIVE" \| "ARCHIVED" \| "ALL" = "ACTIVE"<br>`semesterId?`: string<br>`search?`: string<br>`teacherId?`: string<br>`campusId?`: string<br>`departmentId?`: string<br>`page?`: integer = 1<br>`pageSize?`: integer = 100 |  |
 | POST | `/api/classes` | teacher, admin |  | `courseId?`: string<br>`newCourse?`: { code, title, units }<br>`sectionId?`: string \| null<br>`newSectionName?`: string<br>`campusId?`: string \| null<br>`semesterId`: string<br>`teacherId?`: string<br>`description?`: string \| null<br>`room?`: string \| null<br>`color?`: "indigo" \| "violet" \| "sky" \| "teal" \| "emerald" \| "amber" \| "rose" \| "slate"<br>`schedules?`: { dayOfWeek, startTime, endTime, room }[]<br>`enrollmentRequiresApproval?`: boolean<br>`classmatesVisible?`: boolean<br>`aiStudyCoachEnabled?`: boolean<br>`gradeRankingEnabled?`: boolean<br>`gradeRankingShowScores?`: boolean |
 | GET | `/api/classes/:classId` | signed in |  |  |
 | PATCH | `/api/classes/:classId` | signed in |  | `description?`: string \| null<br>`room?`: string \| null<br>`color?`: "indigo" \| "violet" \| "sky" \| "teal" \| "emerald" \| "amber" \| "rose" \| "slate"<br>`sectionId?`: string \| null<br>`schedules?`: { dayOfWeek, startTime, endTime, room }[]<br>`enrollmentCodeEnabled?`: boolean<br>`enrollmentRequiresApproval?`: boolean<br>`classmatesVisible?`: boolean<br>`aiStudyCoachEnabled?`: boolean<br>`gradeRankingEnabled?`: boolean<br>`gradeRankingShowScores?`: boolean<br>`syllabusHtml?`: string<br>`learningOutcomes?`: string[]<br>`teacherId?`: string |
@@ -136,9 +136,9 @@ In the tables, `name?` marks an optional field and `= value` a default.
 | GET | `/api/admin/schools/:id/campuses` | admin |  |  |
 | GET | `/api/admin/users` | admin | `search?`: string<br>`role?`: "ADMIN" \| "TEACHER" \| "STUDENT"<br>`status?`: "ACTIVE" \| "PENDING" \| "SUSPENDED" \| "DEACTIVATED"<br>`schoolId?`: string<br>`page?`: integer = 1<br>`pageSize?`: integer = 20 |  |
 | GET | `/api/admin/users/:userId` | admin |  |  |
-| POST | `/api/admin/users` | admin |  | `role`: "ADMIN" \| "TEACHER" \| "STUDENT"<br>`firstName`: string<br>`lastName`: string<br>`middleName?`: string \| null<br>`email`: string<br>`password?`: string<br>`schoolId?`: string<br>`studentNumber?`: string<br>`programId?`: string \| null<br>`sectionId?`: string \| null<br>`yearLevel?`: integer \| null<br>`employeeNumber?`: string \| null<br>`departmentId?`: string \| null<br>`position?`: string \| null |
+| POST | `/api/admin/users` | admin |  | `role`: "ADMIN" \| "TEACHER" \| "STUDENT"<br>`firstName`: string<br>`lastName`: string<br>`middleName?`: string \| null<br>`email`: string<br>`password?`: string<br>`schoolId?`: string<br>`studentNumber?`: string<br>`programId?`: string \| null<br>`sectionId?`: string \| null<br>`yearLevel?`: integer \| null<br>`employeeNumber?`: string \| null<br>`departmentId?`: string \| null<br>`campusId?`: string \| null<br>`position?`: string \| null |
 | POST | `/api/admin/users/import` | admin |  | `rows`: { role, firstName, lastName, email, studentNumber, employeeNumber, programCode, sectionName, departmentCode, yearLevel }[]<br>`schoolId?`: string |
-| PATCH | `/api/admin/users/:userId` | admin |  | `firstName?`: string<br>`lastName?`: string<br>`middleName?`: string \| null<br>`email?`: string<br>`phone?`: string \| null<br>`studentNumber?`: string<br>`programId?`: string \| null<br>`sectionId?`: string \| null<br>`yearLevel?`: integer \| null<br>`employeeNumber?`: string \| null<br>`departmentId?`: string \| null<br>`position?`: string \| null |
+| PATCH | `/api/admin/users/:userId` | admin |  | `firstName?`: string<br>`lastName?`: string<br>`middleName?`: string \| null<br>`email?`: string<br>`phone?`: string \| null<br>`studentNumber?`: string<br>`programId?`: string \| null<br>`sectionId?`: string \| null<br>`yearLevel?`: integer \| null<br>`employeeNumber?`: string \| null<br>`departmentId?`: string \| null<br>`campusId?`: string \| null<br>`position?`: string \| null |
 | POST | `/api/admin/users/:userId/approve` | admin |  |  |
 | POST | `/api/admin/users/:userId/suspend` | admin |  | `reason`: string |
 | POST | `/api/admin/users/:userId/reactivate` | admin |  |  |

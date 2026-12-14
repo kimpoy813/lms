@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   actor, anonymous, classroom, createClass, createCourse, createSemester, createUser, defaultScale, loginAs, prepare, prisma, uid,
-  createDepartment,
+  createDepartment, testCampus, testSchool,
   createCourse as mkCourse,
 } from '../helpers/index.js';
 
@@ -511,5 +511,100 @@ describe('administrator enrolment tools', () => {
     const res = await admin.post('/api/admin/enrollments/transfer', { studentId: students[0].user.id, fromClassId: cls.id, toClassId: 'doesnotexist' });
     expect(res.status).toBe(422);
     expect((await students[0].get(`/api/classes/${cls.id}`)).status).toBe(200);
+  });
+});
+
+describe('campus and department on a class', () => {
+  /** A campus of the test school with its own code, so several can exist side by side. */
+  const campus = async (name) => prisma.campus.create({
+    data: { schoolId: (await testSchool()).id, code: uid('CMP').toUpperCase(), name: `${name} ${uid()}` },
+  });
+
+  it('records the campus and department from the section a class is made with', async () => {
+    const main = await testCampus();
+    const department = await createDepartment({ campusId: main.id });
+    const teacher = await actor('TEACHER');
+    const section = await prisma.section.create({ data: { schoolId: (await testSchool()).id, name: uid('SEC'), campusId: main.id, departmentId: department.id } });
+    const semester = await createSemester();
+    const course = await createCourse();
+
+    const created = await teacher.post(`/api/classes`, {
+      courseId: course.id, sectionId: section.id, semesterId: semester.id, teacherId: teacher.user.id,
+    });
+    expect(created.status).toBe(201);
+    expect(created.body.data).toMatchObject({ campusId: main.id, campus: { id: main.id }, departmentId: department.id, department: { id: department.id } });
+
+    // Recording a teacher in the class with no section still lands on their own campus.
+    await prisma.teacherProfile.update({ where: { userId: teacher.user.id }, data: { campusId: main.id, departmentId: department.id } });
+    const second = await teacher.post(`/api/classes`, { courseId: course.id, semesterId: semester.id, teacherId: teacher.user.id });
+    expect(second.body.data).toMatchObject({ campusId: main.id, departmentId: department.id });
+  });
+
+  it('lists a teacher\'s classes on their own campus, and on any campus when asked', async () => {
+    const main = await testCampus();
+    const far = await campus('Santa Maria');
+    const teacher = await actor('TEACHER');
+    await prisma.teacherProfile.update({ where: { userId: teacher.user.id }, data: { campusId: main.id } });
+    const here = await createClass(teacher.user, { campusId: main.id });
+    const there = await createClass(teacher.user, { campusId: far.id });
+    // A class made before campuses were recorded is not hidden from its own teacher.
+    const unplaced = await createClass(teacher.user, { campusId: null });
+
+    const own = await teacher.get('/api/classes');
+    expect(own.body.data.map((c) => c.id).sort()).toEqual([here.id, unplaced.id].sort());
+
+    const chosen = await teacher.get(`/api/classes?campusId=${far.id}`);
+    expect(chosen.body.data.map((c) => c.id)).toEqual([there.id]);
+
+    // A search narrows the campus scope rather than replacing it: the class on the other campus
+    // has a course code of its own and is not found from here.
+    const searched = await teacher.get(`/api/classes?search=${encodeURIComponent(there.course.code)}`);
+    expect(searched.body.data.map((c) => c.id)).toEqual([]);
+    // The class on no campus is still found while the teacher's own campus is the default.
+    const ownSearch = await teacher.get(`/api/classes?search=${encodeURIComponent(unplaced.course.code)}`);
+    expect(ownSearch.body.data.map((c) => c.id)).toEqual([unplaced.id]);
+  });
+
+  it('filters by department, and shows the campus and department on each class', async () => {
+    const main = await testCampus();
+    const ccs = await createDepartment({ campusId: main.id, code: uid('CCS').toUpperCase() });
+    const cas = await createDepartment({ campusId: main.id, code: uid('CAS').toUpperCase() });
+    const teacher = await actor('TEACHER');
+    await prisma.teacherProfile.update({ where: { userId: teacher.user.id }, data: { campusId: main.id } });
+    const mine = await createClass(teacher.user, { campusId: main.id, departmentId: ccs.id });
+    await createClass(teacher.user, { campusId: main.id, departmentId: cas.id });
+
+    const listed = await teacher.get(`/api/classes?departmentId=${ccs.id}`);
+    expect(listed.body.data.map((c) => c.id)).toEqual([mine.id]);
+    expect(listed.body.data[0]).toMatchObject({
+      campus: { id: main.id, name: main.name }, department: { id: ccs.id },
+    });
+  });
+
+  it('does not let one teacher see another campus\'s classes by asking for it', async () => {
+    const main = await testCampus();
+    const far = await campus('Candon');
+    const teacher = await actor('TEACHER');
+    await prisma.teacherProfile.update({ where: { userId: teacher.user.id }, data: { campusId: main.id } });
+    const other = await actor('TEACHER');
+    const theirs = await createClass(other.user, { campusId: far.id });
+
+    // A teacher's list is their own classes: another campus changes nothing about that.
+    const asked = await teacher.get(`/api/classes?campusId=${far.id}`);
+    expect(asked.body.data.map((c) => c.id)).not.toContain(theirs.id);
+    expect((await teacher.get(`/api/classes/${theirs.id}`)).status).toBe(404);
+  });
+
+  it('moves a class with its section when the section is changed', async () => {
+    const main = await testCampus();
+    const far = await campus('Tagudin');
+    const teacher = await actor('TEACHER');
+    await prisma.teacherProfile.update({ where: { userId: teacher.user.id }, data: { campusId: main.id } });
+    const cls = await createClass(teacher.user, { campusId: main.id });
+    const moved = await prisma.section.create({ data: { schoolId: (await testSchool()).id, name: uid('SEC'), campusId: far.id } });
+
+    const res = await teacher.patch(`/api/classes/${cls.id}`, { sectionId: moved.id });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ campusId: far.id, section: { id: moved.id } });
   });
 });

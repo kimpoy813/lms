@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   actor, anonymous, app, clearSetting, createUser, loginAs, PASSWORD, prepare, prisma, setSetting, uid,
-  createDepartment,
+  createDepartment, testCampus,
 } from '../helpers/index.js';
 import request from 'supertest';
 
@@ -238,7 +238,10 @@ describe('self-registration', () => {
       expect(missingDepartment.status).toBe(422);
       expect(missingDepartment.body.error.details.fields.departmentId).toBeTruthy();
       const department = await createDepartment({ name: 'Teacher Signup Department' });
-      const body = form({ role: 'TEACHER', studentNumber: undefined, departmentId: department.id });
+      // Whatever campuses earlier files made, the request names one: a school with campuses
+      // requires it, and this test is about approval, not about that rule.
+      const campus = await testCampus();
+      const body = form({ role: 'TEACHER', studentNumber: undefined, departmentId: department.id, campusId: campus.id });
       const open = await anonymous().post('/api/auth/register').send(body);
       expect(open.status).toBe(201);
       expect(open.body.data.requiresApproval).toBe(true);
@@ -251,14 +254,50 @@ describe('self-registration', () => {
     }
   });
 
+  it('asks a teacher for a campus once the school has one, and records it', async () => {
+    const main = await testCampus();
+    const far = await prisma.campus.create({ data: { schoolId: main.schoolId, code: uid('FAR').toUpperCase(), name: `Far ${uid()}` } });
+    await setSetting('registration.allowTeacherSelfSignup', true);
+    try {
+      const department = await createDepartment(); // names no campus: the choice is the teacher's
+      // A school with campuses set up cannot have a teacher without one.
+      const without = await anonymous().post('/api/auth/register').send(form({ role: 'TEACHER', studentNumber: undefined, departmentId: department.id }));
+      expect(without.status).toBe(422);
+      expect(without.body.error.details.fields.campusId).toBe('Choose your campus.');
+
+      const body = form({ role: 'TEACHER', studentNumber: undefined, departmentId: department.id, campusId: far.id });
+      expect((await anonymous().post('/api/auth/register').send(body)).status).toBe(201);
+      const created = await prisma.user.findUnique({ where: { email: body.email }, include: { teacherProfile: true } });
+      expect(created.teacherProfile.campusId).toBe(far.id);
+
+      // A department that sits in a campus settles it, and a disagreeing choice is refused.
+      const inMain = await createDepartment({ campusId: main.id });
+      const settled = form({ role: 'TEACHER', studentNumber: undefined, departmentId: inMain.id });
+      expect((await anonymous().post('/api/auth/register').send(settled)).status).toBe(201);
+      const auto = await prisma.user.findUnique({ where: { email: settled.email }, include: { teacherProfile: true } });
+      expect(auto.teacherProfile.campusId).toBe(main.id);
+      const clash = await anonymous().post('/api/auth/register').send(form({ role: 'TEACHER', studentNumber: undefined, departmentId: inMain.id, campusId: far.id }));
+      expect(clash.body.error.details.fields.campusId).toContain('another campus');
+
+      // A campus that is not the school's is refused.
+      const elsewhere = await prisma.campus.create({ data: { schoolId: main.schoolId, code: uid('OFF').toUpperCase(), name: `Off ${uid()}`, isActive: false } });
+      const inactive = await anonymous().post('/api/auth/register').send(form({ role: 'TEACHER', studentNumber: undefined, departmentId: department.id, campusId: elsewhere.id }));
+      expect(inactive.body.error.details.fields.campusId).toBe('Choose an active campus from the list.');
+    } finally {
+      await clearSetting('registration.allowTeacherSelfSignup');
+    }
+  });
+
   it('tells every active administrator that a teacher is waiting for approval', async () => {
     // An admin whose queue the request should land in, plus one who can no longer act on it.
     const onDuty = await createUser('ADMIN');
     const retired = await createUser('ADMIN', { status: 'SUSPENDED' });
     const department = await createDepartment({ name: 'Notification Department' });
+    // The test school has a campus by now, so the request names one.
+    const campus = await testCampus();
     await setSetting('registration.allowTeacherSelfSignup', true);
     try {
-      const body = form({ role: 'TEACHER', studentNumber: undefined, departmentId: department.id });
+      const body = form({ role: 'TEACHER', studentNumber: undefined, departmentId: department.id, campusId: campus.id });
       const res = await anonymous().post('/api/auth/register').send(body);
       expect(res.status).toBe(201);
 
@@ -398,6 +437,30 @@ describe('profile', () => {
     const rejected = await teacher.patch('/api/auth/profile', { teacherProfile: { departmentId: inactive.id } });
     expect(rejected.status).toBe(422);
     expect(rejected.body.error.details.fields['teacherProfile.departmentId']).toMatch(/active department/);
+  });
+
+  it('lets a teacher choose a campus, and refuses one their department does not sit in', async () => {
+    const main = await testCampus();
+    const far = await prisma.campus.create({ data: { schoolId: main.schoolId, code: uid('FAR').toUpperCase(), name: `Far ${uid()}` } });
+    const teacher = await actor('TEACHER');
+    const chosen = await teacher.patch('/api/auth/profile', { teacherProfile: { campusId: far.id } });
+    expect(chosen.status).toBe(200);
+    expect(chosen.body.data.teacherProfile).toMatchObject({ campusId: far.id, campus: { id: far.id, name: far.name } });
+
+    // A department that names a campus and a campus that disagrees cannot both be saved.
+    const inMain = await createDepartment({ campusId: main.id });
+    const clash = await teacher.patch('/api/auth/profile', { teacherProfile: { campusId: far.id, departmentId: inMain.id } });
+    expect(clash.status).toBe(422);
+    expect(clash.body.error.details.fields['teacherProfile.campusId']).toContain('another campus');
+    // Choosing the campus the department sits in is accepted, and clears the disagreement.
+    const together = await teacher.patch('/api/auth/profile', { teacherProfile: { campusId: main.id, departmentId: inMain.id } });
+    expect(together.status).toBe(200);
+    expect(together.body.data.teacherProfile).toMatchObject({ campusId: main.id, departmentId: inMain.id });
+
+    const inactive = await prisma.campus.create({ data: { schoolId: main.schoolId, code: uid('OFF').toUpperCase(), name: `Off ${uid()}`, isActive: false } });
+    const refused = await teacher.patch('/api/auth/profile', { teacherProfile: { campusId: inactive.id } });
+    expect(refused.status).toBe(422);
+    expect(refused.body.error.details.fields['teacherProfile.campusId']).toMatch(/active campus/);
   });
 
   it('lets a user edit their own details but not their role or e-mail', async () => {

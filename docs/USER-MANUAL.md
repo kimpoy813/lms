@@ -50,6 +50,7 @@ If you're looking for one task, use the **Quick reference** at the end. Feature 
 3. If this is your first sign-in from an invitation, follow the invitation link and set a password. Change a temporary or shared password promptly.
 4. If sign-in is unavailable, use **Forgot password** if your school has configured e-mail. If the site says e-mail is not configured, contact your school's administrator; reset messages cannot be delivered by the app in that setup.
 5. Students may be able to register themselves. Teacher self-registration may require administrator approval before the account can be used. Some schools disable public registration and issue invitations instead.
+   - A teacher registering chooses their **department** and their **campus**. The campus is required once the school has campuses set up; a department that already names its campus selects it for you. Both can be changed later on **Profile**.
 6. E-mail verification is shown only when enabled by the institution.
 
 An account may be temporarily locked after repeated unsuccessful sign-ins. Wait for the displayed period or ask an administrator for help; do not repeatedly retry guessed passwords.
@@ -322,9 +323,11 @@ Open **Coding practice** to browse problems and select one. Read the problem sta
 
 ## 4.1 Set up a class and roster
 
-On **Classes** you can arrange your own class cards by dragging them: pick up a card anywhere on it and drop it where you want it, so the classes you are teaching today sit at the front. The card you are dragging fades and the card it will land on is outlined. A normal click still opens the class — the card only starts to drag once the pointer moves. The arrangement is yours alone and is kept in this browser, so students and administrators see the usual order, and it can be changed at any time by dragging again. Only the **Active** list can be arranged; while you are searching, the matches stay in their usual order.
+**Campus and department filters.** The class list can be filtered by **Campus** and by **Department**. A teacher opens on their own campus, with **All campuses** and each other campus one choice away; an administrator starts across the whole school and can narrow the same way. The department list follows the chosen campus, so only the colleges that campus has are offered. Each class card shows the campus and college it belongs to, and a class with no campus recorded stays visible to its own teacher rather than being hidden by the default. The filters do not apply to students, whose list is their own enrolments.
 
-Open **Classes** and choose a class you teach. Review its overview and **Settings** first:
+On **Classes** you can also arrange your own class cards by dragging them: pick up a card anywhere on it and drop it where you want it, so the classes you are teaching today sit at the front. The card you are dragging fades and the card it will land on is outlined. A normal click still opens the class — the card only starts to drag once the pointer moves. The arrangement is yours alone and is kept in this browser, so students and administrators see the usual order, and it can be changed at any time by dragging again. Only the **Active** list can be arranged; while you are searching, the matches stay in their usual order.
+
+Open **Classes** and choose a class you teach. A new class takes its campus and college from the section you choose for it, else the course, else your own campus, and its card shows them afterwards. Review its overview and **Settings** first:
 
 - Confirm the class details, schedule, room, syllabus and learning outcomes.
 - Decide whether students may join by code and whether their requests require approval.
@@ -637,6 +640,8 @@ Exact catalogue fields depend on the institution's setup. Validate that the curr
 ## 5.2 Manage users
 
 Open **Users** to search and filter accounts, view role/status, create or invite users, edit appropriate account fields, approve pending teacher sign-ups, suspend/reactivate accounts or issue a password reset/temporary credential where supported. Use CSV import for bulk setup; follow the template/column guidance shown by the import flow. Resolve invalid rows and duplicates before repeating an import.
+
+A teacher account also records a **campus** next to its department, and a campus must be one of the school's own active campuses. If the department chosen sits in a campus, the campus must be that one or left empty — the two cannot disagree. A teacher's campus decides which campus their class list opens on.
 
 Assign the least privilege needed. Teacher roles can manage classes they own; administrator access is broader. When staff leave, deactivate their account or reassign classes using the school's offboarding process. Never share administrator credentials.
 

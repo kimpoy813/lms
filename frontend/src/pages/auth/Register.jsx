@@ -8,7 +8,7 @@ import AuthLayout, { PasswordHints } from './AuthLayout.jsx';
 
 export default function Register() {
   const config = useQuery({ queryKey: ['auth', 'config'], queryFn: () => api.get('/auth/config'), staleTime: 300_000 });
-  const form = useForm({ role: 'STUDENT', firstName: '', lastName: '', email: '', password: '', studentNumber: '', departmentId: '', acceptPrivacyNotice: false });
+  const form = useForm({ role: 'STUDENT', firstName: '', lastName: '', email: '', password: '', studentNumber: '', departmentId: '', campusId: '', acceptPrivacyNotice: false });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [done, setDone] = useState(null);
@@ -37,16 +37,21 @@ export default function Register() {
   }
 
   const role = student && teacher ? form.values.role : student ? 'STUDENT' : 'TEACHER';
+  const campuses = config.data?.campuses ?? [];
+  // Choosing a department that names its campus settles the campus: the backend records that one,
+  // and the picker shows it rather than letting the two disagree.
+  const departmentCampus = (config.data?.departments ?? []).find((d) => d.id === form.values.departmentId)?.campusId ?? '';
+  const departments = (config.data?.departments ?? []).filter((d) => !form.values.campusId || !d.campusId || d.campusId === form.values.campusId);
   const submit = async (e) => {
     e.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      const { studentNumber, departmentId, ...rest } = form.values;
+      const { studentNumber, departmentId, campusId, ...rest } = form.values;
       setDone(await api.post('/auth/register', {
         ...rest,
         role,
-        ...(role === 'STUDENT' ? { studentNumber: studentNumber.trim() } : { departmentId }),
+        ...(role === 'STUDENT' ? { studentNumber: studentNumber.trim() } : { departmentId, ...(campusId ? { campusId } : {}) }),
       }));
     } catch (err) {
       if (!form.fail(err)) setError(err.message);
@@ -77,7 +82,20 @@ export default function Register() {
           <Field label="Assigned department" required error={form.errors.departmentId} hint="Your class course list will be limited to this department.">
             <Select required {...form.bind('departmentId')}>
               <option value="">Choose your department…</option>
-              {(config.data?.departments ?? []).map((d) => <option key={d.id} value={d.id}>{d.code} — {d.name}</option>)}
+              {departments.map((d) => <option key={d.id} value={d.id}>{d.code} — {d.name}</option>)}
+            </Select>
+          </Field>
+        )}
+        {role === 'TEACHER' && campuses.length > 0 && (
+          <Field
+            label="Campus"
+            required
+            error={form.errors.campusId}
+            hint="Your classes are listed by campus, and you open on this one. A department that sits in a campus selects it."
+          >
+            <Select required value={departmentCampus} disabled={Boolean(departmentCampus)} onChange={(e) => form.set('campusId', e.target.value)}>
+              <option value="">Choose your campus…</option>
+              {campuses.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </Select>
           </Field>
         )}
