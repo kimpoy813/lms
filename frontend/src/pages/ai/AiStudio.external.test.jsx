@@ -56,6 +56,88 @@ beforeEach(() => {
   apiPost.mockReset();
 });
 
+describe('choosing what a quiz is made from', () => {
+  const MATERIAL = [{
+    id: 'cls-1', label: 'IT 101 · BSIT 1A', courseTitle: 'Intro to Computing',
+    modules: [
+      { id: 'm1', title: 'Unit 1: Matter', status: 'PUBLISHED', lessonCount: 2, lessons: [{ id: 'l1', title: 'States of matter', hasText: true }, { id: 'l2', title: 'Changes of state', hasText: true }] },
+      { id: 'm2', title: 'Unit 2: Energy', status: 'PUBLISHED', lessonCount: 1, lessons: [{ id: 'l3', title: 'Heat transfer', hasText: true }] },
+    ],
+  }];
+
+  // The input sits beside its label, linked by id, rather than inside it.
+  const checkbox = (label) => {
+    const found = [...container.querySelectorAll('label')].find((l) => l.textContent.includes(label));
+    return found ? container.querySelector(`input[type="checkbox"]#${CSS.escape(found.htmlFor)}`) : null;
+  };
+
+  beforeEach(() => {
+    apiGet.mockReset().mockImplementation(async (path) => {
+      if (path === '/ai/status') return { configured: true, provider: 'builtin', quota: null };
+      if (path === '/ai/material') return MATERIAL;
+      if (path === '/classes' || path === '/question-banks') return [];
+      throw new Error(`Unexpected request: ${path}`);
+    });
+    apiPost.mockReset().mockResolvedValue({ questions: [], rejected: 0, skipped: 0, truncated: 0, source: null, needsReview: true });
+  });
+
+  it('drafts from two modules at once', async () => {
+    await renderPage('/ai?tool=questions');
+    await act(async () => { checkbox('Unit 1: Matter').click(); });
+    await act(async () => { checkbox('Unit 2: Energy').click(); });
+    await flush();
+    expect(container.textContent).toContain('Drafting from 2 modules together');
+
+    await act(async () => { button('Draft with built-in AI').click(); });
+    await flush();
+    expect(apiPost).toHaveBeenCalledWith('/ai/questions', expect.objectContaining({ moduleIds: ['m1', 'm2'] }));
+    // Nothing was ticked lesson by lesson, so no lesson list is sent.
+    expect(apiPost.mock.calls.at(-1)[1].lessonIds).toBeUndefined();
+  });
+
+  it('drafts from only the lessons that were ticked', async () => {
+    await renderPage('/ai?tool=questions');
+    await act(async () => { checkbox('Unit 1: Matter').click(); });
+    await flush();
+    // With one module chosen, the teacher may narrow it to some of its lessons.
+    await act(async () => { button('Only some lessons').click(); });
+    await flush();
+    await act(async () => { checkbox('States of matter').click(); });
+    await flush();
+
+    await act(async () => { button('Draft with built-in AI').click(); });
+    await flush();
+    const body = apiPost.mock.calls.at(-1)[1];
+    expect(body.moduleIds).toEqual(['m1']);
+    expect(body.lessonIds).toEqual(['l1']);
+  });
+
+  it('will not draft from "only some lessons" until a lesson is ticked', async () => {
+    await renderPage('/ai?tool=questions');
+    await act(async () => { checkbox('Unit 1: Matter').click(); });
+    await flush();
+    expect(button('Draft with built-in AI').disabled).toBe(false);
+    await act(async () => { button('Only some lessons').click(); });
+    await flush();
+    // Unticked lessons would quietly mean the whole module, so nothing is drafted yet.
+    expect(button('Draft with built-in AI').disabled).toBe(true);
+    await act(async () => { checkbox('Changes of state').click(); });
+    await flush();
+    expect(button('Draft with built-in AI').disabled).toBe(false);
+  });
+
+  it('offers no lesson choice until exactly one module is chosen', async () => {
+    await renderPage('/ai?tool=questions');
+    expect(button('Only some lessons')).toBeUndefined();
+    await act(async () => { checkbox('Unit 1: Matter').click(); });
+    expect(button('Only some lessons')).toBeTruthy();
+    await act(async () => { checkbox('Unit 2: Energy').click(); });
+    await flush();
+    // Two modules have no lessons to pick between, so the choice goes away.
+    expect(button('Only some lessons')).toBeUndefined();
+  });
+});
+
 describe('AI Studio external authoring', () => {
   it('lets a teacher copy an external quiz prompt and review the pasted questions without built-in AI', async () => {
     apiPost.mockImplementation(async (path, body) => {

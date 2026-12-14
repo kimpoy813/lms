@@ -508,7 +508,7 @@ function Builder({ quiz }) {
                       <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-info-soft text-info"><Dices className="size-4" aria-hidden="true" /></span>
                       <div className="min-w-0 flex-1 text-sm">
                         <p className="font-semibold text-ink">{plural(p.count, 'random question')} from “{p.bankTitle}”</p>
-                        <p className="text-[13px] text-faint">{[p.topic && `topic: ${p.topic}`, p.difficulty && DIFFICULTY[p.difficulty], p.type && typeLabel(p.type)].filter(Boolean).join(' · ') || 'any question in the bank'} · {formatScore(p.pointsEach)} pt each · each student gets a different draw{parts.length > 0 || quiz.shuffleQuestions ? ', placed with the questions of its type' : ''}</p>
+                        <p className="text-[13px] text-faint">{[(p.topics?.length > 0 ? `topics: ${p.topics.join(', ')}` : p.topic && `topic: ${p.topic}`), p.difficulty && DIFFICULTY[p.difficulty], p.type && typeLabel(p.type)].filter(Boolean).join(' · ') || 'any question in the bank'} · {formatScore(p.pointsEach)} pt each · each student gets a different draw{parts.length > 0 || quiz.shuffleQuestions ? ', placed with the questions of its type' : ''}</p>
                       </div>
                       {!frozen && <Button size="sm" variant="ghost" onClick={() => setDialog('pools')}>Change</Button>}
                     </Card>
@@ -590,9 +590,12 @@ function BankPicker({ quiz, onClose, onAdd }) {
   const banks = useQuery({ queryKey: ['question-banks'], queryFn: () => api.get('/question-banks') });
   const [bankId, setBankId] = useState('');
   const [search, setSearch] = useState('');
+  const [topic, setTopic] = useState('');
   const [picked, setPicked] = useState(new Map());
   const active = bankId || banks.data?.[0]?.id || '';
-  const questions = useQuery({ queryKey: ['question-banks', active, 'questions', { search, pick: true }], queryFn: () => api.get(`/question-banks/${active}/questions`, { search: search.trim() || undefined, pageSize: 100 }), enabled: Boolean(active) });
+  const questions = useQuery({ queryKey: ['question-banks', active, 'questions', { search, topic, pick: true }], queryFn: () => api.get(`/question-banks/${active}/questions`, { search: search.trim() || undefined, topic: topic || undefined, pageSize: 100 }), enabled: Boolean(active) });
+  // The topics of the bank on show, so questions can be narrowed to the ones a quiz covers.
+  const topics = (banks.data ?? []).find((b) => b.id === active)?.topics ?? [];
   const used = useMemo(() => new Set(quiz.questions.map((q) => q.id)), [quiz.questions]);
   const toggle = (q) => setPicked((m) => { const next = new Map(m); if (next.has(q.id)) next.delete(q.id); else next.set(q.id, q); return next; });
 
@@ -600,9 +603,15 @@ function BankPicker({ quiz, onClose, onAdd }) {
     <Modal open onClose={onClose} title="Add questions from a bank" size="lg" footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button disabled={picked.size === 0} onClick={() => onAdd([...picked.values()])}>Add {picked.size > 0 ? plural(picked.size, 'question') : ''}</Button></>}>
       {banks.isSuccess && banks.data.length === 0 ? <EmptyState compact icon={Library} title="You have no question banks yet" description="Questions you write for a quiz are saved to a bank automatically, or create one under Question banks." /> : (
         <>
-          <div className="mb-3 grid gap-3 sm:grid-cols-2">
-            <Select value={active} onChange={(e) => setBankId(e.target.value)} aria-label="Question bank">{(banks.data ?? []).map((b) => <option key={b.id} value={b.id}>{b.title} ({b.questionCount})</option>)}</Select>
+          <div className={cn('mb-3 grid gap-3', topics.length > 0 ? 'sm:grid-cols-3' : 'sm:grid-cols-2')}>
+            <Select value={active} onChange={(e) => { setBankId(e.target.value); setTopic(''); }} aria-label="Question bank">{(banks.data ?? []).map((b) => <option key={b.id} value={b.id}>{b.title} ({b.questionCount})</option>)}</Select>
             <Input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search questions…" aria-label="Search questions" />
+            {topics.length > 0 && (
+              <Select value={topic} onChange={(e) => setTopic(e.target.value)} aria-label="Topic">
+                <option value="">Any topic</option>
+                {topics.map((t) => <option key={t.topic} value={t.topic}>{t.topic} ({t.count})</option>)}
+              </Select>
+            )}
           </div>
           <QueryState query={questions} loader={<div className="grid place-items-center py-10"><Spinner /></div>}>
             {(list) => list.length === 0 ? <p className="py-8 text-center text-sm text-faint">No questions found.</p> : (
@@ -632,10 +641,12 @@ function BankPicker({ quiz, onClose, onAdd }) {
 
 function PoolsDialog({ quiz, invalidate, onClose }) {
   const banks = useQuery({ queryKey: ['question-banks'], queryFn: () => api.get('/question-banks') });
-  const [pools, setPools] = useState(() => quiz.pools.map((p) => ({ bankId: p.bankId, topic: p.topic ?? '', difficulty: p.difficulty ?? '', type: p.type ?? '', count: p.count, pointsEach: p.pointsEach })));
+  const [pools, setPools] = useState(() => quiz.pools.map((p) => ({ bankId: p.bankId, topics: p.topics?.length > 0 ? p.topics : p.topic ? [p.topic] : [], difficulty: p.difficulty ?? '', type: p.type ?? '', count: p.count, pointsEach: p.pointsEach })));
   const [error, setError] = useState(null);
   const update = (i, patch) => setPools((list) => list.map((p, n) => (n === i ? { ...p, ...patch } : p)));
-  const save = useAction(() => api.put(`/quizzes/${quiz.id}/pools`, { pools: pools.map((p) => ({ bankId: p.bankId, topic: p.topic.trim() || null, difficulty: p.difficulty || null, type: p.type || null, count: Number(p.count), pointsEach: Number(p.pointsEach) })) }), {
+  // The topics each bank holds, so a rule can name one instead of typing it.
+  const topicsFor = (bankId) => (banks.data ?? []).find((b) => b.id === bankId)?.topics ?? [];
+  const save = useAction(() => api.put(`/quizzes/${quiz.id}/pools`, { pools: pools.map((p) => ({ bankId: p.bankId, topics: p.topics, difficulty: p.difficulty || null, type: p.type || null, count: Number(p.count), pointsEach: Number(p.pointsEach) })) }), {
     invalidate, success: 'Random questions saved.', onSuccess: onClose,
     onError: (err) => { setError(err.fields?.pools ?? err.message); return true; },
   });
@@ -649,7 +660,33 @@ function PoolsDialog({ quiz, invalidate, onClose }) {
             {pools.map((p, i) => (
               <li key={i} className="grid grid-cols-2 items-end gap-3 rounded-xl border border-line p-3 lg:grid-cols-[1.4fr_1fr_1fr_1fr_5rem_5rem_auto]">
                 <Field label="Bank" className="col-span-2 lg:col-span-1"><Select value={p.bankId} onChange={(e) => update(i, { bankId: e.target.value })}><option value="">Choose…</option>{(banks.data ?? []).map((b) => <option key={b.id} value={b.id}>{b.title} ({b.questionCount})</option>)}</Select></Field>
-                <Field label="Topic"><Input value={p.topic} onChange={(e) => update(i, { topic: e.target.value })} placeholder="Any" /></Field>
+                <Field label="Topics" hint={topicsFor(p.bankId).length === 0 ? 'No topics in this bank yet — type one, or leave it empty for any.' : undefined}>
+                  {/* The bank's own topics by name: the draw covers the topics chosen and no others. */}
+                  {topicsFor(p.bankId).length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5 rounded-lg border border-line p-2">
+                      {topicsFor(p.bankId).map((t) => {
+                        const on = p.topics.includes(t.topic);
+                        return (
+                          <button
+                            key={t.topic}
+                            type="button"
+                            aria-pressed={on}
+                            onClick={() => update(i, { topics: on ? p.topics.filter((x) => x !== t.topic) : [...p.topics, t.topic] })}
+                            className={`rounded-full border px-2.5 py-1 text-xs ${on ? 'border-transparent bg-[var(--brand-fill)] text-white' : 'border-line text-soft hover:text-ink'}`}
+                          >
+                            {t.topic} <span className={on ? 'text-white/70' : 'text-faint'}>{t.count}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <Input
+                      value={p.topics.join(', ')}
+                      onChange={(e) => update(i, { topics: e.target.value.split(',').map((x) => x.trim()).filter(Boolean) })}
+                      placeholder="Any topic"
+                    />
+                  )}
+                </Field>
                 <Field label="Difficulty"><Select value={p.difficulty} onChange={(e) => update(i, { difficulty: e.target.value })}><option value="">Any</option>{Object.entries(DIFFICULTY).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></Field>
                 <Field label="Type"><Select value={p.type} onChange={(e) => update(i, { type: e.target.value })}><option value="">Any</option>{Object.entries(QUESTION_TYPES).map(([v, t]) => <option key={v} value={v}>{t.label}</option>)}</Select></Field>
                 <Field label="How many"><Input type="number" min="1" max="200" value={p.count} onChange={(e) => update(i, { count: e.target.value })} /></Field>

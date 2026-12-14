@@ -124,12 +124,16 @@ banksRouter.post('/try-answer', validate({ body: tryBody }), async (req, res) =>
 banksRouter.get('/', async (req, res) => {
   const banks = await prisma.questionBank.findMany({ where: { ownerId: req.user.id, deletedAt: null }, orderBy: { updatedAt: 'desc' } });
   const counts = await prisma.question.groupBy({ by: ['bankId', 'type'], where: { bankId: { in: banks.map((b) => b.id) }, deletedAt: null }, _count: { _all: true } });
+  // The topics in each bank, with how many questions carry each: a quiz can be built from some
+  // topics and not others, so they are offered by name rather than typed from memory.
+  const topicRows = await prisma.question.groupBy({ by: ['bankId', 'topic'], where: { bankId: { in: banks.map((b) => b.id) }, deletedAt: null, topic: { not: null } }, _count: { _all: true } });
   ok(res, banks.map((b) => {
     const mine = counts.filter((c) => c.bankId === b.id);
     return {
       id: b.id, title: b.title, subject: b.subject, description: b.description, updatedAt: b.updatedAt,
       questionCount: mine.reduce((s, c) => s + c._count._all, 0),
       byType: Object.fromEntries(mine.map((c) => [c.type, c._count._all])),
+      topics: topicRows.filter((t) => t.bankId === b.id).map((t) => ({ topic: t.topic, count: t._count._all })).sort((x, y) => x.topic.localeCompare(y.topic)),
     };
   }));
 });
