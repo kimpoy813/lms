@@ -106,7 +106,7 @@ describe('Mobile navigation and responsive UI primitives', () => {
 
     const brandLink = container.querySelector('header a[aria-label="Discenda home"]');
     expect(brandLink.textContent).toContain('Discenda');
-    expect(brandLink.querySelector('img')?.getAttribute('src')).toBe('/icons/icon-192.png');
+    expect(brandLink.querySelector('img')?.getAttribute('src')).toBe('/icons/icon-192-de601604.png');
 
     const quickNav = container.querySelector('nav[aria-label="Quick navigation"]');
     expect(quickNav).toBeTruthy();

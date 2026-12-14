@@ -143,6 +143,10 @@ describe('vercel.json', () => {
     expect(webAppFileHeaders('pyrunner.html', "'self'")).toEqual({ 'Cache-Control': 'no-cache' });
     expect(webAppFileHeaders('assets/pyodide.asm-abc123.wasm', "'self'")).toEqual({ 'Cache-Control': 'public, max-age=31536000, immutable' });
     expect(webAppFileHeaders('img/assets/logo.svg', "'self'")).toEqual({ 'Cache-Control': 'no-cache' });
+    // An icon is asked of the server every time, so an installed app never keeps an old logo.
+    for (const file of ['icons/icon-192-de601604.png', 'icons/maskable-512-5c1ddb38.png', 'icons/apple-touch-icon-ba0af44e.png', 'screenshots/desktop-wide.png']) {
+      expect(webAppFileHeaders(file, "'self'")).toEqual({ 'Cache-Control': 'no-cache' });
+    }
 
     // And the frame is where both sides expect it.
     expect(fs.existsSync(path.join(root, 'frontend', 'public', PYTHON_SANDBOX_PREFIX, 'frame.html'))).toBe(true);
@@ -306,8 +310,15 @@ describe('PWABuilder readiness', () => {
     for (const entry of [...manifest.icons, ...manifest.screenshots, ...manifest.shortcuts.flatMap((s) => s.icons)]) {
       const rel = entry.src.replace(/^\/+/, '');
       expect(fs.existsSync(path.join(publicDir, rel))).toBe(true);
+      // A name that does not change lets a browser keep an old logo; the icons carry a hash of
+      // their content, so a new logo is a new address that nothing can have cached.
+      if (entry.src.startsWith('/icons/') && entry.src !== '/icons/apple-touch-icon.png') expect(rel).toMatch(/-[0-9a-f]{8}\.png$/);
     }
-    expect(fs.existsSync(path.join(publicDir, 'icons', 'apple-touch-icon.png'))).toBe(true);
+    // The iOS home-screen icon is named in the pages, not the manifest; find it the way they do.
+    const indexHtml = fs.readFileSync(path.join(root, 'frontend', 'index.html'), 'utf8');
+    const appleTouchIcon = indexHtml.match(/rel="apple-touch-icon"[^>]*href="([^"]+)"/)?.[1];
+    expect(appleTouchIcon).toMatch(/^\/icons\/apple-touch-icon-[0-9a-f]{8}\.png$/);
+    expect(fs.existsSync(path.join(publicDir, appleTouchIcon.replace(/^\/+/, '')))).toBe(true);
     expect(fs.existsSync(path.join(publicDir, 'offline.html'))).toBe(true);
     expect(fs.existsSync(path.join(publicDir, 'sw.js'))).toBe(true);
   });
@@ -318,6 +329,16 @@ describe('PWABuilder readiness', () => {
     const manifestHeader = config.headers.find((h) => h.source === '/manifest.webmanifest');
     expect(swHeader.headers).toContainEqual({ key: 'Cache-Control', value: 'no-cache, no-store, must-revalidate' });
     expect(manifestHeader.headers).toContainEqual({ key: 'Content-Type', value: 'application/manifest+json; charset=utf-8' });
+
+    // The CDN revalidates the app's icons and screenshots instead of holding them for a year, so a
+    // replaced logo reaches an installed app as soon as the deploy is live.
+    for (const source of ['/icons/(.*)', '/screenshots/(.*)']) {
+      expect(config.headers.find((h) => h.source === source)?.headers).toContainEqual({ key: 'Cache-Control', value: 'no-cache' });
+    }
+    // Files whose content changes get no immutable caching; the hashed build assets keep theirs.
+    const cachesLongest = (source) => config.headers.find((h) => h.source === source)?.headers?.some((h) => h.key === 'Cache-Control' && h.value.includes('immutable'));
+    expect(cachesLongest('/icons/(.*)')).toBeFalsy();
+    expect(cachesLongest('/assets/(.*)')).toBe(true);
   });
 
   it('serves /.well-known/assetlinks.json cleanly before and after TWA signing configuration', async () => {

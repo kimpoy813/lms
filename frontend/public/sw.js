@@ -5,8 +5,17 @@
 // grades, attendance, and messages are private and must always come from the server.
 // What it never touches at all: /pyrunner/, the frame students' Python programs run in. That
 // page has to come from the server with its own security headers, and is not the app's page.
-const VERSION = 'discenda-v7';
-const SHELL = ['/', '/offline.html', '/theme-init.js', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/badge-96.png', '/branding/discenda-logo-light.png', '/branding/discenda-logo-dark.png'];
+//
+// Which files may be answered from the cache before the network is asked is a decision about
+// updates, not speed: a name that changes with its content (a hash in it) can be cached for good,
+// while a name that stays put has to be checked with the server. The icon files carry a hash of
+// their artwork in their file name, so a new logo is a new file name — the manifest, the pages
+// and the notifications all point at the new one, and the old icon can never be shown again.
+const VERSION = 'discenda-v8';
+const ICON_192 = '/icons/icon-192-de601604.png';
+const ICON_512 = '/icons/icon-512-b7d5dbc8.png';
+const BADGE = '/icons/badge-96-3d0b4bc5.png';
+const SHELL = ['/', '/offline.html', '/theme-init.js', '/manifest.webmanifest', ICON_192, ICON_512, BADGE, '/branding/discenda-logo-light.png', '/branding/discenda-logo-dark.png'];
 const SHELL_SET = new Set(SHELL);
 const GENERIC_PUSH_TITLES = new Set(['discenda', 'notification', 'new notification', 'new message']);
 
@@ -61,8 +70,29 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Fingerprinted build assets and static media: cache first.
-  if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/icons/') || url.pathname.startsWith('/screenshots/')) {
+  // Files whose name does not change: check with the server first, so a replaced file is picked
+  // up at once. That is every shell file (manifest, icons, brand lockups), and everything under
+  // /icons/ and /screenshots/ whether or not it was part of this version's install — the logo a
+  // person sees after installing the app comes from there, so an icon must never be answered from
+  // a kept copy without asking. What is cached still answers when the network is away.
+  if (SHELL_SET.has(url.pathname) || url.pathname.startsWith('/icons/') || url.pathname.startsWith('/screenshots/')) {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response.ok) {
+            const copy = response.clone();
+            caches.open(VERSION).then((cache) => cache.put(request, copy));
+          }
+          return response;
+        })
+        .catch(() => caches.match(request)),
+    );
+    return;
+  }
+
+  // Fingerprinted build assets: cache first. The hash in the name changes with the content,
+  // so a cached answer is never an old version of the file.
+  if (url.pathname.startsWith('/assets/')) {
     event.respondWith(
       caches.match(request).then(
         (hit) =>
@@ -77,22 +107,6 @@ self.addEventListener('fetch', (event) => {
       ),
     );
     return;
-  }
-
-  // Shell files (manifest, theme-init, offline page, and brand lockups): network first so updates
-  // propagate immediately online while staying self-contained offline.
-  if (SHELL_SET.has(url.pathname)) {
-    event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (response.ok) {
-            const copy = response.clone();
-            caches.open(VERSION).then((cache) => cache.put(request, copy));
-          }
-          return response;
-        })
-        .catch(() => caches.match(request)),
-    );
   }
 });
 
@@ -160,8 +174,8 @@ function parsePushPayload(event) {
     title,
     options: {
       body,
-      icon: '/icons/icon-192.png',
-      badge: '/icons/badge-96.png',
+      icon: ICON_192,
+      badge: BADGE,
       tag,
       renotify: true,
       timestamp,
