@@ -287,9 +287,10 @@ classesRouter.post('/', requireRole('TEACHER', 'ADMIN'), validate({ body: classB
     if (courseId) {
       const course = await tx.course.findFirst({ where: { id: courseId, isActive: true, ...(schoolId ? { schoolId } : {}) }, select: { id: true, departmentId: true, schoolId: true, campusId: true } });
       if (!course) throw fieldErrors({ courseId: 'Choose a course from the list.' });
-      if (teacherDepartmentId && course.departmentId && course.departmentId !== teacherDepartmentId) {
-        throw fieldErrors({ courseId: 'Choose a course from your assigned department.' });
-      }
+      // A teacher may teach a course of another department: the department on their profile is
+      // where they belong, not the only one they can stand in front of a class for. The limit that
+      // matters is the school (and, below, the campus the section meets on), so a course of the
+      // same school is theirs to choose. The class is filed under the course's department.
       classDepartmentId = course.departmentId ?? classDepartmentId;
       classCampusId = classCampusId ?? course.campusId ?? null;
     } else {
@@ -298,17 +299,20 @@ classesRouter.post('/', requireRole('TEACHER', 'ADMIN'), validate({ body: classB
       if (!code || !title) throw fieldErrors({ 'newCourse.code': 'Enter a subject code and title.' });
       // A course code is unique inside a campus, so the course this reuses is one of the campus the
       // class meets in — another campus's "IT 101" is a different course, with its own record.
+      // The teacher's campus is where the class meets unless the form says otherwise.
       const campusId = body.campusId ?? (await teacherCampusId(tx, teacherDepartmentId));
       const existing = await tx.course.findFirst({
         where: { code: { equals: code, mode: 'insensitive' }, campusId: campusId ?? null, ...(schoolId ? { schoolId } : {}) },
         select: { id: true, departmentId: true, campusId: true },
       });
+      // Reusing a subject already in the catalogue is how a teacher teaches outside their own
+      // department: the department on their profile belongs to somebody else's course, and they
+      // are the one standing in front of it. The course keeps its own department; the class is
+      // filed under it below.
       courseId = existing
         ? existing.id
         : (await tx.course.create({ data: { code, title, units: body.newCourse.units, departmentId: teacherDepartmentId, campusId: campusId ?? null, ...(schoolId ? { schoolId } : {}) } })).id;
-      if (existing && teacherDepartmentId && existing.departmentId && existing.departmentId !== teacherDepartmentId) {
-        throw fieldErrors({ newCourse: 'This course code is already used by a different department on this campus.' });
-      }
+      if (existing) classDepartmentId = existing.departmentId ?? classDepartmentId;
     }
 
     let sectionId = body.sectionId ?? null;

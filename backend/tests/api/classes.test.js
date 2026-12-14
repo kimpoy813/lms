@@ -33,16 +33,33 @@ describe('creating a class', () => {
     expect(await prisma.auditLog.count({ where: { action: 'class.create', entityId: res.body.data.id } })).toBe(1);
   });
 
-  it('limits a teacher to courses from their assigned department', async () => {
+  it('lets a teacher teach a course of another department, and files the class under that department', async () => {
     const teacher = await actor('TEACHER');
     const department = await createDepartment({ name: 'Assigned department' });
     const otherDepartment = await createDepartment({ name: 'Other department' });
     await prisma.teacherProfile.update({ where: { userId: teacher.user.id }, data: { departmentId: department.id } });
     const course = await mkCourse({ code: uid('CRS').toUpperCase(), title: 'Other department course', departmentId: otherDepartment.id });
     const semester = await createSemester();
+    // A teacher may stand in front of a class of another department: their own is where they
+    // belong, not the only one they may teach.
     const res = await teacher.post('/api/classes', { courseId: course.id, semesterId: semester.id, schedules: [] });
+    expect(res.status).toBe(201);
+    expect(res.body.data.course.id).toBe(course.id);
+    // The class belongs to the course's department, so the list and its filters stay truthful.
+    expect((await prisma.class.findUnique({ where: { id: res.body.data.id } })).departmentId).toBe(otherDepartment.id);
+    // The teacher's own department on the profile is unchanged.
+    expect((await prisma.teacherProfile.findUnique({ where: { userId: teacher.user.id } })).departmentId).toBe(department.id);
+  });
+
+  it('still refuses a course of another school', async () => {
+    const teacher = await actor('TEACHER');
+    const elsewhere = await createCourse(); // a course of the school the helper sets up
+    const otherSchool = await prisma.school.create({ data: { code: uid('SCH').toUpperCase(), name: `Other school ${uid()}`, kind: 'COLLEGE' } });
+    await prisma.course.update({ where: { id: elsewhere.id }, data: { schoolId: otherSchool.id } });
+    const semester = await createSemester();
+    const res = await teacher.post('/api/classes', { courseId: elsewhere.id, semesterId: semester.id, schedules: [] });
     expect(res.status).toBe(422);
-    expect(res.body.error.details.fields.courseId).toMatch(/assigned department/);
+    expect(res.body.error.details.fields.courseId).toMatch(/from the list/);
   });
 
   it('refuses a duplicate class and invalid schedules', async () => {

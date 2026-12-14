@@ -46,14 +46,18 @@ vi.mock('../../auth/AuthContext.jsx', () => ({
     setSession: (updated) => { session = updated; },
   }),
 }));
-// The catalogue lookups the campus and department filters need; a test sets `catalog` to add them.
-let catalog = { campuses: [], departments: [] };
+// The catalogue lookups the campus and department filters (and the New class dialog) need; a test
+// sets `catalog` to add them.
+let catalog = { campuses: [], departments: [], courses: [], semesters: [], sections: [] };
 vi.mock('../../lib/api.js', () => ({
   api: {
     get: vi.fn((path) => (
       path === '/catalog/campuses' ? Promise.resolve(catalog.campuses)
         : path === '/catalog/departments' ? Promise.resolve(catalog.departments)
-          : Promise.resolve(classes)
+          : path === '/catalog/courses' ? Promise.resolve(catalog.courses)
+            : path === '/catalog/semesters' ? Promise.resolve(catalog.semesters)
+              : path === '/catalog/sections' ? Promise.resolve(catalog.sections)
+                : Promise.resolve(classes)
     )),
     post: vi.fn(), delete: vi.fn(),
     // Saving the arrangement saves the teacher's profile, and the answer is the whole account.
@@ -75,7 +79,7 @@ beforeEach(() => {
   signedIn = { ...TEACHER };
   session = signedIn;
   classes = [cls('c1', 'IT 101'), cls('c2', 'CS 201'), cls('c3', 'GE 105')];
-  catalog = { campuses: [], departments: [] };
+  catalog = { campuses: [], departments: [], courses: [], semesters: [], sections: [] };
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   container = document.createElement('div');
   document.body.appendChild(container);
@@ -319,6 +323,53 @@ describe('arranging my classes', () => {
   });
 });
 
+describe('creating a class', () => {
+  const semester = { id: 'sem-1', label: 'First Semester · AY 2026–2027', isCurrent: true, isActive: true };
+  // The catalogue gives a course both its department's id and the department itself, as the API does.
+  const course = (id, code, title, departmentId, departmentName) => ({ id, code, title, isActive: true, departmentId, department: departmentId ? { id: departmentId, name: departmentName } : null });
+  const theirs = course('course-1', 'IT 101', 'Introduction to Computing', 'dept-1', 'College of Computer Studies');
+  const shared = course('course-2', 'GE 105', 'Purposive Communication', 'dept-1', 'College of Computer Studies');
+  const another = course('course-3', 'ED 210', 'Assessment of Learning', 'dept-2', 'College of Teacher Education');
+  const noDepartment = course('course-4', 'NSTP 1', 'National Service Training', null, null);
+
+  const openDialog = async () => {
+    await render();
+    const open = [...container.querySelectorAll('button')].find((b) => b.textContent.includes('New class'));
+    await act(async () => { open.click(); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
+    // The dialog is a modal: the Course picker is the control its own Field labels "Course".
+    const dialog = document.querySelector('[role="dialog"]');
+    const label = [...dialog.querySelectorAll('label')].find((el) => el.textContent.trim().replace(/\s*\*$/, '') === 'Course');
+    return document.getElementById(label.getAttribute('for'));
+  };
+
+  beforeEach(() => {
+    catalog = { ...catalog, courses: [theirs, shared, another, noDepartment], semesters: [semester], sections: [] };
+    // The teacher belongs to one department; a limit would hide the other colleges' courses.
+    signedIn = { ...TEACHER, teacherProfile: { ...TEACHER.teacherProfile, departmentId: 'dept-1' } };
+    session = signedIn;
+  });
+
+  it('offers a teacher the courses of other departments too, their own first', async () => {
+    const picker = await openDialog();
+    expect(picker).toBeTruthy();
+    const offered = [...picker.querySelectorAll('option')].map((o) => o.value).filter((v) => v && v !== 'new');
+    // Every course of the school is there, not only the teacher's own department…
+    expect(offered).toEqual(expect.arrayContaining(['course-1', 'course-2', 'course-3', 'course-4']));
+    // …and one that belongs to another department is really offered, not merely present in the data:
+    // a department's own course is the case a limit would hide.
+    expect(offered).toContain('course-3');
+    // …grouped by department, with their own at the top of the list.
+    const groups = [...picker.querySelectorAll('optgroup')].map((g) => g.label);
+    expect(groups[0]).toBe('College of Computer Studies');
+    expect(groups).toContain('College of Teacher Education');
+    expect(groups).toContain('No department');
+    // A course of another department can be chosen and sent as it is.
+    expect(picker.querySelector('option[value="course-3"]').textContent).toContain('ED 210');
+    expect(picker.textContent).not.toMatch(/assigned department/i);
+  });
+});
+
 describe('filtering by campus and department', () => {
   const main = { id: 'campus-main', code: 'MAIN', name: 'Main Campus', shortName: 'Main', isActive: true };
   const far = { id: 'campus-far', code: 'SM', name: 'Santa Maria Campus', shortName: 'Santa Maria', isActive: true };
@@ -337,7 +388,7 @@ describe('filtering by campus and department', () => {
   const lastQuery = async () => (await classQueries()).at(-1);
 
   beforeEach(() => {
-    catalog = { campuses: [main, far], departments: [ccs, cas] };
+    catalog = { ...catalog, campuses: [main, far], departments: [ccs, cas] };
   });
 
   it('opens a teacher on their own campus and lists what the server answers', async () => {

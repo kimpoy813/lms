@@ -314,7 +314,16 @@ function CreateClassDialog({ onClose }) {
   const v = form.values;
   const selectedTeacher = isAdmin ? (teachers.data?.find((t) => t.id === v.teacherId) ?? null) : user;
   const departmentId = isAdmin ? selectedTeacher?.teacherProfile?.departmentId : user.teacherProfile?.departmentId;
-  const visibleCourses = (courses.data ?? []).filter((c) => c.isActive && (!departmentId || !c.departmentId || c.departmentId === departmentId));
+  // Every course of the school is offered: a teacher may stand in front of a class of another
+  // department, so being assigned one is where they belong, not what they may teach. The list is
+  // grouped with their own department first, so the usual choice is still the first one in reach.
+  const visibleCourses = (courses.data ?? []).filter((c) => c.isActive);
+  const courseGroups = [...visibleCourses.reduce((groups, c) => {
+    const key = c.departmentId ?? c.department?.id ?? '';
+    if (!groups.has(key)) groups.set(key, { id: key, name: c.department?.name ?? 'No department', courses: [] });
+    groups.get(key).courses.push(c);
+    return groups;
+  }, new Map()).values()].sort((a, b) => (a.id === departmentId ? -1 : b.id === departmentId ? 1 : a.name.localeCompare(b.name)));
   const semesterId = v.semesterId || semesters.data?.find((s) => s.isCurrent)?.id || semesters.data?.[0]?.id || '';
   const campusList = (campuses.data ?? []).filter((c) => c.isActive !== false);
   // Sections of the chosen campus (a section without one is offered everywhere, so an old catalogue
@@ -353,10 +362,14 @@ function CreateClassDialog({ onClose }) {
         <form id="class-form" onSubmit={submit} className="space-y-4">
           {error && <Alert tone="bad">{error}</Alert>}
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Course" required error={form.errors.courseId} hint={departmentId ? 'Showing courses from the assigned department and shared courses.' : undefined}>
+            <Field label="Course" required error={form.errors.courseId} hint="Your department’s courses are listed first; you may also teach a course of another department.">
               <Select {...form.bind('courseId')} required>
                 <option value="">Choose a course…</option>
-                {visibleCourses.map((c) => <option key={c.id} value={c.id}>{c.code} — {c.title}</option>)}
+                {courseGroups.map((group) => (
+                  <optgroup key={group.id || 'none'} label={group.name}>
+                    {group.courses.map((c) => <option key={c.id} value={c.id}>{c.code} — {c.title}</option>)}
+                  </optgroup>
+                ))}
                 {mayAddCatalog && <option value="new">＋ Add a new course…</option>}
               </Select>
             </Field>
