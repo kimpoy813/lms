@@ -1581,7 +1581,10 @@ model QuizQuestionPool {
   id         String        @id @default(cuid())
   quizId     String
   bankId     String
+  /// One topic, or null for any.
   topic      String?
+  /// Several topics at once: the pool draws from these and no others. Empty means `topic` decides.
+  topics     String[]      @default([])
   difficulty Difficulty?
   type       QuestionType?
   count      Int

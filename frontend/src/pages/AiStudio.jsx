@@ -11,7 +11,7 @@ import { AlsoPostToClasses } from '../components/ClassTargets.jsx';
 import { FileUpload } from '../components/Files.jsx';
 import RichText from '../components/RichText.jsx';
 import { toast } from '../components/toast.jsx';
-import { Alert, Badge, Button, Card, CardHeader, Checkbox, EmptyState, Field, Input, PageHeader, QueryState, Select, Switch, Tabs, Textarea } from '../components/ui.jsx';
+import { Alert, Badge, Button, Card, CardHeader, Checkbox, EmptyState, Field, Input, PageHeader, QueryState, Segmented, Select, Switch, Tabs, Textarea } from '../components/ui.jsx';
 import { api } from '../lib/api.js';
 import { formatScore, plural, relativeTime } from '../lib/format.js';
 import { newRequestId } from '../lib/requestId.js';
@@ -247,19 +247,92 @@ const findModule = (material, moduleId) => {
   return null;
 };
 
-function ModulePicker({ material, value, onChange, emptyLabel }) {
+/**
+ * What the draft is made from: whole modules (several of them if the topic spans a unit), or some
+ * of the lessons of one module rather than all of it. Modules and lessons cannot be mixed — picking
+ * lessons needs one module to pick them from.
+ *
+ * @param {{ modules: string[], lessons: string[] }} value
+ */
+function MaterialPicker({ material, value, onChange, topics }) {
   const classes = (material.data ?? []).filter((c) => c.modules.length > 0);
+  const everyModule = (material.data ?? []).flatMap((c) => c.modules);
+  const chosenModules = value.modules.map((id) => everyModule.find((m) => m.id === id)).filter(Boolean);
+  // Lessons can only be picked inside one module; choosing a second module clears the lesson choice.
+  const single = chosenModules.length === 1 ? chosenModules[0] : null;
+  const lessonMode = value.lessons.length > 0 || (value.lessons.length === 0 && value.lessonMode === true);
+  const hint = material.isError
+    ? 'Your modules could not be loaded. You can still give a topic.'
+    : material.data && classes.length === 0
+      ? 'You have no modules yet. Draft one under “Module”, or write lessons in one of your classes; until then, give a topic.'
+      : 'The written lessons of what you choose are what the draft is made from.';
+
+  const toggleModule = (id) => {
+    const has = value.modules.includes(id);
+    const modules = has ? value.modules.filter((m) => m !== id) : [...value.modules, id];
+    // Lessons belong to one module, so picking a different set of modules starts them afresh.
+    onChange({ ...value, modules, lessons: modules.length === 1 && has ? value.lessons : [] });
+  };
+
   return (
-    <Field label="Based on" hint={material.isError ? 'Your modules could not be loaded. You can still give a topic.' : material.data && classes.length === 0 ? 'You have no modules yet. Draft one under “Module”, or write lessons in one of your classes; until then, give a topic.' : 'The written lessons of the module are what the draft is made from.'}>
-      <Select value={value} onChange={(e) => onChange(e.target.value)} disabled={classes.length === 0}>
-        <option value="">{emptyLabel}</option>
-        {classes.map((c) => (
-          <optgroup key={c.id} label={c.label}>
-            {c.modules.map((m) => <option key={m.id} value={m.id} disabled={m.lessonCount === 0}>{m.title} ({m.lessonCount === 0 ? 'no lessons yet' : plural(m.lessonCount, 'lesson')})</option>)}
-          </optgroup>
-        ))}
-      </Select>
-    </Field>
+    <div className="space-y-3">
+      <Field label="Based on" hint={hint}>
+        <div className="space-y-2 rounded-xl border border-line p-3">
+          {classes.length === 0 ? <p className="text-sm text-faint">No modules to choose from.</p> : classes.map((c) => (
+            <div key={c.id}>
+              <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-faint">{c.label}</p>
+              <ul className="space-y-1">
+                {c.modules.map((m) => (
+                  <li key={m.id}>
+                    <Checkbox
+                      checked={value.modules.includes(m.id)}
+                      disabled={m.lessonCount === 0}
+                      onChange={() => toggleModule(m.id)}
+                      label={<span className={m.lessonCount === 0 ? 'text-faint' : undefined}>{m.title} <span className="text-xs text-faint">({m.lessonCount === 0 ? 'no lessons yet' : plural(m.lessonCount, 'lesson')})</span></span>}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      </Field>
+      {single && single.lessons.length > 1 && (
+        <div className="rounded-xl border border-line p-3">
+          <Segmented
+            size="sm"
+            label="How much of the module"
+            value={lessonMode ? 'LESSONS' : 'ALL'}
+            onChange={(next) => onChange({ ...value, lessonMode: next === 'LESSONS', lessons: next === 'LESSONS' ? value.lessons : [] })}
+            options={[{ value: 'ALL', label: 'The whole module' }, { value: 'LESSONS', label: 'Only some lessons' }]}
+            className="w-full [&>button]:flex-1"
+          />
+          {lessonMode && (
+            <div className="mt-3">
+              <p className="mb-1.5 text-xs text-faint">Tick the lessons this quiz or examination covers.</p>
+              <ul className="space-y-1">
+                {single.lessons.map((l) => (
+                  <li key={l.id}>
+                    <Checkbox
+                      checked={value.lessons.includes(l.id)}
+                      disabled={!l.hasText}
+                      onChange={() => onChange({ ...value, lessonMode: true, lessons: value.lessons.includes(l.id) ? value.lessons.filter((id) => id !== l.id) : [...value.lessons, l.id] })}
+                      label={<span className={l.hasText ? undefined : 'text-faint'}>{l.title}{!l.hasText && <span className="text-xs"> (no text yet)</span>}</span>}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+      {value.modules.length > 1 && (
+        <p className="text-xs text-faint">Drafting from {plural(value.modules.length, 'module')} together. To cover only part of one, choose that single module and tick its lessons.</p>
+      )}
+      {topics && topics.length > 0 && (
+        <p className="text-xs text-faint">Topics in your banks: {topics.slice(0, 8).join(' · ')}{topics.length > 8 ? ' …' : ''}</p>
+      )}
+    </div>
   );
 }
 
@@ -267,10 +340,14 @@ function ModulePicker({ material, value, onChange, emptyLabel }) {
 function sourceNote(source) {
   if (!source) return null;
   const without = source.lessonCount - source.usedLessons;
+  const what = source.modules?.length > 1
+    ? `${plural(source.modules.length, 'module')} — ${source.modules.map((m) => m.title).join(', ')}`
+    : `“${source.moduleTitle}”`;
   return [
-    `Drafted from “${source.moduleTitle}” (${plural(source.usedLessons, 'lesson')}).`,
+    `Drafted from ${what} (${plural(source.usedLessons, 'lesson')}).`,
+    source.lessonTitles?.length > 0 && source.lessonTitles.length <= 6 ? `Lessons: ${source.lessonTitles.join(', ')}.` : null,
     without > 0 && `${plural(without, 'lesson')} without text could not be used.`,
-    source.shortened && 'The module is long, so its lessons were shortened to fit; for a long module, give a focus to draft one part at a time.',
+    source.shortened && 'The material is long, so its lessons were shortened to fit; to draft one part at a time, choose fewer lessons.',
   ].filter(Boolean).join(' ');
 }
 
@@ -280,7 +357,7 @@ const AI_TYPES = ['MULTIPLE_CHOICE', 'MULTIPLE_RESPONSE', 'TRUE_FALSE', 'IDENTIF
 
 function QuestionsTool({ ready, onDone }) {
   const material = useMaterial();
-  const [v, setV] = useState({ moduleId: '', purpose: 'QUIZ', topic: '', sourceText: '', count: 10, types: ['MULTIPLE_CHOICE', 'TRUE_FALSE'], difficulty: 'MIXED' });
+  const [v, setV] = useState({ modules: [], lessons: [], lessonMode: false, purpose: 'QUIZ', topic: '', sourceText: '', count: 10, types: ['MULTIPLE_CHOICE', 'TRUE_FALSE'], difficulty: 'MIXED' });
   const [drafts, setDrafts] = useState([]);
   const [note, setNote] = useState(null);
   const [error, setError] = useState(null);
@@ -288,9 +365,13 @@ function QuestionsTool({ ready, onDone }) {
   const [externalPayload, setExternalPayload] = useState(null);
   const [pastedResponse, setPastedResponse] = useState('');
   const [externalError, setExternalError] = useState(null);
-  const chosen = findModule(material.data, v.moduleId);
+  // One module with lessons ticked is "some lessons of it"; anything else is whole modules.
+  const chosen = v.modules.length === 1 ? findModule(material.data, v.modules[0]) : null;
+  const picking = v.modules.length > 0 || v.lessons.length > 0;
   const questionPayload = () => ({
-    moduleId: v.moduleId || undefined, purpose: v.purpose, topic: v.topic.trim() || undefined, sourceText: v.moduleId ? undefined : v.sourceText.trim() || undefined,
+    ...(v.modules.length > 0 ? { moduleIds: v.modules } : {}),
+    ...(v.lessons.length > 0 ? { lessonIds: v.lessons } : {}),
+    purpose: v.purpose, topic: v.topic.trim() || undefined, sourceText: picking ? undefined : v.sourceText.trim() || undefined,
     count: Number(v.count) || 5, types: v.types, difficulty: v.difficulty,
     // What is on the list already, so that another round brings new questions.
     avoid: drafts.slice(-60).map((d) => String(d.text ?? '').slice(0, 1500)).filter(Boolean),
@@ -317,7 +398,7 @@ function QuestionsTool({ ready, onDone }) {
   });
   const importDraft = useAction(() => api.post('/ai/questions/import', { ...(externalPayload ?? questionPayload()), pastedResponse: pastedResponse.trim() }), {
     onSuccess: (r) => {
-      if (externalPayload) setV((current) => ({ ...current, moduleId: externalPayload.moduleId ?? '', purpose: externalPayload.purpose, topic: externalPayload.topic ?? '', sourceText: externalPayload.sourceText ?? '', count: externalPayload.count, types: externalPayload.types, difficulty: externalPayload.difficulty }));
+      if (externalPayload) setV((current) => ({ ...current, modules: externalPayload.moduleIds ?? (externalPayload.moduleId ? [externalPayload.moduleId] : []), lessons: externalPayload.lessonIds ?? [], purpose: externalPayload.purpose, topic: externalPayload.topic ?? '', sourceText: externalPayload.sourceText ?? '', count: externalPayload.count, types: externalPayload.types, difficulty: externalPayload.difficulty }));
       addQuestions(r, 'external'); setPastedResponse(''); setExternalError(null);
     },
     onError: (err) => { setExternalError(err.fields?.pastedResponse ?? err.message ?? 'Could not read the pasted questions.'); return true; },
@@ -331,7 +412,8 @@ function QuestionsTool({ ready, onDone }) {
     }
   };
   const questionCount = Number(v.count);
-  const canBuild = v.types.length > 0 && Number.isInteger(questionCount) && questionCount >= 1 && questionCount <= 20 && Boolean(v.moduleId || v.topic.trim() || v.sourceText.trim());
+  // Picking lessons means the teacher chose part of a module, which is enough on its own.
+  const canBuild = v.types.length > 0 && Number.isInteger(questionCount) && questionCount >= 1 && questionCount <= 20 && Boolean(picking || v.topic.trim() || v.sourceText.trim());
   return (
     <div className="space-y-5">
       <Card>
@@ -339,11 +421,11 @@ function QuestionsTool({ ready, onDone }) {
         <form onSubmit={(e) => { e.preventDefault(); setError(null); generate.mutate(); }} className="space-y-4">
           {error && <Alert tone="bad">{error}</Alert>}
           <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_14rem]">
-            <ModulePicker material={material} value={v.moduleId} onChange={(moduleId) => setV({ ...v, moduleId })} emptyLabel="A topic or a text of my own" />
+            <MaterialPicker material={material} value={v} onChange={(next) => setV({ ...v, ...next })} />
             <Field label="For"><Select value={v.purpose} onChange={(e) => setV({ ...v, purpose: e.target.value })}>{Object.entries(PURPOSES).map(([id, p]) => <option key={id} value={id}>{p.label}</option>)}</Select></Field>
           </div>
-          {v.moduleId
-            ? <Field label="Focus" optional hint="Leave empty to cover the whole module."><Input value={v.topic} onChange={(e) => setV({ ...v, topic: e.target.value })} maxLength={300} placeholder="e.g. only the fetch–execute cycle" /></Field>
+          {picking
+            ? <Field label="Focus" optional hint="Leave empty to cover everything you chose."><Input value={v.topic} onChange={(e) => setV({ ...v, topic: e.target.value })} maxLength={300} placeholder="e.g. only the fetch–execute cycle" /></Field>
             : (
               <>
                 <Field label="Topic" hint="Required unless you paste source text."><Input value={v.topic} onChange={(e) => setV({ ...v, topic: e.target.value })} maxLength={300} placeholder="e.g. Parts of the CPU and the fetch–execute cycle" /></Field>
@@ -404,7 +486,7 @@ function AssignmentTool({ ready, onDone }) {
   const client = useQueryClient();
   const classes = useTeachingClasses();
   const material = useMaterial();
-  const [v, setV] = useState({ moduleId: '', topic: '', details: '', points: 100, withRubric: true });
+  const [v, setV] = useState({ modules: [], lessons: [], lessonMode: false, topic: '', details: '', points: 100, withRubric: true });
   const [draft, setDraft] = useState(null);
   const [classId, setClassId] = useState('');
   const [targetClassIds, setTargetClassIds] = useState([]);
@@ -415,7 +497,8 @@ function AssignmentTool({ ready, onDone }) {
   const [externalError, setExternalError] = useState(null);
   const extraClassIds = targetClassIds.filter((id) => id && id !== classId);
   const assignmentPayload = () => ({
-    moduleId: v.moduleId || undefined,
+    ...(v.modules.length > 0 ? { moduleIds: v.modules } : {}),
+    ...(v.lessons.length > 0 ? { lessonIds: v.lessons } : {}),
     topic: v.topic.trim() || undefined,
     details: v.details.trim() || undefined,
     points: Number(v.points) || 100,
@@ -433,7 +516,7 @@ function AssignmentTool({ ready, onDone }) {
   });
   const importDraft = useAction(() => api.post('/ai/assignment/import', { ...(externalPayload ?? assignmentPayload()), pastedResponse: pastedResponse.trim() }), {
     onSuccess: (r) => {
-      if (externalPayload) setV((current) => ({ ...current, moduleId: externalPayload.moduleId ?? '', topic: externalPayload.topic ?? '', details: externalPayload.details ?? '', points: externalPayload.points, withRubric: externalPayload.withRubric }));
+      if (externalPayload) setV((current) => ({ ...current, modules: externalPayload.moduleIds ?? (externalPayload.moduleId ? [externalPayload.moduleId] : []), lessons: externalPayload.lessonIds ?? [], topic: externalPayload.topic ?? '', details: externalPayload.details ?? '', points: externalPayload.points, withRubric: externalPayload.withRubric }));
       receiveDraft(r); setPastedResponse(''); setExternalError(null);
     },
     onError: (err) => { setExternalError(err.fields?.pastedResponse ?? err.message ?? 'Could not read the pasted response.'); return true; },
@@ -448,9 +531,9 @@ function AssignmentTool({ ready, onDone }) {
   };
   const pointValue = Number(v.points);
   const validPoints = Number.isInteger(pointValue) && pointValue >= 1 && pointValue <= 1000;
-  const canBuild = validPoints && (v.moduleId
-    ? !v.topic.trim() || v.topic.trim().length >= 3
-    : v.topic.trim().length >= 3);
+  // With material chosen the topic is optional; without it, the topic is what the draft is about.
+  const hasMaterial = v.modules.length > 0 || v.lessons.length > 0;
+  const canBuild = validPoints && (!v.topic.trim() ? hasMaterial : v.topic.trim().length >= 3);
   const create = useAction(async () => {
     const rubric = draft.rubric ? await api.post('/rubrics', draft.rubric) : null;
     return api.post(`/classes/${classId}/assignments`, {
@@ -475,8 +558,8 @@ function AssignmentTool({ ready, onDone }) {
         <CardHeader icon={ClipboardList} title="Draft an assignment" description="Instructions for students, based on one of your modules or on a topic, with an optional grading rubric." />
         <form onSubmit={(e) => { e.preventDefault(); setError(null); generate.mutate(); }} className="space-y-4">
           {error && <Alert tone="bad">{error}</Alert>}
-          <ModulePicker material={material} value={v.moduleId} onChange={(moduleId) => setV({ ...v, moduleId })} emptyLabel="A topic of my own" />
-          <Field label="What is the assignment about?" optional={Boolean(v.moduleId)} hint={v.moduleId ? 'Leave empty to let the module decide.' : undefined}><Input value={v.topic} onChange={(e) => setV({ ...v, topic: e.target.value })} required={!v.moduleId} minLength={3} maxLength={300} placeholder="e.g. A reflection essay on technology in daily life" /></Field>
+          <MaterialPicker material={material} value={v} onChange={(next) => setV({ ...v, ...next })} />
+          <Field label="What is the assignment about?" optional={v.modules.length > 0} hint={v.modules.length > 0 ? 'Leave empty to let the material decide.' : undefined}><Input value={v.topic} onChange={(e) => setV({ ...v, topic: e.target.value })} required={v.modules.length === 0 && v.lessons.length === 0} minLength={3} maxLength={300} placeholder="e.g. A reflection essay on technology in daily life" /></Field>
           <Field label="Details" optional hint="Length, format, what to submit, anything specific to your class."><Textarea rows={3} value={v.details} onChange={(e) => setV({ ...v, details: e.target.value })} maxLength={2000} /></Field>
           <div className="flex flex-wrap items-end gap-4">
             <Field label="Points" className="w-28"><Input type="number" min="1" max="1000" value={v.points} onChange={(e) => setV({ ...v, points: e.target.value })} /></Field>

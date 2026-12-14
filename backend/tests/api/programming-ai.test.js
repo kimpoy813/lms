@@ -585,7 +585,22 @@ describe('AI-assisted authoring', () => {
 
     // What there is to choose from: the teacher's own classes and their modules.
     const material = (await teacher.get('/api/ai/material')).body.data;
-    expect(material).toEqual([{ id: cls.id, label: expect.any(String), courseTitle: expect.any(String), modules: [{ id: module.id, title: 'Photosynthesis', status: 'DRAFT', lessonCount: 4 }, { id: empty.id, title: 'Files only', status: 'DRAFT', lessonCount: 0 }] }]);
+    expect(material).toEqual([{
+      id: cls.id, label: expect.any(String), courseTitle: expect.any(String),
+      modules: [
+        {
+          id: module.id, title: 'Photosynthesis', status: 'DRAFT', lessonCount: 4,
+          // Each lesson is listed, so a teacher can draft from some of them and not the rest.
+          lessons: [
+            { id: expect.any(String), title: 'Light reactions', hasText: true },
+            { id: expect.any(String), title: 'Slides only', hasText: false },
+            { id: expect.any(String), title: 'Calvin cycle', hasText: true },
+            { id: expect.any(String), title: 'Summary', hasText: true },
+          ],
+        },
+        { id: empty.id, title: 'Files only', status: 'DRAFT', lessonCount: 0, lessons: [] },
+      ],
+    }]);
     const other = await actor('TEACHER');
     expect((await other.get('/api/ai/material')).body.data).toEqual([]);
 
@@ -639,6 +654,61 @@ describe('AI-assisted authoring', () => {
     expect((await teacher.post('/api/ai/questions', {})).status).toBe(422);
     expect(log).toHaveLength(asked);
     expect(await prisma.aIGenerationUsage.count({ where: { userId: teacher.user.id } })).toBe(3);
+  });
+
+  it('drafts from several modules at once, or from some lessons of one', async () => {
+    const log = [];
+    setAiTransport(fakeAi(() => ({ questions: moduleAnswer.assessment }), log));
+    const { teacher, cls } = await classroom(0);
+    const mod = (title) => teacher.post(`/api/classes/${cls.id}/modules`, { title, status: 'DRAFT' });
+    const unit = (await mod('Unit 1: Matter')).body.data;
+    const unit2 = (await mod('Unit 2: Energy')).body.data;
+    const lesson = async (moduleId, title, text) => (await teacher.post(`/api/modules/${moduleId}/lessons`, { title, contentHtml: `<p>${text}</p>` })).body.data;
+    const states = await lesson(unit.id, 'States of matter', 'Solids keep their shape.');
+    await lesson(unit.id, 'Changes of state', 'Melting turns a solid into a liquid.');
+    const heat = await lesson(unit2.id, 'Heat transfer', 'Heat moves from hot to cold.');
+    await lesson(unit2.id, 'Insulation', 'Fur traps warm air.');
+
+    // Two modules: both are given to the model, each named, and the draft is not tied to either.
+    const both = await teacher.post('/api/ai/questions', { moduleIds: [unit.id, unit2.id], purpose: 'EXAM', count: 4 });
+    expect(both.status).toBe(200);
+    expect(both.body.data.source).toMatchObject({ moduleId: unit.id, classId: null, lessonCount: 4 });
+    expect(both.body.data.source.modules.map((m) => m.title)).toEqual(['Unit 1: Matter', 'Unit 2: Energy']);
+    const prompt = log[0].messages[1].content;
+    expect(prompt).toContain('Module: Unit 1: Matter');
+    expect(prompt).toContain('Solids keep their shape.');
+    expect(prompt).toContain('Module: Unit 2: Energy');
+    expect(prompt).toContain('Heat moves from hot to cold.');
+
+    // Some lessons of one module: the ones chosen, in the module's order, and nothing else.
+    const picked = await teacher.post('/api/ai/questions', { moduleIds: [unit.id], lessonIds: [states.id], count: 3 });
+    expect(picked.status).toBe(200);
+    expect(picked.body.data.source).toMatchObject({ moduleId: unit.id, lessonCount: 1, usedLessons: 1, lessonTitles: ['States of matter'] });
+    const only = log[1].messages[1].content;
+    expect(only).toContain('Solids keep their shape.');
+    expect(only).not.toContain('Melting turns a solid into a liquid.');
+
+    // Misuse is refused before the model is asked, and says which choice is wrong.
+    const asked = log.length;
+    expect((await teacher.post('/api/ai/questions', { moduleIds: [unit.id, unit2.id], lessonIds: [heat.id] })).body.error.details.fields.lessonIds)
+      .toBe('Choose the module whose lessons you are picking from.');
+    const foreign = await lesson(unit2.id, 'Elsewhere', 'Not in the first module.');
+    expect((await teacher.post('/api/ai/questions', { moduleIds: [unit.id], lessonIds: [foreign.id] })).body.error.details.fields.lessonIds)
+      .toBe('Choose lessons from this module.');
+    const emptyModule = (await mod('Empty')).body.data;
+    // One module with text among several is enough to draft from.
+    expect((await teacher.post('/api/ai/questions', { moduleIds: [unit.id, emptyModule.id] })).status).toBe(200);
+    expect(log).toHaveLength(asked + 1);
+    const nothingAtAll = (await mod('Also empty')).body.data;
+    expect((await teacher.post('/api/ai/questions', { moduleIds: [emptyModule.id, nothingAtAll.id] })).body.error.code).toBe('MODULE_HAS_NO_TEXT');
+    const other = await actor('TEACHER');
+    expect((await other.post('/api/ai/questions', { moduleIds: [unit.id, unit2.id] })).status).toBe(404);
+
+    // An assignment may be drafted from the same choices.
+    setAiTransport(fakeAi(() => ({ title: 'Lab report', instructionsHtml: '<p>Write it up.</p>', rubric: null }), log));
+    const assignment = await teacher.post('/api/ai/assignment', { moduleIds: [unit.id, unit2.id], points: 40, withRubric: false });
+    expect(assignment.status).toBe(200);
+    expect(assignment.body.data.source.modules).toHaveLength(2);
   });
 
   it('shares the room for reference text fairly between lessons', () => {

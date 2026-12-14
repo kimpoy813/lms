@@ -202,6 +202,42 @@ describe('building a quiz', () => {
     }
     expect(new Set(papers).size).toBeGreaterThan(1);
   });
+
+  it('draws from the topics a teacher picked, and no others', async () => {
+    const room = await classroom(6);
+    const { teacher, cls, students } = room;
+    const bank = (await teacher.post('/api/question-banks', { title: 'Topics' })).body.data.id;
+    // Three topics, four questions each, with enough in two of them to fill a pool of six.
+    const questions = ['Algebra', 'Geometry', 'Trigonometry'].flatMap((topic) =>
+      Array.from({ length: 4 }, (_, i) => ({ ...ID, text: `<p>${topic} ${i}</p>`, topic })));
+    await teacher.post(`/api/question-banks/${bank}/questions/bulk`, { questions });
+
+    // The bank offers its topics by name, with how many questions each has.
+    const banks = await teacher.get('/api/question-banks');
+    expect(banks.body.data.find((b) => b.id === bank).topics).toEqual([
+      { topic: 'Algebra', count: 4 }, { topic: 'Geometry', count: 4 }, { topic: 'Trigonometry', count: 4 },
+    ]);
+
+    const id = (await teacher.post(`/api/classes/${cls.id}/quizzes`, { title: 'Two topics', resultVisibility: 'IMMEDIATE' })).body.data.id;
+    // Six questions from two topics only: four of one and two of the other is enough.
+    const pooled = await teacher.put(`/api/quizzes/${id}/pools`, { pools: [{ bankId: bank, topics: ['Algebra', 'Geometry'], count: 6, pointsEach: 1 }] });
+    expect(pooled.status).toBe(200);
+    expect(pooled.body.data.pools[0]).toMatchObject({ topics: ['Algebra', 'Geometry'], topic: null, count: 6 });
+
+    // Twelve exist across the two topics, but asking for more than that is refused and says how many there are.
+    const tooMany = await teacher.put(`/api/quizzes/${id}/pools`, { pools: [{ bankId: bank, topics: ['Algebra', 'Geometry'], count: 9, pointsEach: 1 }] });
+    expect(tooMany.status).toBe(422);
+    expect(tooMany.body.error.details.fields.pools).toContain('only 8 matching question(s), but 9 were requested');
+
+    await teacher.put(`/api/quizzes/${id}/pools`, { pools: [{ bankId: bank, topics: ['Algebra', 'Geometry'], count: 6, pointsEach: 1 }] });
+    await teacher.patch(`/api/quizzes/${id}`, { status: 'PUBLISHED' });
+    for (const s of students) {
+      const attempt = await start(s, id);
+      expect(attempt.questions).toHaveLength(6);
+      // Nothing from the topic that was left out.
+      expect(attempt.questions.every((q) => /Algebra|Geometry/.test(q.question.text) && !q.question.text.includes('Trigonometry'))).toBe(true);
+    }
+  });
 });
 
 describe('taking a quiz', () => {

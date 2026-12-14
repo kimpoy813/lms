@@ -6,7 +6,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { lockKey, prisma } from '../../db/prisma.js';
-import { AppError, conflict, notFound } from '../../lib/errors.js';
+import { AppError, conflict, fieldErrors, notFound } from '../../lib/errors.js';
 import { buildDocumentDocx, htmlToBlocks } from '../../lib/docblocks.js';
 import { safeFilename, sendBuffer } from '../../lib/exporter.js';
 import { created, idParams, ok, zId } from '../../lib/http.js';
@@ -639,34 +639,128 @@ function cutText(text, length) {
 const ownModule = (user) => ({ deletedAt: null, class: user.role === 'ADMIN' ? {} : { teacherId: user.id } });
 
 /**
- * The written lessons of one module, as reference text for the model.
- * @returns {Promise<{ module: { id: string, title: string, classId: string }, text: string, lessonCount: number, usedLessons: number, shortened: boolean }>}
+ * The written lessons of the chosen modules, as reference text for the model.
+ *
+ * A teacher may draft from several modules at once (a unit that spans two of them), or from some of
+ * the lessons of one module and not the rest (the topic being assessed, rather than the whole
+ * module). They may not mix the two: picking lessons needs one module to pick them from.
+ *
+ * @param {{ moduleIds: string[], lessonIds: string[] }} choice
+ * @returns {Promise<{ modules: { id: string, title: string }[], module: { id: string, title: string, classId: string } | null, text: string, lessonCount: number, usedLessons: number, shortened: boolean, lessonTitles: string[] }>}
  */
-async function moduleMaterial(user, moduleId) {
-  const found = await prisma.learningModule.findFirst({
-    where: { id: moduleId, ...ownModule(user) },
-    select: { id: true, title: true, description: true, objectives: true, classId: true, lessons: { where: { deletedAt: null }, orderBy: { position: 'asc' }, select: { title: true, contentHtml: true } } },
-  });
-  if (!found) throw notFound('Module');
-  const lessons = found.lessons.map((l) => ({ title: plainText(l.title, 200), text: plainText(l.contentHtml).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n') })).filter((l) => l.text.length > 0);
-  if (lessons.length === 0) {
-    throw new AppError(422, 'MODULE_HAS_NO_TEXT', 'This module has no written lessons yet, so there is nothing to draw from. Add a lesson with text, or give a topic instead.', { fields: { moduleId: 'This module has no written lessons yet.' } });
+async function moduleMaterial(user, { moduleIds = [], lessonIds = [] }) {
+  const oneLesson = (l) => ({ title: plainText(l.title, 200), text: plainText(l.contentHtml).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n') });
+
+  if (lessonIds.length > 0) {
+    // Some lessons of one module, in the module's own order.
+    if (moduleIds.length !== 1) throw fieldErrors({ lessonIds: 'Choose the module whose lessons you are picking from.' });
+    const found = await prisma.learningModule.findFirst({
+      where: { id: moduleIds[0], ...ownModule(user) },
+      select: {
+        id: true, title: true, description: true, objectives: true, classId: true,
+        lessons: { where: { deletedAt: null }, orderBy: { position: 'asc' }, select: { id: true, title: true, contentHtml: true } },
+      },
+    });
+    if (!found) throw notFound('Module');
+    const wanted = new Set(lessonIds);
+    const chosen = found.lessons.filter((l) => wanted.has(l.id));
+    if (chosen.length !== wanted.size) throw fieldErrors({ lessonIds: 'Choose lessons from this module.' });
+    const lessons = chosen.map(oneLesson).filter((l) => l.text.length > 0);
+    if (lessons.length === 0) {
+      throw new AppError(422, 'MODULE_HAS_NO_TEXT', 'The lessons you chose have no written text yet, so there is nothing to draw from. Choose other lessons, or give a topic instead.', { fields: { lessonIds: 'These lessons have no written text yet.' } });
+    }
+    return composeMaterial({
+      modules: [{ id: found.id, title: found.title }],
+      heads: [materialHead(found)],
+      groups: [{ label: `Lesson`, lessons }],
+      lessonCount: chosen.length,
+      lessonTitles: lessons.map((l) => l.title),
+      focus: found,
+    });
   }
-  const objectives = (Array.isArray(found.objectives) ? found.objectives : []).filter((o) => typeof o === 'string').map((o) => plainText(o, 300)).filter(Boolean).slice(0, 12);
-  const head = [`Module: ${plainText(found.title, 200)}`, found.description ? `Overview: ${plainText(found.description, 1500)}` : null, objectives.length > 0 ? `Learning objectives:\n${objectives.map((o) => `- ${o}`).join('\n')}` : null].filter(Boolean).join('\n');
-  const headings = lessons.map((l, i) => `Lesson ${i + 1}: ${l.title}`);
-  const shares = shareBudget(lessons.map((l) => l.text.length), REFERENCE_CHAR_BUDGET - head.length - headings.reduce((sum, h) => sum + h.length + 8, 0));
-  const parts = lessons.map((l, i) => (shares[i] > 0 ? `${headings[i]}\n${cutText(l.text, shares[i])}` : null)).filter(Boolean);
+
+  const found = await prisma.learningModule.findMany({
+    where: { id: { in: moduleIds }, ...ownModule(user) },
+    orderBy: { position: 'asc' },
+    select: {
+      id: true, title: true, description: true, objectives: true, classId: true,
+      lessons: { where: { deletedAt: null }, orderBy: { position: 'asc' }, select: { id: true, title: true, contentHtml: true } },
+    },
+  });
+  if (found.length !== new Set(moduleIds).size) throw notFound('Module');
+  const groups = found
+    .map((m) => ({ label: `Module: ${plainText(m.title, 200)}`, lessons: m.lessons.map(oneLesson).filter((l) => l.text.length > 0) }))
+    .filter((g) => g.lessons.length > 0);
+  if (groups.length === 0) {
+    const single = found.length === 1;
+    throw new AppError(422, 'MODULE_HAS_NO_TEXT', `${single ? 'This module has' : 'The modules you chose have'} no written lessons yet, so there is nothing to draw from. Add a lesson with text, or give a topic instead.`, {
+      fields: single ? { moduleId: 'This module has no written lessons yet.' } : { moduleIds: 'These modules have no written lessons yet.' },
+    });
+  }
+  return composeMaterial({
+    modules: found.map((m) => ({ id: m.id, title: m.title })),
+    // One module is introduced by its own head; several are labelled group by group.
+    heads: found.length === 1 ? [materialHead(found[0])] : [],
+    groups: found.length === 1 ? groups.map((g) => ({ ...g, label: null })) : groups,
+    lessonCount: found.reduce((n, m) => n + m.lessons.length, 0),
+    lessonTitles: groups.flatMap((g) => g.lessons.map((l) => l.title)),
+    // One module has a class to open afterwards; several do not.
+    focus: found.length === 1 ? found[0] : null,
+  });
+}
+
+/** A module's own opening text: its title, overview and objectives. */
+function materialHead(module) {
+  const objectives = (Array.isArray(module.objectives) ? module.objectives : []).filter((o) => typeof o === 'string').map((o) => plainText(o, 300)).filter(Boolean).slice(0, 12);
+  return [`Module: ${plainText(module.title, 200)}`, module.description ? `Overview: ${plainText(module.description, 1500)}` : null, objectives.length > 0 ? `Learning objectives:\n${objectives.map((o) => `- ${o}`).join('\n')}` : null].filter(Boolean).join('\n');
+}
+
+/**
+ * Fit the chosen lessons into the reference budget and lay them out for the model. Short texts are
+ * kept whole and what they leave over is shared among the long ones, so no lesson is silently
+ * dropped in favour of the first ones.
+ */
+function composeMaterial({ modules, heads, groups, lessonCount, lessonTitles, focus }) {
+  const flat = groups.flatMap((g) => g.lessons);
+  const head = heads.join('\n\n');
+  const headings = flat.map((l, i) => `Lesson ${i + 1}: ${l.title}`);
+  const overhead = head.length + headings.reduce((sum, h) => sum + h.length + 8, 0) + groups.reduce((sum, g) => sum + (g.label ? g.label.length + 2 : 0), 0);
+  const shares = shareBudget(flat.map((l) => l.text.length), REFERENCE_CHAR_BUDGET - overhead);
+  let at = 0;
+  const parts = groups.map((g) => {
+    const body = g.lessons.map((l) => {
+      const share = shares[at];
+      const heading = headings[at];
+      at += 1;
+      return share > 0 ? `${heading}\n${cutText(l.text, share)}` : null;
+    }).filter(Boolean);
+    if (body.length === 0) return null;
+    // A group is labelled only when it has one: several modules, or a choice of lessons.
+    return g.label ? `${g.label}\n${body.join('\n\n')}` : body.join('\n\n');
+  }).filter(Boolean);
   return {
-    module: { id: found.id, title: found.title, classId: found.classId },
-    text: `${head}\n\n${parts.join('\n\n')}`,
-    lessonCount: found.lessons.length, usedLessons: parts.length,
-    shortened: lessons.some((l, i) => shares[i] < l.text.length),
+    modules,
+    module: focus ? { id: focus.id, title: focus.title, classId: focus.classId } : null,
+    text: [head, parts.join('\n\n')].filter(Boolean).join('\n\n'),
+    lessonCount,
+    usedLessons: parts.length > 0 ? flat.filter((l, i) => shares[i] > 0).length : 0,
+    shortened: flat.some((l, i) => shares[i] < l.text.length),
+    lessonTitles,
   };
 }
 
 /** What is told back about the material, so that the teacher knows what the draft was made from. */
-const sourceView = (material) => (material ? { moduleId: material.module.id, moduleTitle: material.module.title, classId: material.module.classId, lessonCount: material.lessonCount, usedLessons: material.usedLessons, shortened: material.shortened } : null);
+const sourceView = (material) => (material ? {
+  // The first module is kept as `moduleId` for the screens that open a finished draft in its class.
+  moduleId: material.module?.id ?? material.modules[0]?.id ?? null,
+  moduleTitle: material.modules.length === 1 ? material.modules[0].title : material.modules.map((m) => m.title).join(', '),
+  modules: material.modules,
+  classId: material.module?.classId ?? null,
+  lessonCount: material.lessonCount,
+  usedLessons: material.usedLessons,
+  lessonTitles: material.lessonTitles,
+  shortened: material.shortened,
+} : null);
 
 /** The modules to choose from, class by class. */
 aiRouter.get('/material', async (req, res) => {
@@ -675,10 +769,25 @@ aiRouter.get('/material', async (req, res) => {
     orderBy: [{ course: { code: 'asc' } }, { createdAt: 'asc' }],
     select: {
       id: true, course: { select: { code: true, title: true } }, section: { select: { name: true } },
-      modules: { where: { deletedAt: null }, orderBy: { position: 'asc' }, select: { id: true, title: true, status: true, _count: { select: { lessons: { where: { deletedAt: null } } } } } },
+      modules: {
+        where: { deletedAt: null }, orderBy: { position: 'asc' },
+        select: {
+          id: true, title: true, status: true,
+          // The lessons, so that a teacher can draft from some of them instead of the whole module.
+          lessons: { where: { deletedAt: null }, orderBy: { position: 'asc' }, select: { id: true, title: true, contentHtml: true } },
+        },
+      },
     },
   });
-  ok(res, classes.map((c) => ({ id: c.id, label: classLabel(c), courseTitle: c.course.title, modules: c.modules.map((m) => ({ id: m.id, title: m.title, status: m.status, lessonCount: m._count.lessons })) })));
+  const hasText = (html) => plainText(html ?? '').trim().length > 0;
+  ok(res, classes.map((c) => ({
+    id: c.id, label: classLabel(c), courseTitle: c.course.title,
+    modules: c.modules.map((m) => ({
+      id: m.id, title: m.title, status: m.status,
+      lessonCount: m.lessons.length,
+      lessons: m.lessons.map((l) => ({ id: l.id, title: plainText(l.title, 200), hasText: hasText(l.contentHtml) })),
+    })),
+  })));
 });
 
 const PURPOSE = {
@@ -694,6 +803,12 @@ const questionsBody = z.object({
   lessonId: zId.optional(),
   /** A whole module of the teacher's own: every written lesson in it is the material. */
   moduleId: zId.optional(),
+  /**
+   * The material to draft from: several modules at once, or some lessons of one module. Both are
+   * optional, and `moduleId`/`lessonId` stay for the screens that choose a single one.
+   */
+  moduleIds: z.array(zId).max(20).optional(),
+  lessonIds: z.array(zId).max(100).optional(),
   purpose: z.enum(['QUIZ', 'EXAM', 'PRACTICE']).default('QUIZ'),
   /** Questions already drafted, so that another round brings new ones. */
   avoid: z.array(z.string().max(2000)).max(60).default([]),
@@ -704,12 +819,17 @@ const questionsBody = z.object({
 
 async function questionSource(user, b) {
   let source = b.sourceText ? cleanText(b.sourceText, REFERENCE_CHAR_BUDGET) : '';
-  if (b.lessonId) {
+  // The chosen material wins over anything pasted: it is what the teacher means to assess.
+  const moduleIds = b.moduleIds ?? (b.moduleId ? [b.moduleId] : []);
+  const lessonIds = b.lessonIds ?? (b.lessonId && !b.moduleId ? [b.lessonId] : []);
+  let material = null;
+  if (moduleIds.length > 0 || lessonIds.length > 0) {
+    material = await moduleMaterial(user, { moduleIds, lessonIds });
+  } else if (lessonIds.length === 0 && b.lessonId) {
     const lesson = await prisma.lesson.findFirst({ where: { id: b.lessonId, deletedAt: null, module: { deletedAt: null, class: user.role === 'ADMIN' ? {} : { teacherId: user.id } } }, select: { title: true, contentHtml: true } });
     if (!lesson) throw notFound('Lesson');
     source = `${lesson.title}\n\n${plainText(lesson.contentHtml, REFERENCE_CHAR_BUDGET)}`;
   }
-  const material = b.moduleId ? await moduleMaterial(user, b.moduleId) : null;
   if (material) source = material.text;
   if (!b.topic && !source) throw new AppError(422, 'VALIDATION_ERROR', 'Choose a module, give a topic, or paste some text.', { fields: { topic: 'Choose a module, give a topic, or paste some text.' } });
   return { source, material, drafted: b.avoid.map((text) => plainText(text, 200)).filter(Boolean) };
@@ -776,7 +896,7 @@ aiRouter.post('/questions', aiLimiter, validate({ body: questionsBody }), async 
     task: {
       kind: 'questions',
       input: {
-        topic: b.topic || material?.module.title,
+        topic: b.topic || material?.moduleTitle || material?.module?.title,
         source,
         count: b.count,
         types: b.types,
@@ -795,6 +915,9 @@ const assignmentBody = z.object({
   topic: z.string().trim().max(300).optional(),
   /** A module of the teacher's own to base the assignment on. */
   moduleId: zId.optional(),
+  /** Several modules, or some lessons of one — as for questions. */
+  moduleIds: z.array(zId).max(20).optional(),
+  lessonIds: z.array(zId).max(100).optional(),
   details: z.string().trim().max(2000).optional(),
   points: z.number().int().min(1).max(1000).default(100),
   withRubric: z.boolean().default(true),
@@ -803,7 +926,10 @@ const externalAssignmentBody = assignmentBody.extend({ pastedResponse: z.string(
 
 async function assignmentSource(user, b) {
   const topic = b.topic && b.topic.length >= 3 ? b.topic : null;
-  const material = b.moduleId ? await moduleMaterial(user, b.moduleId) : null;
+  // The same choice of material as questions: several modules, or some lessons of one.
+  const moduleIds = b.moduleIds ?? (b.moduleId ? [b.moduleId] : []);
+  const lessonIds = b.lessonIds ?? (b.lessonId && !b.moduleId ? [b.lessonId] : []);
+  const material = moduleIds.length > 0 || lessonIds.length > 0 ? await moduleMaterial(user, { moduleIds, lessonIds }) : null;
   if (!topic && !material) {
     throw new AppError(422, 'VALIDATION_ERROR', 'Choose a module or say what the assignment is about.', { fields: { topic: 'Choose a module or say what the assignment is about (at least 3 characters).' } });
   }
@@ -875,7 +1001,7 @@ aiRouter.post('/assignment', aiLimiter, validate({ body: assignmentBody }), asyn
       kind: 'assignment',
       input: {
         topic,
-        moduleTitle: material?.module.title,
+        moduleTitle: material?.modules.map((m) => m.title).join(', '),
         materialText: material?.text,
         details: b.details,
         points: b.points,

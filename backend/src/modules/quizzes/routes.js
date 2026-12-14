@@ -59,6 +59,12 @@ const quizInclude = {
 const totalPoints = (quiz) => round(quiz.questions.reduce((s, q) => s + q.points, 0) + quiz.pools.reduce((s, p) => s + p.count * p.pointsEach, 0), 2);
 const questionCount = (quiz) => quiz.questions.length + quiz.pools.reduce((s, p) => s + p.count, 0);
 
+/**
+ * The topic filter of a random-question rule: the topics it lists if it lists any, otherwise the
+ * single topic it names, otherwise none — any question in the bank will do.
+ */
+const poolTopics = (pool) => (pool.topics?.length > 0 ? { topic: { in: pool.topics } } : pool.topic ? { topic: pool.topic } : {});
+
 // ── Serialisation ────────────────────────────────────────────────────────────
 function baseView(quiz) {
   return {
@@ -127,7 +133,7 @@ const manageView = (quiz, now, arrangement = quizArrangement(quiz)) => ({
   parts: arrangement.parts,
   // Are the questions of a part kept together (see lib/quizParts.js)? Then shuffling stays inside each part.
   keptInParts: arrangement.keptInParts,
-  pools: quiz.pools.map((p) => ({ id: p.id, bankId: p.bankId, bankTitle: p.bank.title, topic: p.topic, difficulty: p.difficulty, type: p.type, count: p.count, pointsEach: p.pointsEach })),
+  pools: quiz.pools.map((p) => ({ id: p.id, bankId: p.bankId, bankTitle: p.bank.title, topic: p.topic, topics: p.topics, difficulty: p.difficulty, type: p.type, count: p.count, pointsEach: p.pointsEach })),
   createdAt: quiz.createdAt,
   updatedAt: quiz.updatedAt,
 });
@@ -294,7 +300,7 @@ async function assertPublishable(quiz) {
   const used = quiz.questions.map((qq) => qq.questionId);
   for (const pool of quiz.pools) {
     const available = await prisma.question.count({
-      where: { bankId: pool.bankId, deletedAt: null, id: { notIn: used }, ...(pool.topic ? { topic: pool.topic } : {}), ...(pool.difficulty ? { difficulty: pool.difficulty } : {}), ...(pool.type ? { type: pool.type } : {}) },
+      where: { bankId: pool.bankId, deletedAt: null, id: { notIn: used }, ...poolTopics(pool), ...(pool.difficulty ? { difficulty: pool.difficulty } : {}), ...(pool.type ? { type: pool.type } : {}) },
     });
     if (pool.bank.deletedAt || available < pool.count) {
       throw new AppError(422, 'POOL_TOO_SMALL', `The random pool from "${pool.bank.title}" asks for ${pool.count} question(s) but only ${available} match.`);
@@ -573,7 +579,7 @@ quizzesRouter.post('/:quizId/copy', validate({ params: quizParams, body: copyQui
           lessonId: targetLessonId,
           createdById: req.user.id,
           questions: { create: activeQuestions.map((qq) => ({ questionId: qq.questionId, points: qq.points, position: qq.position })) },
-          pools: { create: activePools.map((p) => ({ bankId: p.bankId, topic: p.topic, difficulty: p.difficulty, type: p.type, count: p.count, pointsEach: p.pointsEach, position: p.position })) },
+          pools: { create: activePools.map((p) => ({ bankId: p.bankId, topic: p.topic, topics: p.topics, difficulty: p.difficulty, type: p.type, count: p.count, pointsEach: p.pointsEach, position: p.position })) },
         },
       });
       if (!same && quiz.gradeItem?.categoryId) {
@@ -663,7 +669,7 @@ quizzesRouter.post(
         await tx.quizQuestionPool.deleteMany({ where: { quizId: target.id } });
         if (activePools.length > 0) {
           await tx.quizQuestionPool.createMany({
-            data: activePools.map((p) => ({ quizId: target.id, bankId: p.bankId, topic: p.topic, difficulty: p.difficulty, type: p.type, count: p.count, pointsEach: p.pointsEach, position: p.position })),
+            data: activePools.map((p) => ({ quizId: target.id, bankId: p.bankId, topic: p.topic, topics: p.topics, difficulty: p.difficulty, type: p.type, count: p.count, pointsEach: p.pointsEach, position: p.position })),
           });
         }
         await syncColumn(tx, target);
@@ -847,6 +853,8 @@ const poolsBody = z.object({
   pools: z.array(z.object({
     bankId: zId,
     topic: z.string().trim().max(120).nullable().optional(),
+    /** Several topics to draw from; empty means `topic` (or any) decides. */
+    topics: z.array(z.string().trim().min(1).max(120)).max(30).optional(),
     difficulty: z.enum(['EASY', 'MEDIUM', 'HARD']).nullable().optional(),
     type: z.string().max(40).nullable().optional(),
     count: z.number().int().min(1).max(200),
@@ -857,14 +865,19 @@ const poolsBody = z.object({
 quizzesRouter.put('/:quizId/pools', validate({ params: quizParams, body: poolsBody }), async (req, res) => {
   const { quiz } = await loadManaged(req);
   assertEditable(quiz);
-  const { pools } = req.valid.body;
+  // Exactly one topic, several, or any: the two fields are reduced to one answer here, so a rule
+  // can never be saved saying two different things.
+  const pools = req.valid.body.pools.map((p) => {
+    const topics = [...new Set((p.topics ?? []).map((t) => t.trim()).filter(Boolean))];
+    return { ...p, topics, topic: topics.length === 0 ? p.topic || null : null };
+  });
   const banks = await prisma.questionBank.findMany({ where: { id: { in: pools.map((p) => p.bankId) }, ownerId: req.user.id, deletedAt: null }, select: { id: true, title: true } });
   const used = quiz.questions.map((qq) => qq.questionId);
   for (const pool of pools) {
     const bank = banks.find((x) => x.id === pool.bankId);
     if (!bank) throw fieldErrors({ pools: 'Choose one of your question banks.' });
     const available = await prisma.question.count({
-      where: { bankId: pool.bankId, deletedAt: null, id: { notIn: used }, ...(pool.topic ? { topic: pool.topic } : {}), ...(pool.difficulty ? { difficulty: pool.difficulty } : {}), ...(pool.type ? { type: pool.type } : {}) },
+      where: { bankId: pool.bankId, deletedAt: null, id: { notIn: used }, ...poolTopics(pool), ...(pool.difficulty ? { difficulty: pool.difficulty } : {}), ...(pool.type ? { type: pool.type } : {}) },
     });
     if (available < pool.count) throw fieldErrors({ pools: `"${bank.title}" has only ${available} matching question(s), but ${pool.count} were requested.` });
   }
@@ -872,7 +885,7 @@ quizzesRouter.put('/:quizId/pools', validate({ params: quizParams, body: poolsBo
     await tx.quizQuestionPool.deleteMany({ where: { quizId: quiz.id } });
     if (pools.length > 0) {
       await tx.quizQuestionPool.createMany({
-        data: pools.map((p, position) => ({ quizId: quiz.id, bankId: p.bankId, topic: p.topic || null, difficulty: p.difficulty ?? null, type: p.type || null, count: p.count, pointsEach: round(p.pointsEach, 2), position })),
+        data: pools.map((p, position) => ({ quizId: quiz.id, bankId: p.bankId, topic: p.topic || null, topics: p.topics ?? [], difficulty: p.difficulty ?? null, type: p.type || null, count: p.count, pointsEach: round(p.pointsEach, 2), position })),
       });
     }
     await syncColumn(tx, quiz);
@@ -1096,7 +1109,7 @@ async function pickQuestions(tx, quiz) {
   const pools = await tx.quizQuestionPool.findMany({ where: { quizId: quiz.id }, orderBy: { position: 'asc' } });
   for (const pool of pools) {
     const candidates = await tx.question.findMany({
-      where: { bankId: pool.bankId, deletedAt: null, id: { notIn: [...used] }, ...(pool.topic ? { topic: pool.topic } : {}), ...(pool.difficulty ? { difficulty: pool.difficulty } : {}), ...(pool.type ? { type: pool.type } : {}) },
+      where: { bankId: pool.bankId, deletedAt: null, id: { notIn: [...used] }, ...poolTopics(pool), ...(pool.difficulty ? { difficulty: pool.difficulty } : {}), ...(pool.type ? { type: pool.type } : {}) },
       include: { choices: true },
       orderBy: [{ position: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
     });
