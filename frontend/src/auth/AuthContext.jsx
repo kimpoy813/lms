@@ -101,6 +101,14 @@ export function AuthProvider({ children }) {
           clear();
         }
       },
+      /**
+       * Updates the signed-in account from an answer the API has just given about it (a profile
+       * save returns the whole account), so every screen reads the new value without a reload.
+       */
+      setSession(updated) {
+        if (!updated?.id) return;
+        setState((current) => (current.status === 'in' && current.user?.id === updated.id ? { ...current, user: updated } : current));
+      },
       /** Platform administrators: work in another school (null = the default one). */
       chooseSchool(schoolId) {
         // setSchoolHeader remembers the choice, so a reload starts in the same school.

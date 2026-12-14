@@ -34,6 +34,8 @@ export function serializeSelf(user) {
           employeeNumber: user.teacherProfile.employeeNumber,
           departmentId: user.teacherProfile.departmentId,
           campusId: user.teacherProfile.campusId,
+          // Their own arrangement of the class cards, and the same on every device they sign in to.
+          classOrder: Array.isArray(user.teacherProfile.classOrder) ? user.teacherProfile.classOrder.filter((id) => typeof id === 'string') : [],
           campus: user.teacherProfile.campus
             ? { id: user.teacherProfile.campus.id, code: user.teacherProfile.campus.code, name: user.teacherProfile.campus.name }
             : null,
