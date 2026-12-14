@@ -655,6 +655,27 @@ Discenda ships as an installable Progressive Web App with a complete `manifest.w
 service worker (`/sw.js` + `/offline.html`), an opaque `apple-touch-icon.png` (`180x180`), and
 a dynamic Digital Asset Links endpoint (`/.well-known/assetlinks.json`).
 
+### Changing the logo
+
+The icons that an installed app shows (home screen, task switcher, notifications, and the install
+prompt) come from `/icons/`, `/screenshots/`, and the manifest. Replacing the artwork under the
+same file names is not enough: browsers and the service worker keep the icon they first saw, and
+the prompt then shows the old logo.
+
+1. Save the new artwork at the sizes listed at the top of this section, then **add a hash of the
+   file's content to its name** — for example `icon-192-de601604.png`. A new logo is a new file
+   name, so nothing can keep serving the old one.
+2. Update every reference: `frontend/public/manifest.webmanifest` (icons and shortcut icons),
+   `frontend/index.html` (`rel="icon"`, `apple-touch-icon`), `frontend/public/offline.html`,
+   `frontend/src/layout/AppShell.jsx`, and the `ICON_192` / `ICON_512` / `BADGE` constants in
+   `frontend/public/sw.js`. Bump its `VERSION` too, so installed apps replace their cache.
+3. `frontend/src/lib/serviceWorker.test.js` pins the shell's file list and the icon names; update
+   the expectations in the same change.
+
+A teacher who already installed the app gets the new icon the next time it starts online (or
+after reopening the installed app), because the service worker checks with the server before
+using the copy it kept. Vercel revalidates `/icons/` and `/screenshots/` for the same reason.
+
 1. Open [PWABuilder](https://www.pwabuilder.com/) and enter your deployed HTTPS origin (e.g.
    `https://discenda-sigma-two.vercel.app`).
 2. **Android / Google Play (TWA):** Generate the Android package in PWABuilder. Copy the

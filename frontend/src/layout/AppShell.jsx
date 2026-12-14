@@ -77,7 +77,7 @@ const NAV = {
 };
 
 export function Logo({ className, compact = false }) {
-  if (compact) return <img src="/icons/icon-192.png" alt="Discenda" className={cn('size-8 rounded-[9px]', className)} />;
+  if (compact) return <img src="/icons/icon-192-de601604.png" alt="Discenda" className={cn('size-8 rounded-[9px]', className)} />;
 
   return (
     <span className={cn('inline-flex items-center', className)}>

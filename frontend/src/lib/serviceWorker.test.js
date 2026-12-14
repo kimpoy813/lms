@@ -94,7 +94,7 @@ beforeEach(async () => {
 
 describe('the service worker', () => {
   it('keeps the app’s shell and offline fallback for when the network is away', async () => {
-    expect([...stored.keys()]).toEqual(['/', '/offline.html', '/theme-init.js', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/badge-96.png', '/branding/discenda-logo-light.png', '/branding/discenda-logo-dark.png']);
+    expect([...stored.keys()]).toEqual(['/', '/offline.html', '/theme-init.js', '/manifest.webmanifest', '/icons/icon-192-de601604.png', '/icons/icon-512-b7d5dbc8.png', '/icons/badge-96-3d0b4bc5.png', '/branding/discenda-logo-light.png', '/branding/discenda-logo-dark.png']);
     const online = await request('/classes/abc/grades', { mode: 'navigate' });
     expect(online.response.body).toBe('the app');
     expect(stored.get('/')).toBe('the app');
@@ -139,14 +139,10 @@ describe('the service worker', () => {
     expect(stored.get('/')).toBe('the app');
   });
 
-  it('caches static build assets, icons, and screenshots cache-first and keeps shell subresources offline-ready', async () => {
+  it('caches build assets cache-first, and keeps files whose name does not change offline-ready', async () => {
     network['/assets/pyodide.asm-abc123.wasm'] = page('python');
     expect((await request('/assets/pyodide.asm-abc123.wasm')).response.body).toBe('python');
     expect((await request('/assets/pyodide.asm-abc123.wasm')).response).toMatchObject({ body: 'python', fromCache: true });
-
-    network['/screenshots/desktop-wide.png'] = page('wide-png');
-    expect((await request('/screenshots/desktop-wide.png')).response.body).toBe('wide-png');
-    expect((await request('/screenshots/desktop-wide.png')).response).toMatchObject({ body: 'wide-png', fromCache: true });
 
     // Shell files stay network-first online and fall back to cache offline
     network['/theme-init.js'] = page('fresh-theme');
@@ -156,6 +152,35 @@ describe('the service worker', () => {
 
     // Non-shell arbitrary root files stay unhandled
     expect(await request('/robots.txt')).toEqual({ handled: false });
+  });
+
+  it('shows a replaced icon or screenshot at once instead of an old copy kept in the cache', async () => {
+    // The install kept the icon, so the cache answers first if the worker is allowed to use it.
+    expect(stored.has('/icons/icon-192-de601604.png')).toBe(true);
+    expect(stored.has('/icons/icon-512-b7d5dbc8.png')).toBe(true);
+    expect(stored.has('/icons/badge-96-3d0b4bc5.png')).toBe(true);
+
+    // An icon that was not part of this version's install is still looked after: the browser asks
+    // the server for it, and the answer is kept for when the network is away.
+    network['/icons/icon-192-0123abcd.png'] = page('new-logo');
+    expect((await request('/icons/icon-192-0123abcd.png')).response).toMatchObject({ body: 'new-logo' });
+    expect(stored.get('/icons/icon-192-0123abcd.png')).toBe('new-logo');
+
+    // A name that does not change is asked of the server every time, so a replaced file wins
+    // over the copy the install kept — the reason an installed app used to keep an old logo.
+    network['/icons/icon-192-de601604.png'] = page('replaced-logo');
+    expect((await request('/icons/icon-192-de601604.png')).response.body).toBe('replaced-logo');
+    expect((await request('/icons/icon-192-de601604.png')).response.body).toBe('replaced-logo');
+    expect(asked.filter((path) => path === '/icons/icon-192-de601604.png')).toHaveLength(2);
+    expect(stored.get('/icons/icon-192-de601604.png')).toBe('replaced-logo');
+
+    network['/screenshots/desktop-wide.png'] = page('fresh-wide');
+    expect((await request('/screenshots/desktop-wide.png')).response.body).toBe('fresh-wide');
+
+    // Away from the network the kept copy still answers, so the app keeps working offline.
+    network = { '*': 'down' };
+    expect((await request('/icons/icon-192-de601604.png')).response).toMatchObject({ body: 'replaced-logo', fromCache: true });
+    expect((await request('/screenshots/desktop-wide.png')).response).toMatchObject({ body: 'fresh-wide', fromCache: true });
   });
 
   it('supports SKIP_WAITING messages for immediate worker updates', () => {
@@ -176,7 +201,7 @@ describe('the service worker', () => {
         title: 'Grade returned',
         options: expect.objectContaining({
           body: 'CS 101 Midterm',
-          badge: '/icons/badge-96.png',
+          badge: '/icons/badge-96-3d0b4bc5.png',
           tag: 'grades',
           renotify: true,
           data: { url: '/classes/c1/grades' },
