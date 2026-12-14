@@ -112,6 +112,20 @@ describe('choosing what a quiz is made from', () => {
     expect(body.lessonIds).toEqual(['l1']);
   });
 
+  it('will not draft from "only some lessons" until a lesson is ticked', async () => {
+    await renderPage('/ai?tool=questions');
+    await act(async () => { checkbox('Unit 1: Matter').click(); });
+    await flush();
+    expect(button('Draft with built-in AI').disabled).toBe(false);
+    await act(async () => { button('Only some lessons').click(); });
+    await flush();
+    // Unticked lessons would quietly mean the whole module, so nothing is drafted yet.
+    expect(button('Draft with built-in AI').disabled).toBe(true);
+    await act(async () => { checkbox('Changes of state').click(); });
+    await flush();
+    expect(button('Draft with built-in AI').disabled).toBe(false);
+  });
+
   it('offers no lesson choice until exactly one module is chosen', async () => {
     await renderPage('/ai?tool=questions');
     expect(button('Only some lessons')).toBeUndefined();

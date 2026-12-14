@@ -309,7 +309,7 @@ function MaterialPicker({ material, value, onChange, topics }) {
           />
           {lessonMode && (
             <div className="mt-3">
-              <p className="mb-1.5 text-xs text-faint">Tick the lessons this quiz or examination covers.</p>
+              <p className="mb-1.5 text-xs text-faint">Tick the lessons the draft should cover — at least one.</p>
               <ul className="space-y-1">
                 {single.lessons.map((l) => (
                   <li key={l.id}>
@@ -412,8 +412,10 @@ function QuestionsTool({ ready, onDone }) {
     }
   };
   const questionCount = Number(v.count);
-  // Picking lessons means the teacher chose part of a module, which is enough on its own.
-  const canBuild = v.types.length > 0 && Number.isInteger(questionCount) && questionCount >= 1 && questionCount <= 20 && Boolean(picking || v.topic.trim() || v.sourceText.trim());
+  // "Only some lessons" with none ticked would quietly mean the whole module, so it waits for a tick.
+  const needsLesson = v.lessonMode && v.modules.length === 1 && v.lessons.length === 0;
+  // Picking material is enough on its own; a topic or pasted text is needed when nothing is picked.
+  const canBuild = v.types.length > 0 && !needsLesson && Number.isInteger(questionCount) && questionCount >= 1 && questionCount <= 20 && Boolean(picking || v.topic.trim() || v.sourceText.trim());
   return (
     <div className="space-y-5">
       <Card>
@@ -533,7 +535,9 @@ function AssignmentTool({ ready, onDone }) {
   const validPoints = Number.isInteger(pointValue) && pointValue >= 1 && pointValue <= 1000;
   // With material chosen the topic is optional; without it, the topic is what the draft is about.
   const hasMaterial = v.modules.length > 0 || v.lessons.length > 0;
-  const canBuild = validPoints && (!v.topic.trim() ? hasMaterial : v.topic.trim().length >= 3);
+  // "Only some lessons" with none ticked would quietly mean the whole module, so it waits for a tick.
+  const needsLesson = v.lessonMode && v.modules.length === 1 && v.lessons.length === 0;
+  const canBuild = validPoints && !needsLesson && (!v.topic.trim() ? hasMaterial : v.topic.trim().length >= 3);
   const create = useAction(async () => {
     const rubric = draft.rubric ? await api.post('/rubrics', draft.rubric) : null;
     return api.post(`/classes/${classId}/assignments`, {
