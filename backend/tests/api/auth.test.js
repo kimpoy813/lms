@@ -427,6 +427,43 @@ describe('changing the password', () => {
 });
 
 describe('profile', () => {
+  it('keeps the teacher’s own class-card arrangement, so every device they sign in to shows it', async () => {
+    const teacher = await actor('TEACHER');
+    // A fresh account has no arrangement, so the list keeps the server's order.
+    const start = await teacher.get('/api/auth/session');
+    expect(start.body.data.user.teacherProfile.classOrder).toEqual([]);
+
+    const ids = ['class-c', 'class-a', 'class-b'];
+    const saved = await teacher.patch('/api/auth/profile', { teacherProfile: { classOrder: ids } });
+    expect(saved.status).toBe(200);
+    expect(saved.body.data.teacherProfile.classOrder).toEqual(ids);
+
+    // The account itself carries it, not the browser it was saved in: a second device reads it
+    // from the session, which is what the phone signs in with.
+    const elsewhere = await loginAs(teacher.user);
+    const session = await elsewhere.get('/api/auth/session');
+    expect(session.body.data.user.teacherProfile.classOrder).toEqual(ids);
+    // Only ids are kept, and the order is rewritten whole.
+    expect((await prisma.teacherProfile.findUnique({ where: { userId: teacher.user.id } })).classOrder).toEqual(ids);
+
+    // Another teacher's arrangement is untouched.
+    const other = await actor('TEACHER');
+    expect((await other.get('/api/auth/session')).body.data.user.teacherProfile.classOrder).toEqual([]);
+  });
+
+  it('refuses an arrangement that is not a list of ids', async () => {
+    const teacher = await actor('TEACHER');
+    for (const classOrder of ['not-an-array', [1, 2], null]) {
+      const res = await teacher.patch('/api/auth/profile', { teacherProfile: { classOrder } });
+      expect(res.status).toBe(422);
+    }
+    // A student has no teacher profile to keep one on.
+    const student = await actor('STUDENT');
+    const res = await student.patch('/api/auth/profile', { teacherProfile: { classOrder: ['class-a'] } });
+    expect(res.status).toBe(200);
+    expect((await student.get('/api/auth/session')).body.data.user.teacherProfile).toBeNull();
+  });
+
   it('lets a teacher choose an active department on their profile', async () => {
     const teacher = await actor('TEACHER');
     const department = await createDepartment({ name: 'Profile Department' });

@@ -542,6 +542,10 @@ const profileSchema = z.object({
   avatarFileId: zId.nullable().optional(),
   teacherProfile: z
     .object({
+      // The order of the teacher's own class cards, first to last: their arrangement, which
+      // follows the account to every device. Ids are not checked against the classes they teach —
+      // a class that has since gone simply drops out when the list is shown.
+      classOrder: z.array(zId).max(500).optional(),
       departmentId: zId.nullable().optional(),
       campusId: zId.nullable().optional(),
       position: z.string().trim().max(120).nullable().optional(),
@@ -574,6 +578,8 @@ authRouter.patch('/profile', requireAuth, validate({ body: profileSchema }), asy
   if (body.teacherProfile && req.user.role === 'TEACHER') {
     const t = body.teacherProfile;
     const profile = {};
+    // An arrangement is written whole, as it is on screen: there is nothing to merge.
+    if (t.classOrder !== undefined) profile.classOrder = t.classOrder;
     if (t.departmentId !== undefined) {
       if (t.departmentId) {
         const department = await prisma.department.findFirst({ where: { id: t.departmentId, isActive: true }, select: { id: true } });

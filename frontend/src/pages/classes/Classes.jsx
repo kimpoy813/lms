@@ -9,7 +9,7 @@ import { SortableCardList, SortHint } from '../../components/SortableGrid.jsx';
 import { api } from '../../lib/api.js';
 import { formatClock, plural, relativeTime } from '../../lib/format.js';
 import { useAction } from '../../lib/query.js';
-import { applyClassOrder, moveItem, readClassOrder, writeClassOrder } from './classOrder.js';
+import { applyClassOrder, moveItem, useClassOrder } from './classOrder.js';
 import { CLASS_COLORS, classColor } from './classColors.js';
 import { classLabel, DAYS, DAYS_SHORT } from './useClass.js';
 
@@ -24,7 +24,7 @@ export const scheduleSummary = (schedules = []) => {
 };
 
 export default function Classes() {
-  const { user, isStudent, isTeacher, isAdmin, can } = useAuth();
+  const { user, isStudent, isTeacher, isAdmin, can, setSession } = useAuth();
   const [status, setStatus] = useState('ACTIVE');
   const [search, setSearch] = useState('');
   const [joining, setJoining] = useState(false);
@@ -48,12 +48,18 @@ export default function Classes() {
     queryKey: ['classes', { status, term, campusId, departmentId }],
     queryFn: () => api.get('/classes', { status, search: term || undefined, campusId: campusId || undefined, departmentId: departmentId || undefined }),
   });
-  // A teacher may drag their own class cards into the order they like — private to them, on this
-  // device (see classOrder.js). Students and administrators keep the order the server gives.
+  // A teacher may drag their own class cards into the order they like — private to them, and kept
+  // with their account so the phone shows the order arranged on the laptop (see classOrder.js).
+  // Students and administrators keep the order the server gives.
   // A campus or department narrowing the list beyond its default: arranging is for the whole list.
   const filtered = Boolean(departmentId) || (campusChoice !== undefined && campusChoice !== ownCampusId);
   const canArrange = !isStudent && !isAdmin && status === 'ACTIVE' && !term && !filtered;
-  const [order, setOrder] = useState(() => readClassOrder(user?.id));
+  const [order, saveOrder] = useClassOrder(user, setSession);
+  const onMove = (from, to) => {
+    // The ids as the list is *displayed*, so the saved arrangement matches what is on screen.
+    const rendered = canArrange ? applyClassOrder(classes.data ?? [], order) : (classes.data ?? []);
+    saveOrder(moveItem(rendered.map((c) => c.id), from, to));
+  };
   const mine = useQuery({ queryKey: ['enrollments', 'mine'], queryFn: () => api.get('/enrollments/mine'), enabled: isStudent });
 
   const pending = (mine.data?.enrollments ?? []).filter((e) => e.status === 'PENDING' || e.status === 'REJECTED');
@@ -131,13 +137,7 @@ export default function Classes() {
           <ClassGrid
             classes={applyClassOrder(list, canArrange ? order : [])}
             canArrange={canArrange}
-            // Takes the ids as the list is *displayed*, so the saved order matches what is seen.
-            onMove={(from, to) => {
-              const ids = applyClassOrder(list, canArrange ? order : []).map((c) => c.id);
-              const next = moveItem(ids, from, to);
-              setOrder(next);
-              writeClassOrder(user?.id, next);
-            }}
+            onMove={onMove}
             render={(c, opts) => <ClassCard cls={c} showTeacher={c.teacher.id !== user.id} onCopy={canCreate ? () => setCopying(c) : null} {...opts} />}
           />
         )}

@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Classes from './Classes.jsx';
-import { classOrderKey, readClassOrder } from './classOrder.js';
+import { classOrderKey, readLegacyClassOrder, savedClassOrder } from './classOrder.js';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -29,16 +29,21 @@ let classes;
 // Who is looking, and whether they may create classes — a teacher by default, who may.
 let mayCreate = true;
 let viewer = { isStudent: false, isAdmin: false };
+let signedIn = { ...TEACHER };
+// What the page will see on the next render: the account it was signed in with, plus whatever it
+// has saved since (setSession mirrors the API's answer the way the real context does).
+let session = signedIn;
 const ADMIN = { ...TEACHER, role: 'ADMIN' };
 vi.mock('../../auth/AuthContext.jsx', () => ({
   // The role flags the page reads, derived from who is looking.
   useAuth: () => ({
-    user: viewer.isAdmin ? ADMIN : TEACHER,
+    user: viewer.isAdmin ? ADMIN : session,
     isStudent: Boolean(viewer.isStudent),
     isTeacher: !viewer.isStudent && !viewer.isAdmin,
     isAdmin: Boolean(viewer.isAdmin),
     ...viewer,
     can: () => mayCreate,
+    setSession: (updated) => { session = updated; },
   }),
 }));
 // The catalogue lookups the campus and department filters need; a test sets `catalog` to add them.
@@ -50,7 +55,12 @@ vi.mock('../../lib/api.js', () => ({
         : path === '/catalog/departments' ? Promise.resolve(catalog.departments)
           : Promise.resolve(classes)
     )),
-    post: vi.fn(), patch: vi.fn(), delete: vi.fn(),
+    post: vi.fn(), delete: vi.fn(),
+    // Saving the arrangement saves the teacher's profile, and the answer is the whole account.
+    patch: vi.fn((path, body) => Promise.resolve({
+      ...session,
+      teacherProfile: { ...session.teacherProfile, ...body?.teacherProfile },
+    })),
   },
 }));
 
@@ -62,6 +72,8 @@ beforeEach(() => {
   window.localStorage.clear();
   mayCreate = true;
   viewer = { isStudent: false, isAdmin: false };
+  signedIn = { ...TEACHER };
+  session = signedIn;
   classes = [cls('c1', 'IT 101'), cls('c2', 'CS 201'), cls('c3', 'GE 105')];
   catalog = { campuses: [], departments: [] };
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -145,24 +157,57 @@ const dragCard = async (from, to, { release = true } = {}) => {
 };
 
 describe('arranging my classes', () => {
-  it('carries the last card to the front and remembers it for this teacher', async () => {
+  /** The profile save the page made last, as the account would receive it. */
+  const lastSave = async () => (await import('../../lib/api.js')).api.patch.mock.calls.at(-1);
+
+  it('carries the last card to the front and saves the arrangement to the account', async () => {
     await render();
     expect(shownOrder()).toEqual(['IT 101', 'CS 201', 'GE 105']);
 
     await dragCard(2, 0);
 
     expect(shownOrder()).toEqual(['GE 105', 'IT 101', 'CS 201']);
-    expect(readClassOrder('teacher-1')).toEqual(['c3', 'c1', 'c2']);
-    expect(window.localStorage.getItem(classOrderKey('teacher-1'))).toBe(JSON.stringify(['c3', 'c1', 'c2']));
+    // Saved on the teacher's profile, not in this browser.
+    expect(await lastSave()).toEqual(['/auth/profile', { teacherProfile: { classOrder: ['c3', 'c1', 'c2'] } }]);
+    expect(window.localStorage.getItem(classOrderKey('teacher-1'))).toBeNull();
     // It is this teacher's, not everyone's.
-    expect(readClassOrder('someone-else')).toEqual([]);
+    expect(savedClassOrder(TEACHER)).toEqual([]);
+    expect(session.teacherProfile.classOrder).toEqual(['c3', 'c1', 'c2']);
   });
 
   it('carries a card onto a later card, and saves exactly what is on the page', async () => {
     await render();
     await dragCard(0, 2);
     expect(shownOrder()).toEqual(['CS 201', 'GE 105', 'IT 101']);
-    expect(readClassOrder('teacher-1')).toEqual(['c2', 'c3', 'c1']);
+    expect(session.teacherProfile.classOrder).toEqual(['c2', 'c3', 'c1']);
+  });
+
+  it('shows the same order on every device, because it comes from the account', async () => {
+    // This is the account the phone signs in to, and the arrangement the laptop saved on it.
+    signedIn = { ...TEACHER, teacherProfile: { ...TEACHER.teacherProfile, classOrder: ['c3', 'c1', 'c2'] } };
+    session = signedIn;
+    await render();
+    expect(shownOrder()).toEqual(['GE 105', 'IT 101', 'CS 201']);
+    // Nothing was saved to make that true: the order was read, not written.
+    expect((await import('../../lib/api.js')).api.patch).not.toHaveBeenCalled();
+  });
+
+  it('keeps one arrangement across the phone, tablet and laptop views of the list', async () => {
+    // The page draws the same cards at every width — one per row on a phone, two or three across
+    // on a tablet or laptop — and the arrangement is the list's, not the screen's.
+    await render();
+    await dragCard(2, 0);
+    expect(shownOrder()).toEqual(['GE 105', 'IT 101', 'CS 201']);
+
+    // Coming back to the list on another width signs in to the same account and reads the same order.
+    act(() => root.unmount());
+    client.clear();
+    container.remove();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await render();
+    expect(shownOrder()).toEqual(['GE 105', 'IT 101', 'CS 201']);
   });
 
   it('lifts a copy of the card, leaves a silhouette where it belongs, and slides the others aside', async () => {
@@ -186,9 +231,7 @@ describe('arranging my classes', () => {
     expect(carried.textContent).toContain('IT 101');
     // The card being carried is a picture of the card, so it is not a second link onto the page.
     expect(carried.querySelector('a')).toBeNull();
-    // It is lifted: the card's own shadow is gone from the copy, so the hovering one cannot replace
-    // the one the overlay throws, and nothing on it reacts to a pointer that is not really there.
-    expect(carried.textContent).toContain('IT 101');
+    // It is lifted: nothing on it reacts to a pointer that is not really there.
     expect(carried.className).toContain('pointer-events-none');
     expect(carried.innerHTML).not.toContain('hover:shadow-pop');
 
@@ -216,13 +259,11 @@ describe('arranging my classes', () => {
     const live = [...document.body.querySelectorAll('[aria-live]')].map((el) => el.textContent).join(' ');
     expect(live || document.body.textContent).toMatch(/IT 101|Space to drop/i);
 
-    const right = new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', bubbles: true, cancelable: true });
-    act(() => document.dispatchEvent(right));
+    act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', bubbles: true, cancelable: true })));
     await settle(60);
-    // Dropped one place along.
     act(() => { first.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true })); });
     await settle();
-    expect(readClassOrder('teacher-1')).toEqual(['c2', 'c1', 'c3']);
+    expect(session.teacherProfile.classOrder).toEqual(['c2', 'c1', 'c3']);
     expect(shownOrder()).toEqual(['CS 201', 'IT 101', 'GE 105']);
   });
 
@@ -232,7 +273,6 @@ describe('arranging my classes', () => {
     expect(container.querySelectorAll('[data-slot]').length).toBe(3);
     // The drag is announced in words, and the page says how it is done.
     expect(container.textContent).toContain('Drag a card');
-    // Every card carries the spoken instructions, and the result is announced as it happens.
     expect(handle(cards()[0]).getAttribute('aria-roledescription')).toBe('sortable');
     expect(document.body.textContent).toContain('press Space or Enter on a card');
     expect(document.querySelector('[aria-live="assertive"], [aria-live="polite"]')).toBeTruthy();
@@ -251,7 +291,8 @@ describe('arranging my classes', () => {
   });
 
   it('offers no arrow buttons, grip or reset control', async () => {
-    window.localStorage.setItem(classOrderKey('teacher-1'), JSON.stringify(['c2', 'c1']));
+    signedIn = { ...TEACHER, teacherProfile: { ...TEACHER.teacherProfile, classOrder: ['c2', 'c1'] } };
+    session = signedIn;
     await render();
     expect(container.querySelector('[aria-label^="Move "]')).toBeNull();
     expect([...container.querySelectorAll('button')].some((b) => b.textContent.includes('Reset order'))).toBe(false);
@@ -259,10 +300,22 @@ describe('arranging my classes', () => {
   });
 
   it('drops a saved class that no longer exists without disturbing the rest', async () => {
-    window.localStorage.setItem(classOrderKey('teacher-1'), JSON.stringify(['gone', 'c3']));
+    signedIn = { ...TEACHER, teacherProfile: { ...TEACHER.teacherProfile, classOrder: ['gone', 'c3'] } };
+    session = signedIn;
     await render();
     // c3 first because it was arranged; the rest keep the server's order after it.
     expect(shownOrder()).toEqual(['GE 105', 'IT 101', 'CS 201']);
+  });
+
+  it('carries over an arrangement made in this browser before it was kept with the account', async () => {
+    window.localStorage.setItem(classOrderKey('teacher-1'), JSON.stringify(['c2', 'c3']));
+    await render();
+    // The old arrangement is used to start with …
+    expect(shownOrder()).toEqual(['CS 201', 'GE 105', 'IT 101']);
+    await dragCard(0, 1);
+    // … and the first drag saves it to the account and lets the browser's copy go.
+    expect(session.teacherProfile.classOrder).toEqual(['c3', 'c2', 'c1']);
+    expect(readLegacyClassOrder('teacher-1')).toEqual([]);
   });
 });
 

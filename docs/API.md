@@ -39,7 +39,7 @@ In the tables, `name?` marks an optional field and `= value` a default.
 | POST | `/api/auth/change-password` | signed in<br>rate limited |  | `currentPassword`: string<br>`newPassword`: string |
 | GET | `/api/auth/sessions` | signed in |  |  |
 | DELETE | `/api/auth/sessions/:sessionId` | signed in |  |  |
-| PATCH | `/api/auth/profile` | signed in |  | `firstName?`: string<br>`lastName?`: string<br>`middleName?`: string \| null<br>`phone?`: string \| null<br>`emailNotifications?`: boolean<br>`avatarFileId?`: string \| null<br>`teacherProfile?`: { departmentId, campusId, position, specialization, consultationHours, bio } |
+| PATCH | `/api/auth/profile` | signed in |  | `firstName?`: string<br>`lastName?`: string<br>`middleName?`: string \| null<br>`phone?`: string \| null<br>`emailNotifications?`: boolean<br>`avatarFileId?`: string \| null<br>`teacherProfile?`: { classOrder, departmentId, campusId, position, specialization, consultationHours, bio } |
 
 ## Files
 

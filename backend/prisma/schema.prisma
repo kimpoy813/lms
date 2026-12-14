@@ -556,6 +556,10 @@ model TeacherProfile {
   id                String   @id @default(cuid())
   userId            String   @unique
   employeeNumber    String?  @unique
+  /// The order this teacher arranged their own class cards in: class ids, first to last. It is
+  /// theirs, not the class's, so it follows the account to every device instead of staying in one
+  /// browser. Ids of classes they no longer teach simply drop out of the list.
+  classOrder        Json     @default("[]")
   departmentId      String?
   /// The campus the teacher works in. ISPSC has seven, each with its own colleges: a teacher belongs
   /// to one, and the classes they see are listed by campus first. Null for a teacher whose school
