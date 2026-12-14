@@ -23,15 +23,25 @@ function describeDevice(ua = '') {
 
 export default function Profile() {
   const { user, refresh, runtime } = useAuth();
+  const campuses = useQuery({
+    queryKey: ['catalog', 'campuses'],
+    queryFn: () => api.get('/catalog/campuses', { active: true }),
+    enabled: user.role === 'TEACHER',
+    staleTime: 60_000,
+  });
   const departments = useQuery({
     queryKey: ['catalog', 'departments'],
     queryFn: () => api.get('/catalog/departments', { active: true }),
     enabled: user.role === 'TEACHER',
     staleTime: 60_000,
   });
+  const campusList = campuses.data ?? [];
+  // A teacher's campus is required: seen at signup, changed here. Without campuses set up, none.
+  const needsCampus = campusList.length > 0;
+  const departmentsOf = (campusId) => (departments.data ?? []).filter((d) => !campusId || !d.campusId || d.campusId === campusId);
   const [v, setV] = useState({
     firstName: user.firstName, lastName: user.lastName, middleName: user.middleName ?? '', phone: user.phone ?? '',
-    departmentId: user.teacherProfile?.departmentId ?? '', position: user.teacherProfile?.position ?? '', specialization: user.teacherProfile?.specialization ?? '', consultationHours: user.teacherProfile?.consultationHours ?? '', bio: user.teacherProfile?.bio ?? '',
+    departmentId: user.teacherProfile?.departmentId ?? '', campusId: user.teacherProfile?.campusId ?? '', position: user.teacherProfile?.position ?? '', specialization: user.teacherProfile?.specialization ?? '', consultationHours: user.teacherProfile?.consultationHours ?? '', bio: user.teacherProfile?.bio ?? '',
   });
   const [errors, setErrors] = useState({});
   const [uploading, setUploading] = useState(false);
@@ -44,7 +54,7 @@ export default function Profile() {
   });
   const saveDetails = () => save.mutate({
     firstName: v.firstName.trim(), lastName: v.lastName.trim(), middleName: v.middleName.trim() || null, phone: v.phone.trim() || null,
-    ...(user.role === 'TEACHER' ? { teacherProfile: { departmentId: v.departmentId || null, position: v.position.trim() || null, specialization: v.specialization.trim() || null, consultationHours: v.consultationHours.trim() || null, bio: v.bio.trim() || null } } : {}),
+    ...(user.role === 'TEACHER' ? { teacherProfile: { departmentId: v.departmentId || null, campusId: v.campusId || null, position: v.position.trim() || null, specialization: v.specialization.trim() || null, consultationHours: v.consultationHours.trim() || null, bio: v.bio.trim() || null } } : {}),
   }, { onSuccess: () => toast.success('Profile saved.') });
 
   const changePicture = async (file) => {
@@ -97,10 +107,27 @@ export default function Profile() {
             <Field label="Mobile number" optional error={errors.phone} hint="Visible only to the administrator." className="max-w-xs"><Input value={v.phone} onChange={set('phone')} inputMode="tel" autoComplete="tel" placeholder="+63 9XX XXX XXXX" maxLength={30} /></Field>
             {user.role === 'TEACHER' && (
               <>
+                {needsCampus && (
+                  <Field label="Campus" required error={errors['teacherProfile.campusId']} hint="Your classes are listed by campus, and you open on this one." className="max-w-xl">
+                    <Select
+                      required
+                      value={v.campusId}
+                      onChange={(e) => {
+                        const campusId = e.target.value;
+                        // A department of another campus is not left chosen: it names its own campus.
+                        const chosen = (departments.data ?? []).find((d) => d.id === v.departmentId);
+                        setV((state) => ({ ...state, campusId, ...(chosen?.campusId && chosen.campusId !== campusId ? { departmentId: '' } : {}) }));
+                      }}
+                    >
+                      <option value="">Choose your campus…</option>
+                      {campusList.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    </Select>
+                  </Field>
+                )}
                 <Field label="Assigned department" required error={errors['teacherProfile.departmentId']} hint="Your class course list is filtered to this department." className="max-w-xl">
                   <Select required value={v.departmentId} onChange={set('departmentId')} disabled={departments.isPending}>
                     <option value="">Choose your department…</option>
-                    {(departments.data ?? []).map((d) => <option key={d.id} value={d.id}>{d.code} — {d.name}</option>)}
+                    {departmentsOf(v.campusId).map((d) => <option key={d.id} value={d.id}>{d.code} — {d.name}</option>)}
                   </Select>
                 </Field>
                 <div className="grid gap-4 sm:grid-cols-2">
@@ -111,7 +138,7 @@ export default function Profile() {
                 <Field label="About you" optional><Textarea rows={3} value={v.bio} onChange={set('bio')} maxLength={2000} /></Field>
               </>
             )}
-            <div className="flex justify-end"><Button icon={Save} loading={save.isPending} disabled={user.role === 'TEACHER' && !v.departmentId} onClick={saveDetails}>Save details</Button></div>
+            <div className="flex justify-end"><Button icon={Save} loading={save.isPending} disabled={user.role === 'TEACHER' && (!v.departmentId || (needsCampus && !v.campusId))} onClick={saveDetails}>Save details</Button></div>
           </div>
         </Card>
 

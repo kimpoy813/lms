@@ -33,6 +33,10 @@ export function serializeSelf(user) {
       ? {
           employeeNumber: user.teacherProfile.employeeNumber,
           departmentId: user.teacherProfile.departmentId,
+          campusId: user.teacherProfile.campusId,
+          campus: user.teacherProfile.campus
+            ? { id: user.teacherProfile.campus.id, code: user.teacherProfile.campus.code, name: user.teacherProfile.campus.name }
+            : null,
           position: user.teacherProfile.position,
           specialization: user.teacherProfile.specialization,
           consultationHours: user.teacherProfile.consultationHours,
@@ -80,6 +84,8 @@ export function serializeAdminUser(user) {
           employeeNumber: user.teacherProfile.employeeNumber,
           departmentId: user.teacherProfile.departmentId,
           department: user.teacherProfile.department ? { id: user.teacherProfile.department.id, code: user.teacherProfile.department.code, name: user.teacherProfile.department.name } : null,
+          campusId: user.teacherProfile.campusId,
+          campus: user.teacherProfile.campus ? { id: user.teacherProfile.campus.id, code: user.teacherProfile.campus.code, name: user.teacherProfile.campus.name } : null,
           position: user.teacherProfile.position,
         }
       : null,

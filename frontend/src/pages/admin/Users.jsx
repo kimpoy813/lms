@@ -246,16 +246,17 @@ function useCatalog() {
   const programs = useQuery({ queryKey: ['catalog', 'programs'], queryFn: () => api.get('/catalog/programs'), staleTime: 60_000 });
   const sections = useQuery({ queryKey: ['catalog', 'sections'], queryFn: () => api.get('/catalog/sections'), staleTime: 60_000 });
   const departments = useQuery({ queryKey: ['catalog', 'departments'], queryFn: () => api.get('/catalog/departments'), staleTime: 60_000 });
-  return { programs: programs.data ?? [], sections: sections.data ?? [], departments: departments.data ?? [] };
+  const campuses = useQuery({ queryKey: ['catalog', 'campuses'], queryFn: () => api.get('/catalog/campuses'), staleTime: 60_000 });
+  return { programs: programs.data ?? [], sections: sections.data ?? [], departments: departments.data ?? [], campuses: campuses.data ?? [] };
 }
 
 /** Shared fields for creating and editing an account. */
 function UserFields({ user, onCancel, onSaved }) {
-  const { programs, sections, departments } = useCatalog();
+  const { programs, sections, departments, campuses } = useCatalog();
   const [v, setV] = useState({
     role: user?.role ?? 'STUDENT', firstName: user?.firstName ?? '', middleName: user?.middleName ?? '', lastName: user?.lastName ?? '', email: user?.email ?? '', phone: user?.phone ?? '', password: '',
     studentNumber: user?.studentProfile?.studentNumber ?? '', programId: user?.studentProfile?.programId ?? '', sectionId: user?.studentProfile?.sectionId ?? '', yearLevel: user?.studentProfile?.yearLevel ?? '',
-    employeeNumber: user?.teacherProfile?.employeeNumber ?? '', departmentId: user?.teacherProfile?.departmentId ?? '', position: user?.teacherProfile?.position ?? '',
+    employeeNumber: user?.teacherProfile?.employeeNumber ?? '', departmentId: user?.teacherProfile?.departmentId ?? '', campusId: user?.teacherProfile?.campusId ?? '', position: user?.teacherProfile?.position ?? '',
   });
   const [errors, setErrors] = useState({});
   const [created, setCreated] = useState(null);
@@ -263,7 +264,7 @@ function UserFields({ user, onCancel, onSaved }) {
   const save = useAction(() => {
     const common = { firstName: v.firstName.trim(), lastName: v.lastName.trim(), middleName: v.middleName.trim() || null, email: v.email.trim() };
     const student = v.role === 'STUDENT' ? { ...(v.studentNumber.trim() ? { studentNumber: v.studentNumber.trim() } : {}), programId: v.programId || null, sectionId: v.sectionId || null, yearLevel: v.yearLevel ? Number(v.yearLevel) : null } : {};
-    const teacher = v.role === 'TEACHER' ? { employeeNumber: v.employeeNumber.trim() || null, departmentId: v.departmentId || null, position: v.position.trim() || null } : {};
+    const teacher = v.role === 'TEACHER' ? { employeeNumber: v.employeeNumber.trim() || null, departmentId: v.departmentId || null, campusId: v.campusId || null, position: v.position.trim() || null } : {};
     if (user) return api.patch(`/admin/users/${user.id}`, { ...common, phone: v.phone.trim() || null, ...student, ...teacher });
     return api.post('/admin/users', { role: v.role, ...common, ...(v.password ? { password: v.password } : {}), ...student, ...teacher });
   }, {
@@ -303,8 +304,9 @@ function UserFields({ user, onCancel, onSaved }) {
         </div>
       )}
       {v.role === 'TEACHER' && (
-        <div className="grid gap-4 sm:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Employee number" optional error={errors.employeeNumber}><Input value={v.employeeNumber} onChange={set('employeeNumber')} maxLength={40} /></Field>
+          <Field label="Campus" optional error={errors.campusId}><Select value={v.campusId} onChange={set('campusId')}><option value="">—</option>{campuses.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
           <Field label="Department" optional error={errors.departmentId}><Select value={v.departmentId} onChange={set('departmentId')}><option value="">—</option>{departments.map((d) => <option key={d.id} value={d.id}>{d.code} — {d.name}</option>)}</Select></Field>
           <Field label="Position" optional error={errors.position}><Input value={v.position} onChange={set('position')} maxLength={120} /></Field>
         </div>

@@ -31,7 +31,12 @@ const TOKEN_TTL = {
   ACCOUNT_INVITE: 7 * 24 * 60 * 60 * 1000,
 };
 
-const userInclude = { studentProfile: true, teacherProfile: true, school: { select: { id: true, code: true, name: true, shortName: true, kind: true, timezone: true } } };
+// The profile form shows a teacher's campus by name, so the relation comes with the account.
+const userInclude = {
+  studentProfile: true,
+  teacherProfile: { include: { campus: { select: { id: true, code: true, name: true } } } },
+  school: { select: { id: true, code: true, name: true, shortName: true, kind: true, timezone: true } },
+};
 
 /** Create a single-use token; only its hash is stored. Older unused tokens of the type are voided. */
 export async function issueAuthToken(userId, type, db = prisma) {
@@ -155,7 +160,8 @@ authRouter.get('/config', async (req, res) => {
   const [departments, campuses] = await Promise.all([
     prisma.department.findMany({
       where: { isActive: true, ...(school ? { schoolId: school.id } : {}) },
-      select: { id: true, code: true, name: true },
+      // The campus comes along: the signup form offers the departments of the chosen campus.
+      select: { id: true, code: true, name: true, campusId: true },
       orderBy: { code: 'asc' },
     }),
     prisma.campus.findMany({
@@ -283,8 +289,36 @@ const registerSchema = z.object({
   password: z.string().max(200),
   studentNumber: z.string().trim().max(40).optional(),
   departmentId: zId.optional(),
+  /** The campus the teacher works in. Required wherever the school has campuses set up. */
+  campusId: zId.optional(),
   acceptPrivacyNotice: z.literal(true, { error: 'You must accept the privacy notice to create an account.' }),
 });
+
+/**
+ * The campus a teacher registering chose, checked against the school's active campuses.
+ *
+ * A department may sit in a campus; choosing such a department settles the campus, and choosing a
+ * different one is refused rather than saved as a contradiction. Returns `{ id }`, or `{ error }`.
+ */
+async function campusForSignup(body) {
+  const school = await defaultSchool();
+  if (!school) return { id: null };
+  const [campuses, department] = await Promise.all([
+    prisma.campus.findMany({ where: { schoolId: school.id, isActive: true }, select: { id: true } }),
+    body.departmentId ? prisma.department.findUnique({ where: { id: body.departmentId }, select: { campusId: true } }) : null,
+  ]);
+  if (department?.campusId) {
+    if (body.campusId && body.campusId !== department.campusId) {
+      return { error: 'This department belongs to another campus. Choose the campus it sits in.' };
+    }
+    return { id: department.campusId };
+  }
+  if (!body.campusId) {
+    return campuses.length > 0 ? { error: 'Choose your campus.' } : { id: null };
+  }
+  if (!campuses.some((c) => c.id === body.campusId)) return { error: 'Choose an active campus from the list.' };
+  return { id: body.campusId };
+}
 
 authRouter.post('/register', authLimiter, validate({ body: registerSchema }), async (req, res) => {
   const body = req.valid.body;
@@ -306,6 +340,11 @@ authRouter.post('/register', authLimiter, validate({ body: registerSchema }), as
     const department = await prisma.department.findFirst({ where: { id: body.departmentId, isActive: true }, select: { id: true } });
     if (!department) errors.departmentId = 'Choose an active department from the list.';
   }
+  // A campus is required once the school has one to choose: a school still setting its campuses up
+  // must not lock its teachers out of registering. A department that names a campus fixes it.
+  // Only a teacher belongs to a campus; a student's signup does not look for one.
+  const signupCampus = body.role === 'TEACHER' ? await campusForSignup(body) : {};
+  if (signupCampus.error) errors.campusId = signupCampus.error;
   if (!firstName) errors.firstName = 'Required';
   if (!lastName) errors.lastName = 'Required';
   if (Object.keys(errors).length > 0) throw fieldErrors(errors);
@@ -336,7 +375,7 @@ authRouter.post('/register', authLimiter, validate({ body: registerSchema }), as
       passwordChangedAt: new Date(),
       ...(body.role === 'STUDENT'
         ? { studentProfile: { create: { studentNumber: plainText(body.studentNumber, 40), schoolId: school.id } } }
-        : { teacherProfile: { create: { departmentId: body.departmentId } } }),
+        : { teacherProfile: { create: { departmentId: body.departmentId, campusId: signupCampus?.id ?? null } } }),
     },
     include: userInclude,
   });
@@ -504,6 +543,7 @@ const profileSchema = z.object({
   teacherProfile: z
     .object({
       departmentId: zId.nullable().optional(),
+      campusId: zId.nullable().optional(),
       position: z.string().trim().max(120).nullable().optional(),
       specialization: z.string().trim().max(200).nullable().optional(),
       consultationHours: z.string().trim().max(300).nullable().optional(),
@@ -540,6 +580,19 @@ authRouter.patch('/profile', requireAuth, validate({ body: profileSchema }), asy
         if (!department) throw fieldErrors({ 'teacherProfile.departmentId': 'Choose an active department from the list.' });
       }
       profile.departmentId = t.departmentId;
+    }
+    if (t.campusId !== undefined) {
+      if (t.campusId) {
+        const campus = await prisma.campus.findFirst({ where: { id: t.campusId, isActive: true, ...(req.user.schoolId ? { schoolId: req.user.schoolId } : {}) }, select: { id: true } });
+        if (!campus) throw fieldErrors({ 'teacherProfile.campusId': 'Choose an active campus from the list.' });
+        // A department names its campus; saving a teacher into both, disagreeing, is refused.
+        const departmentId = t.departmentId !== undefined ? t.departmentId : req.user.teacherProfile?.departmentId ?? null;
+        const department = departmentId ? await prisma.department.findUnique({ where: { id: departmentId }, select: { campusId: true } }) : null;
+        if (department?.campusId && department.campusId !== t.campusId) {
+          throw fieldErrors({ 'teacherProfile.campusId': 'Your department belongs to another campus. Ask the administrator to move the department, or choose its campus.' });
+        }
+      }
+      profile.campusId = t.campusId;
     }
     for (const key of ['position', 'specialization', 'consultationHours', 'bio']) {
       if (t[key] !== undefined) profile[key] = t[key] ? plainText(t[key], key === 'bio' ? 2000 : 300) : null;

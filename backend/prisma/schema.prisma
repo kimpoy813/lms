@@ -557,6 +557,10 @@ model TeacherProfile {
   userId            String   @unique
   employeeNumber    String?  @unique
   departmentId      String?
+  /// The campus the teacher works in. ISPSC has seven, each with its own colleges: a teacher belongs
+  /// to one, and the classes they see are listed by campus first. Null for a teacher whose school
+  /// has no campuses set up yet.
+  campusId          String?
   position          String?
   specialization    String?
   consultationHours String?
@@ -566,8 +570,10 @@ model TeacherProfile {
 
   user       User        @relation(fields: [userId], references: [id], onDelete: Restrict)
   department Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  campus     Campus?     @relation(fields: [campusId], references: [id], onDelete: SetNull)
 
   @@index([departmentId])
+  @@index([campusId])
 }
 
 // ───────────────────────── Institution structure ─────────────────────────
@@ -623,6 +629,8 @@ model Campus {
   programs    AcademicProgram[]
   courses     Course[]
   sections    Section[]
+  teachers    TeacherProfile[]
+  classes     Class[]
 
   @@unique([schoolId, code])
   @@index([schoolId])
@@ -645,6 +653,7 @@ model Department {
   courses  Course[]
   sections Section[]       @relation("SectionDepartment")
   teachers TeacherProfile[]
+  classes  Class[]         @relation("ClassDepartment")
 
   /// A code is unique inside a campus (see the migration's partial indexes): two campuses of one
   /// school may both have a "CCS", so a college can be set up once per campus.
@@ -811,6 +820,12 @@ model Class {
   schoolId                   String
   courseId                   String
   sectionId                  String?
+  /// The campus the class meets in, and the department that offers it, copied from the section or
+  /// course when the class is made. Kept on the class so the class list can be filtered by campus
+  /// or department without a join, and so a later edit of the catalogue does not silently move a
+  /// class to another campus. Both are null for a class made before campuses were recorded.
+  campusId                   String?
+  departmentId               String?
   semesterId                 String
   teacherId                  String
   description                String?
@@ -843,6 +858,8 @@ model Class {
   school       School        @relation(fields: [schoolId], references: [id], onDelete: Restrict)
   course       Course        @relation(fields: [courseId], references: [id], onDelete: Restrict)
   section      Section?      @relation(fields: [sectionId], references: [id], onDelete: SetNull)
+  campus       Campus?       @relation(fields: [campusId], references: [id], onDelete: SetNull)
+  department   Department?   @relation("ClassDepartment", fields: [departmentId], references: [id], onDelete: SetNull)
   semester     Semester      @relation(fields: [semesterId], references: [id], onDelete: Restrict)
   teacher      User          @relation("ClassTeacher", fields: [teacherId], references: [id], onDelete: Restrict)
   gradingScale GradingScale? @relation(fields: [gradingScaleId], references: [id], onDelete: SetNull)
@@ -874,6 +891,8 @@ model Class {
   @@index([semesterId])
   @@index([courseId])
   @@index([schoolId])
+  @@index([campusId])
+  @@index([departmentId])
 }
 
 model ClassSchedule {
