@@ -133,6 +133,21 @@
 }
 
 @layer components {
+  /* The place a card leaves behind while it is being carried and dropped somewhere else: the shape
+     of the card, drawn over it, so the list shows where it will land instead of an empty gap. The
+     card's own content is hidden by `invisible` on its children; this draws the silhouette. */
+  .card-silhouette > * { visibility: hidden; }
+  .card-silhouette::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    border: 2px dashed color-mix(in srgb, var(--brand) 45%, transparent);
+    border-radius: 1rem;
+    background: color-mix(in srgb, var(--brand) 8%, transparent);
+    box-shadow: inset 0 0 0 100vmax color-mix(in srgb, var(--brand) 5%, transparent);
+  }
+
   /* Rich text written by teachers and students (lessons, instructions, posts). */
   .rich { color: var(--ink); line-height: 1.7; overflow-wrap: anywhere; }
   .rich > * + * { margin-top: 0.85em; }

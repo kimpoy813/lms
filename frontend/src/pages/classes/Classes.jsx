@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useAuth } from '../../auth/AuthContext.jsx';
 import { Alert, Avatar, Badge, Button, Card, Checkbox, cn, EmptyState, Field, Input, Modal, PageHeader, QueryState, SearchInput, Segmented, Select, Skeleton, Switch, Textarea, useDebounced, useForm } from '../../components/ui.jsx';
+import { SortableCardList, SortHint } from '../../components/SortableGrid.jsx';
 import { api } from '../../lib/api.js';
 import { formatClock, plural, relativeTime } from '../../lib/format.js';
 import { useAction } from '../../lib/query.js';
@@ -53,15 +54,6 @@ export default function Classes() {
   const filtered = Boolean(departmentId) || (campusChoice !== undefined && campusChoice !== ownCampusId);
   const canArrange = !isStudent && !isAdmin && status === 'ACTIVE' && !term && !filtered;
   const [order, setOrder] = useState(() => readClassOrder(user?.id));
-  const [dragging, setDragging] = useState(null);
-  // Where the card being dragged would land: null for "not over any card yet".
-  const [overIndex, setOverIndex] = useState(null);
-  // Takes the ids as the list is *displayed*, so the saved order matches what the teacher sees.
-  const arrange = (ids, from, to) => {
-    const next = moveItem(ids, from, to);
-    setOrder(next);
-    writeClassOrder(user?.id, next);
-  };
   const mine = useQuery({ queryKey: ['enrollments', 'mine'], queryFn: () => api.get('/enrollments/mine'), enabled: isStudent });
 
   const pending = (mine.data?.enrollments ?? []).filter((e) => e.status === 'PENDING' || e.status === 'REJECTED');
@@ -136,15 +128,17 @@ export default function Classes() {
             />
           </Card>
         ) : (
-          <ArrangedClasses
+          <ClassGrid
             classes={applyClassOrder(list, canArrange ? order : [])}
             canArrange={canArrange}
-            dragging={dragging}
-            setDragging={setDragging}
-            overIndex={overIndex}
-            setOverIndex={setOverIndex}
-            onMove={arrange}
-            render={(c) => <ClassCard cls={c} showTeacher={c.teacher.id !== user.id} onCopy={canCreate ? () => setCopying(c) : null} />}
+            // Takes the ids as the list is *displayed*, so the saved order matches what is seen.
+            onMove={(from, to) => {
+              const ids = applyClassOrder(list, canArrange ? order : []).map((c) => c.id);
+              const next = moveItem(ids, from, to);
+              setOrder(next);
+              writeClassOrder(user?.id, next);
+            }}
+            render={(c, opts) => <ClassCard cls={c} showTeacher={c.teacher.id !== user.id} onCopy={canCreate ? () => setCopying(c) : null} {...opts} />}
           />
         )}
       </QueryState>
@@ -157,69 +151,46 @@ export default function Classes() {
 }
 
 /**
- * The teacher's own class cards, arranged simply by dragging a card onto another.
+ * The teacher's own class cards, arranged by dragging one onto another (see SortableGrid).
  *
- * The whole card is the handle: pick it up anywhere and drop it where it belongs. There is no grip
- * to find and no buttons beside it. While a card is dragged it fades, and the card it would land on
- * is outlined, so the move is visible before it happens.
- *
- * A card is also a link, and the browser already tells a click from a drag: a click without movement
- * opens the class, and a real drag never fires one. So the card is simply draggable and both
- * gestures keep working. Phones and tablets have no native drag, so there the cards stay links.
+ * The whole card is the handle: pick it up anywhere and drop it where it belongs. Two nested grids
+ * are what makes phones behave: below `sm` the cards are one per row and the list is its own narrow
+ * scroller, so a vertical swipe scrolls the list while a horizontal one picks a card up. From `sm`
+ * up the cards sit side by side and there is nothing to scroll out of the way.
  */
-function ArrangedClasses({ classes, canArrange, dragging, setDragging, overIndex, setOverIndex, onMove, render }) {
-  const ids = classes.map((c) => c.id);
-  const settle = () => {
-    setDragging(null);
-    setOverIndex(null);
-  };
-  const drop = (targetIndex) => {
-    if (dragging !== null && dragging !== targetIndex) onMove(ids, dragging, targetIndex);
-    settle();
-  };
-
+function ClassGrid({ classes, canArrange, onMove, render }) {
+  const grid = 'grid gap-4 grid-cols-1 sm:grid-cols-2 xl:grid-cols-3';
+  if (!canArrange) {
+    return <ul className={grid}>{classes.map((c) => <li key={c.id} className="min-w-0">{render(c)}</li>)}</ul>;
+  }
   return (
-    <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-      {classes.map((cls, index) => (
-        <li
-          key={cls.id}
-          draggable={canArrange}
-          onDragStart={(e) => {
-            e.dataTransfer.effectAllowed = 'move';
-            setDragging(index);
-          }}
-          onDragEnd={settle}
-          onDragEnter={() => { if (dragging !== null) setOverIndex(index); }}
-          onDragOver={(e) => {
-            if (!canArrange || dragging === null) return;
-            e.preventDefault();
-            e.dataTransfer.dropEffect = 'move';
-            if (overIndex !== index) setOverIndex(index);
-          }}
-          onDragLeave={(e) => {
-            // Only when the pointer really leaves this card, not when it crosses its children.
-            if (!e.currentTarget.contains(e.relatedTarget) && overIndex === index) setOverIndex(null);
-          }}
-          onDrop={(e) => { e.preventDefault(); drop(index); }}
-          className={cn(
-            'relative rounded-2xl transition-[opacity,box-shadow] duration-150',
-            canArrange && 'cursor-grab active:cursor-grabbing',
-            dragging === index && 'opacity-40',
-            dragging !== null && dragging !== index && overIndex === index && 'ring-2 ring-brand ring-offset-2 ring-offset-surface',
-          )}
-        >
-          {render(cls)}
-        </li>
-      ))}
-    </ul>
+    <div>
+      <div className="mb-3 flex justify-end"><SortHint /></div>
+      <div className="overflow-x-auto pb-1 sm:overflow-visible">
+        <SortableCardList
+          items={classes.map((c) => ({ id: c.id, label: classLabel(c), data: c }))}
+          onMove={onMove}
+          render={render}
+          label="My classes, in an order you can change"
+          className={cn(grid, 'min-w-full sm:min-w-0')}
+        />
+      </div>
+    </div>
   );
 }
 
-function ClassCard({ cls, showTeacher, onCopy }) {
+/**
+ * `overlay` is set on the copy that follows the pointer while the card is being carried: it is a
+ * picture of the card, so it has no link to follow (a link cannot hold the card's own link) and
+ * lets press and focus pass through to the card beneath it.
+ */
+function ClassCard({ cls, showTeacher, onCopy, overlay = false }) {
   const color = classColor(cls.color);
+  const Tag = overlay ? 'div' : Link;
+  const tagProps = overlay ? { 'aria-hidden': 'true' } : { to: `/classes/${cls.id}` };
   return (
     <div className="relative h-full">
-      <Link to={`/classes/${cls.id}`} className="group flex h-full flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-card transition-shadow hover:shadow-pop">
+      <Tag {...tagProps} className={cn('group flex h-full flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-card transition-shadow', !overlay && 'hover:shadow-pop')}>
         <div className={cn('relative h-24 bg-gradient-to-br p-4 text-white', color.banner)}>
           <p className="pr-10 text-lg font-bold leading-tight tracking-tight">{classLabel(cls)}</p>
           <p className="mt-0.5 line-clamp-2 text-[13px] text-white/85">{cls.course.title}</p>
@@ -242,8 +213,8 @@ function ClassCard({ cls, showTeacher, onCopy }) {
             <span>{cls.semester.name} · {cls.semester.academicYear.name}</span>
           </p>
         </div>
-      </Link>
-      {onCopy && (
+      </Tag>
+      {onCopy && !overlay && (
         <button
           type="button"
           onClick={onCopy}
