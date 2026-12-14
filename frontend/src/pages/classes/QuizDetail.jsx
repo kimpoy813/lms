@@ -543,6 +543,8 @@ function Builder({ quiz }) {
             quiz.passingPercent != null && ['Passing score', `${quiz.passingPercent}%`],
             ['Shuffle', [quiz.shuffleQuestions && 'questions', quiz.shuffleChoices && 'choices'].filter(Boolean).join(' and ') || 'Off'],
             ['Strict rules', rulesSummary(quiz)],
+            ['Password', quiz.passwordSet ? 'Required to open' : 'None'],
+            ['Late work', quiz.lateWork?.enabled ? `${formatScore(quiz.lateWork.penaltyPercent)}% off per day${quiz.lateWork.maxDays ? ` (max ${plural(quiz.lateWork.maxDays, 'day')})` : ''}` : 'Not accepted'],
             ['Scores shown', RESULT_VISIBILITY[quiz.resultVisibility]],
             ['Review shows', ANSWER_VISIBILITY[quiz.answerVisibility]],
             ['Gradebook', quiz.gradeCategory ? `${quiz.gradeCategory.period} › ${quiz.gradeCategory.name}` : 'Not graded'],

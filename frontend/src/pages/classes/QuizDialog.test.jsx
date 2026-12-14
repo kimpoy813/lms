@@ -36,6 +36,7 @@ it('generates and sends a password, with no editable password field', async () =
 
 it('leaves an existing password unchanged unless replaced or removed', async () => {
   await setup(true);
+  expect(document.body.textContent).toContain('A password is set.');
   await click('Save settings');
   expect(patch.mock.calls.at(-1)[1]).not.toHaveProperty('accessCode');
   await click('Generate new password');
@@ -45,4 +46,31 @@ it('leaves an existing password unchanged unless replaced or removed', async () 
   await click('Remove');
   await click('Save settings');
   expect(patch.mock.calls.at(-1)[1].accessCode).toBeNull();
+});
+
+it('loads saved late-work settings when editing a quiz', async () => {
+  container = document.createElement('div'); document.body.appendChild(container);
+  client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  root = createRoot(container);
+  patch.mockResolvedValue({ id: 'q1' });
+  const quiz = {
+    id: 'q1',
+    title: 'Test quiz',
+    passwordSet: false,
+    lateWork: { enabled: true, penaltyPercent: 10, maxDays: 5 },
+  };
+  await act(async () => root.render(<QueryClientProvider client={client}><QuizDialog quiz={quiz} onClose={() => {}} /></QueryClientProvider>));
+
+  // The saved late-work values should be visible, not reset to the defaults.
+  expect(document.body.textContent).toContain('Taken off per day (%)');
+  const numberInputs = [...document.querySelectorAll('input[type="number"]')].map((i) => i.value);
+  expect(numberInputs).toContain('10');
+  expect(numberInputs).toContain('5');
+
+  await click('Save settings');
+  expect(patch).toHaveBeenCalledWith('/quizzes/q1', expect.objectContaining({
+    lateWorkEnabled: true,
+    latePenaltyPercent: 10,
+    lateMaxDays: 5,
+  }));
 });

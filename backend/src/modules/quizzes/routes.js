@@ -540,6 +540,13 @@ quizzesRouter.post('/:quizId/copy', validate({ params: quizParams, body: copyQui
   const resultVisibility = preserveDates
     ? (quiz.resultVisibility === 'AFTER_CLOSE' && !quiz.availableUntil ? 'MANUAL' : quiz.resultVisibility)
     : (quiz.resultVisibility === 'AFTER_CLOSE' ? 'MANUAL' : quiz.resultVisibility);
+  // Late work is only valid when the copy keeps the closing time it is counted from.
+  const copiedAvailableUntil = preserveDates ? quiz.availableUntil : null;
+  const lateWork = {
+    lateWorkEnabled: quiz.lateWorkEnabled && Boolean(copiedAvailableUntil),
+    latePenaltyPercent: quiz.latePenaltyPercent,
+    lateMaxDays: quiz.lateMaxDays,
+  };
   const activeQuestions = quiz.questions.filter((qq) => !qq.question.deletedAt);
   const activePools = quiz.pools.filter((p) => !p.bank.deletedAt);
 
@@ -573,6 +580,8 @@ quizzesRouter.post('/:quizId/copy', validate({ params: quizParams, body: copyQui
           shuffleChoices: quiz.shuffleChoices,
           strictMode: quiz.strictMode,
           violationWarnings: quiz.violationWarnings,
+          accessCodeHash: quiz.accessCodeHash,
+          ...lateWork,
           resultVisibility,
           answerVisibility: quiz.answerVisibility,
           moduleId: targetModuleId,
@@ -637,6 +646,13 @@ quizzesRouter.post(
       }
       const wasVisible = isPublished(target);
       const resultVisibility = quiz.resultVisibility === 'AFTER_CLOSE' && !quiz.availableUntil ? 'MANUAL' : quiz.resultVisibility;
+      const closeChanged = (quiz.availableUntil?.getTime() ?? null) !== (target.availableUntil?.getTime() ?? null);
+      // Late work is only valid when the closing time it is counted from is present.
+      const lateWork = {
+        lateWorkEnabled: quiz.lateWorkEnabled && Boolean(quiz.availableUntil),
+        latePenaltyPercent: quiz.latePenaltyPercent,
+        lateMaxDays: quiz.lateMaxDays,
+      };
       const updated = await prisma.$transaction(async (tx) => {
         const pub = b.publish ? { status: 'PUBLISHED', publishAt: target.publishAt ?? now, publishedAt: target.publishedAt ?? now } : {};
         await tx.quiz.update({
@@ -655,8 +671,11 @@ quizzesRouter.post(
             shuffleChoices: quiz.shuffleChoices,
             strictMode: quiz.strictMode,
             violationWarnings: quiz.violationWarnings,
+            accessCodeHash: quiz.accessCodeHash,
+            ...lateWork,
             resultVisibility,
             answerVisibility: quiz.answerVisibility,
+            ...(closeChanged ? { reminderSentAt: null } : {}),
             ...pub,
           },
         });

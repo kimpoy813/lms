@@ -44,7 +44,19 @@ export default function QuizDialog({ quiz, initialModuleId = '', initialLessonId
   const modules = useQuery({ queryKey: ['class', cls.id, 'modules'], queryFn: () => api.get(`${base}/modules`) });
   const categories = useQuery({ queryKey: ['class', cls.id, 'gradebook', 'categories'], queryFn: () => api.get(`${base}/gradebook/categories`) });
   const [v, setV] = useState(() => quiz
-    ? { ...blank, ...quiz, timeLimitMinutes: quiz.timeLimitMinutes ?? '', passingPercent: quiz.passingPercent ?? '', moduleId: quiz.module?.id ?? '', lessonId: quiz.lesson?.id ?? '', categoryId: quiz.gradeCategory?.id ?? '' }
+    ? {
+      ...blank,
+      ...quiz,
+      timeLimitMinutes: quiz.timeLimitMinutes ?? '',
+      passingPercent: quiz.passingPercent ?? '',
+      moduleId: quiz.module?.id ?? '',
+      lessonId: quiz.lesson?.id ?? '',
+      categoryId: quiz.gradeCategory?.id ?? '',
+      // Late work comes back as a nested object { enabled, penaltyPercent, maxDays }.
+      lateWorkEnabled: quiz.lateWork?.enabled ?? false,
+      latePenaltyPercent: quiz.lateWork?.penaltyPercent ?? '',
+      lateMaxDays: quiz.lateWork?.maxDays ?? '',
+    }
     : { ...blank, moduleId: initialModuleId, lessonId: initialLessonId });
   const [targetClassIds, setTargetClassIds] = useState([]);
   const [errors, setErrors] = useState({});
