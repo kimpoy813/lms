@@ -419,7 +419,8 @@ Use **Question banks** to store reusable questions. Organize, search, edit and s
 4. Set points and answer keys. Preview each item. For supported short-answer questions, use accepted answers/keywords and the **Try an answer** helper to check likely marking behavior.
 5. Configure quiz parts and shuffling. Questions are taken part by part; shuffling randomizes within a part rather than changing the teacher's part order.
 6. Configure **Fairness** rules for a quiz/examination if appropriate, including strict rules and warning count. Practice quizzes can be configured differently. Read the strict-rule manual and school policy before using these controls in a high-stakes exam.
-7. Save a draft, schedule or publish. Check the student view before the first attempt.
+7. Optionally, under **Access and late work**, generate a password for students to enter. Copy it before saving: it cannot be viewed again later. You can generate a replacement or remove it in quiz settings.
+8. Save a draft, schedule or publish. Check the student view before the first attempt.
 
 ### Import questions
 
