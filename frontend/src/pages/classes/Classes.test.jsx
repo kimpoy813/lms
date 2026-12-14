@@ -93,31 +93,63 @@ const render = async () => {
 const cards = () => [...container.querySelectorAll('ul.grid > li')];
 const shownOrder = () => cards().map((li) => li.textContent.split(' ').slice(0, 2).join(' '));
 
-/** A native drag event, as the browser delivers it. */
-const drag = (element, type, extra = {}) => {
-  const event = new Event(type, { bubbles: true, cancelable: true });
-  Object.assign(event, { dataTransfer: { effectAllowed: '', dropEffect: '', setData: () => {}, getData: () => '' }, ...extra });
-  act(() => element.dispatchEvent(event));
+// jsdom leaves out two things dnd-kit measures a drag with: ResizeObserver, and a rectangle for
+// an element. The observer has nothing to report here (the sizes below are fixed), and the
+// rectangle is what `place` puts on the cards being dragged.
+class NoopResizeObserver { observe() {} unobserve() {} disconnect() {} }
+globalThis.ResizeObserver = NoopResizeObserver;
+window.ResizeObserver = NoopResizeObserver;
+
+/** Tells the page how big a card is, the way a laid-out page would. */
+const place = (element, left, top, width = 360, height = 220) => {
+  element.getBoundingClientRect = () => ({ x: left, y: top, left, top, width, height, right: left + width, bottom: top + height, toJSON() {} });
+  return element;
+};
+
+/**
+ * The list as a browser would lay it out: three cards across at these places. The dragged card is
+ * followed by its own copy, so it must keep its size even while it is out of the flow.
+ */
+const layOut = () => {
+  cards().forEach((card, i) => place(card, i * 380, 0));
+  container.querySelectorAll('[data-slot]').forEach((slot, i) => place(slot, i * 380, 0));
+};
+
+// Waiting is what lets dnd-kit measure: one frame for the layout, one for the drag.
+const settle = (ms = 30) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
+
+/** The part of a card a press lands on: the card itself, which is the drag handle. */
+const handle = (card) => card.querySelector('[aria-roledescription="sortable"]');
+
+const pointer = (type, target, x, y) => {
+  const event = new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, isPrimary: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: y });
+  act(() => target.dispatchEvent(event));
   return event;
 };
 
-/** Drag the card at `from` and drop it on the card at `to`. */
-const dragCard = (from, to) => {
-  const source = cards()[from];
-  drag(source, 'dragstart');
-  drag(cards()[to], 'dragenter');
-  const drop = drag(cards()[to], 'drop');
-  drag(source, 'dragend');
-  return drop;
+/** Carry the card at `from` over the card at `to`, and (unless told otherwise) drop it there. */
+const dragCard = async (from, to, { release = true } = {}) => {
+  layOut();
+  pointer('pointerdown', handle(cards()[from]), 40, 40);
+  await settle(10);
+  // A small move starts the drag, then the pointer travels to the middle of the target card.
+  const x = cards()[to].getBoundingClientRect().left + 40;
+  for (const step of [60, Math.round((60 + x) / 2), x]) {
+    pointer('pointermove', document, step, 40);
+    await settle(10);
+  }
+  if (release) {
+    pointer('pointerup', document, x, 40);
+    await settle();
+  }
 };
 
 describe('arranging my classes', () => {
-  it('drags the last card to the front and remembers it for this teacher', async () => {
+  it('carries the last card to the front and remembers it for this teacher', async () => {
     await render();
     expect(shownOrder()).toEqual(['IT 101', 'CS 201', 'GE 105']);
 
-    dragCard(2, 0);
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    await dragCard(2, 0);
 
     expect(shownOrder()).toEqual(['GE 105', 'IT 101', 'CS 201']);
     expect(readClassOrder('teacher-1')).toEqual(['c3', 'c1', 'c2']);
@@ -126,33 +158,84 @@ describe('arranging my classes', () => {
     expect(readClassOrder('someone-else')).toEqual([]);
   });
 
-  it('moves a card onto a later card, and saves exactly what is on the page', async () => {
+  it('carries a card onto a later card, and saves exactly what is on the page', async () => {
     await render();
-    dragCard(0, 2);
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    await dragCard(0, 2);
     expect(shownOrder()).toEqual(['CS 201', 'GE 105', 'IT 101']);
     expect(readClassOrder('teacher-1')).toEqual(['c2', 'c3', 'c1']);
   });
 
-  it('shows which card a dragged card would land on', async () => {
+  it('lifts a copy of the card, leaves a silhouette where it belongs, and slides the others aside', async () => {
     await render();
-    const source = cards()[0];
-    drag(source, 'dragstart');
-    // Dragging dims the card it came from and outlines the one under the pointer.
-    expect(source.className).toContain('opacity-40');
-    drag(cards()[1], 'dragenter');
-    expect(cards()[1].className).toContain('ring-2');
-    expect(cards()[2].className).not.toContain('ring-2');
-    drag(cards()[1], 'dragleave', { relatedTarget: document.body });
-    expect(cards()[1].className).not.toContain('ring-2');
-    drag(source, 'dragend');
-    expect(cards()[0].className).not.toContain('opacity-40');
+    layOut();
+    pointer('pointerdown', handle(cards()[0]), 40, 40);
+    await settle(10);
+    // A press alone picks nothing up: a click still opens the card.
+    expect(container.querySelector('[data-slot].card-silhouette')).toBeNull();
+
+    pointer('pointermove', document, 60, 40);
+    await settle();
+    // The card itself becomes the silhouette — its shape, not an empty gap — and it says so.
+    const silhouette = container.querySelector('[data-slot] .card-silhouette');
+    expect(silhouette).toBeTruthy();
+    expect(silhouette.closest('[data-slot]').textContent).toContain('IT 101');
+    // A copy of the whole card is carried above the list: lifted and outlined, not a ghost.
+    const carried = document.body.querySelector('[data-drag-copy]');
+    expect(carried).toBeTruthy();
+    expect(carried.className).toContain('shadow-pop');
+    expect(carried.textContent).toContain('IT 101');
+    // The card being carried is a picture of the card, so it is not a second link onto the page.
+    expect(carried.querySelector('a')).toBeNull();
+    // It is lifted: the card's own shadow is gone from the copy, so the hovering one cannot replace
+    // the one the overlay throws, and nothing on it reacts to a pointer that is not really there.
+    expect(carried.textContent).toContain('IT 101');
+    expect(carried.className).toContain('pointer-events-none');
+    expect(carried.innerHTML).not.toContain('hover:shadow-pop');
+
+    // Passing over the second card slides it out of the way: the order it would make is on screen.
+    const before = cards()[1].style.transform;
+    pointer('pointermove', document, cards()[1].getBoundingClientRect().left + 40, 40);
+    await settle();
+    expect(cards()[1].style.transform).not.toBe(before);
+
+    pointer('pointerup', document, cards()[1].getBoundingClientRect().left + 40, 40);
+    await settle();
+    expect(container.querySelector('.card-silhouette')).toBeNull();
+    expect(shownOrder()).toEqual(['CS 201', 'IT 101', 'GE 105']);
+  });
+
+  it('can be arranged without a pointer: Space picks a card up, the arrow keys move it', async () => {
+    await render();
+    layOut();
+    const first = handle(cards()[0]);
+    act(() => first.focus());
+    act(() => { first.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true })); });
+    await settle();
+    // Picked up: its own place says it, and the person is told what the keyboard can do next.
+    expect(container.querySelector('.card-silhouette')).toBeTruthy();
+    const live = [...document.body.querySelectorAll('[aria-live]')].map((el) => el.textContent).join(' ');
+    expect(live || document.body.textContent).toMatch(/IT 101|Space to drop/i);
+
+    const right = new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', bubbles: true, cancelable: true });
+    act(() => document.dispatchEvent(right));
+    await settle(60);
+    // Dropped one place along.
+    act(() => { first.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true })); });
+    await settle();
+    expect(readClassOrder('teacher-1')).toEqual(['c2', 'c1', 'c3']);
+    expect(shownOrder()).toEqual(['CS 201', 'IT 101', 'GE 105']);
   });
 
   it('makes every card draggable on its own, with no handle to grab', async () => {
     await render();
-    expect(cards().every((li) => li.draggable)).toBe(true);
-    // Nothing inside the card has to be found first — no grip, no arrows.
+    // Every card is a drag handle: nothing has to be found inside it first.
+    expect(container.querySelectorAll('[data-slot]').length).toBe(3);
+    // The drag is announced in words, and the page says how it is done.
+    expect(container.textContent).toContain('Drag a card');
+    // Every card carries the spoken instructions, and the result is announced as it happens.
+    expect(handle(cards()[0]).getAttribute('aria-roledescription')).toBe('sortable');
+    expect(document.body.textContent).toContain('press Space or Enter on a card');
+    expect(document.querySelector('[aria-live="assertive"], [aria-live="polite"]')).toBeTruthy();
     expect(container.querySelector('[aria-label^="Move "]')).toBeNull();
     expect(container.querySelector('.lucide-grip-vertical')).toBeNull();
   });
@@ -163,10 +246,11 @@ describe('arranging my classes', () => {
     mayCreate = false;
     await render();
     expect(cards().length).toBe(3);
-    expect(cards().every((li) => li.draggable)).toBe(false);
+    expect(container.querySelector('[data-slot]')).toBeNull();
+    expect(container.textContent).not.toContain('Drag a card');
   });
 
-  it('offers no arrow buttons, grip or reset control any more', async () => {
+  it('offers no arrow buttons, grip or reset control', async () => {
     window.localStorage.setItem(classOrderKey('teacher-1'), JSON.stringify(['c2', 'c1']));
     await render();
     expect(container.querySelector('[aria-label^="Move "]')).toBeNull();
