@@ -5,7 +5,7 @@ import { Fragment, useId, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { useAuth } from '../../auth/AuthContext.jsx';
 import { toast } from '../../components/toast.jsx';
-import { Alert, Avatar, Badge, Button, Card, cn, ConfirmDialog, EmptyState, Field, Input, Menu, MenuItem, Modal, ProgressBar, QueryState, StatCard, Table, Tabs, Td, Textarea, Th, Tr } from '../../components/ui.jsx';
+import { Alert, Avatar, Badge, Button, Card, cn, ConfirmDialog, EmptyState, Field, Input, Menu, MenuItem, Modal, ProgressBar, QueryState, Select, StatCard, Table, Tabs, Td, Textarea, Th, Tr } from '../../components/ui.jsx';
 import { api } from '../../lib/api.js';
 import { dateKeyOf, formatDate, formatDateTime, formatPercent, formatScore, formatSpan, formatTime, formatTimeExact, fromLocalInput, plural, titleCase, toLocalInput } from '../../lib/format.js';
 import { useAction } from '../../lib/query.js';
@@ -344,16 +344,16 @@ function LiveMonitoring({ students, onFollow }) {
               </div>
               <label className="inline-flex items-center gap-1.5 text-xs text-faint">
                 <span className="sr-only">Sort live students</span>
-                <select
+                <Select
                   value={sortBy}
                   onChange={(e) => setSortBy(e.target.value)}
                   aria-label="Sort live students"
-                  className="h-7 rounded-md border border-line-strong bg-surface px-2 pr-6 text-xs font-medium text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
+                  className="h-7 w-auto rounded-md border-line-strong px-2 text-xs font-medium"
                 >
                   {Object.entries(LIVE_SORT).map(([value, label]) => (
                     <option key={value} value={value}>Sort: {label}</option>
                   ))}
-                </select>
+                </Select>
               </label>
               {filter.trim() && (
                 <span className="ml-auto text-[11px] tabular-nums text-faint">{visibleRows.length} of {rows.length}</span>

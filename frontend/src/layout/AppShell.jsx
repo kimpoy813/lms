@@ -7,7 +7,7 @@ import {
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { useAuth } from '../auth/AuthContext.jsx';
-import { Avatar, Badge, Button, cn, EmptyState, IconButton, Menu, MenuItem, PageLoader, Spinner } from '../components/ui.jsx';
+import { Avatar, Badge, Button, cn, EmptyState, IconButton, Menu, MenuItem, PageLoader, Select, Spinner } from '../components/ui.jsx';
 import { toast } from '../components/toast.jsx';
 import { api } from '../lib/api.js';
 import { relativeTime } from '../lib/format.js';
@@ -273,7 +273,8 @@ function SchoolSwitcher() {
     <label className="mr-1 hidden items-center gap-1.5 sm:flex">
       <Building2 className="size-3.5 shrink-0 text-faint" aria-hidden="true" />
       <span className="sr-only">School you are working in</span>
-      <select
+      <Select
+        aria-label="School you are working in"
         value={school?.id ?? ''}
         disabled={busy}
         onChange={async (e) => {
@@ -284,11 +285,11 @@ function SchoolSwitcher() {
             setBusy(false);
           }
         }}
-        className="max-w-[13rem] truncate rounded-lg border border-line bg-surface px-2 py-1.5 text-[13px] font-medium text-ink"
+        className="h-9 w-auto max-w-[13rem] truncate px-2 text-[13px] font-medium"
         title={current?.name ?? school?.name}
       >
         {schools.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-      </select>
+      </Select>
     </label>
   );
 }

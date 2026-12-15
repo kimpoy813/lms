@@ -1,8 +1,8 @@
 // The component kit every page is built from. Keeping it in one file makes the visual language
 // (spacing, radii, colours, focus behaviour) easy to keep consistent.
 import clsx from 'clsx';
-import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Eye, EyeOff, Info, Loader2, Search, X, XCircle } from 'lucide-react';
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Eye, EyeOff, Info, Loader2, Search, X, XCircle } from 'lucide-react';
+import { Children, Fragment, createContext, isValidElement, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router';
 import { fileUrl } from '../lib/api.js';
@@ -120,12 +120,442 @@ export function PasswordInput({ className, disabled, ...props }) {
 export function Textarea({ className, rows = 4, ...props }) {
   return <textarea rows={rows} {...props} className={control(cn('py-2.5 leading-relaxed', className))} {...useFieldProps(props)} />;
 }
-const CHEVRON = "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237c84a0' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")";
-export function Select({ className, children, ...props }) {
+function textFromOption(node) {
+  if (Array.isArray(node)) return node.map(textFromOption).join('');
+  if (node == null || typeof node === 'boolean') return '';
+  if (typeof node === 'string' || typeof node === 'number' || typeof node === 'bigint') return String(node);
+  return isValidElement(node) ? textFromOption(node.props.children) : '';
+}
+
+function normalizeOption(node, groupDisabled, index) {
+  const content = node.props.label ?? node.props.children;
+  const text = textFromOption(content).replace(/\s+/g, ' ').trim();
+  return {
+    key: node.key ?? `option-${index}`,
+    value: node.props.value == null ? text : String(node.props.value),
+    text,
+    content: content ?? text,
+    disabled: groupDisabled || Boolean(node.props.disabled),
+    selected: Boolean(node.props.selected),
+  };
+}
+
+/** Read native option/optgroup children so existing Select call sites can share one custom menu. */
+function selectGroups(children) {
+  const groups = [];
+  let looseOptions = [];
+  const flushLooseOptions = () => {
+    if (looseOptions.length) groups.push({ key: `options-${groups.length}`, label: '', options: looseOptions });
+    looseOptions = [];
+  };
+
+  const visit = (nodes, inheritedDisabled = false) => {
+    Children.toArray(nodes).forEach((node, index) => {
+      if (!isValidElement(node)) return;
+      if (node.type === Fragment) {
+        visit(node.props.children, inheritedDisabled);
+      } else if (node.type === 'option') {
+        looseOptions.push(normalizeOption(node, inheritedDisabled, looseOptions.length + index));
+      } else if (node.type === 'optgroup') {
+        flushLooseOptions();
+        const label = String(node.props.label ?? '').trim();
+        const groupDisabled = inheritedDisabled || Boolean(node.props.disabled);
+        const options = [];
+        const collectOptions = (groupChildren, disabled = groupDisabled) => {
+          Children.toArray(groupChildren).forEach((child, childIndex) => {
+            if (!isValidElement(child)) return;
+            if (child.type === Fragment) collectOptions(child.props.children, disabled);
+            else if (child.type === 'option') options.push(normalizeOption(child, disabled, options.length + childIndex));
+            else if (child.type === 'optgroup') collectOptions(child.props.children, disabled || Boolean(child.props.disabled));
+          });
+        };
+        collectOptions(node.props.children);
+        groups.push({ key: node.key ?? `group-${groups.length}`, label, options });
+      }
+    });
+  };
+
+  visit(children);
+  flushLooseOptions();
+  return groups;
+}
+
+/**
+ * A native-compatible, searchable select with the system's compact listbox styling. The hidden
+ * select keeps form submission and existing integrations intact; the visible control owns focus
+ * and keyboard interaction so the option surface is consistent across browsers and devices.
+ */
+export function Select({
+  className,
+  children,
+  value,
+  defaultValue,
+  onChange,
+  onKeyDown: onTriggerKeyDown,
+  onClick: onTriggerClick,
+  onFocus,
+  onBlur,
+  autoFocus,
+  name,
+  form,
+  required,
+  disabled = false,
+  id: providedId,
+  style,
+  searchable,
+  searchPlaceholder = 'Search options…',
+  placeholder = 'Choose an option…',
+  ...triggerProps
+}) {
+  const groups = selectGroups(children);
+  const allOptions = groups.flatMap((group) => group.options);
+  const selectedDefault = allOptions.find((option) => option.selected);
+  const initialValue = defaultValue != null ? String(defaultValue) : selectedDefault?.value ?? allOptions[0]?.value ?? '';
+  const [uncontrolledValue, setUncontrolledValue] = useState(initialValue);
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [position, setPosition] = useState(null);
+  const generatedId = useId();
+  const fieldProps = useFieldProps({ ...triggerProps, id: providedId });
+  const id = providedId ?? fieldProps.id ?? generatedId;
+  const listId = `${id}-listbox`;
+  const triggerRef = useRef(null);
+  const nativeRef = useRef(null);
+  const panelRef = useRef(null);
+  const searchRef = useRef(null);
+  const isControlled = value !== undefined;
+  const currentValue = isControlled
+    ? String(value ?? '')
+    : (allOptions.some((option) => option.value === uncontrolledValue) ? uncontrolledValue : allOptions[0]?.value ?? uncontrolledValue);
+  const selectedOption = allOptions.find((option) => option.value === currentValue);
+  const searchEnabled = searchable ?? allOptions.length > 8;
+  const needle = search.trim().toLocaleLowerCase();
+  const filteredGroups = groups
+    .map((group) => ({
+      ...group,
+      options: group.options.filter((option) => !needle || `${option.text} ${group.label}`.toLocaleLowerCase().includes(needle)),
+    }))
+    .filter((group) => group.options.length > 0);
+  const visibleOptions = filteredGroups.flatMap((group) => group.options);
+  const activeOption = visibleOptions[activeIndex];
+  const activeOptionId = activeOption ? `${id}-option-${activeIndex}` : undefined;
+  const ariaLabel = triggerProps['aria-label'];
+
+  const closeSelect = (refocus = false) => {
+    setOpen(false);
+    setSearch('');
+    if (refocus) triggerRef.current?.focus({ preventScroll: true });
+  };
+
+  const firstEnabledIndex = (options) => {
+    const index = options.findIndex((option) => !option.disabled);
+    return index < 0 ? 0 : index;
+  };
+
+  const openSelect = () => {
+    setSearch('');
+    const selectedIndex = allOptions.findIndex((option) => option.value === currentValue && !option.disabled);
+    setActiveIndex(selectedIndex < 0 ? firstEnabledIndex(allOptions) : selectedIndex);
+    setPosition(null);
+    setOpen(true);
+  };
+
+  const choose = (option) => {
+    if (!option || option.disabled) return;
+    if (option.value !== currentValue) {
+      const nativeSelect = nativeRef.current;
+      const setNativeValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+      if (setNativeValue) setNativeValue.call(nativeSelect, option.value);
+      else nativeSelect.value = option.value;
+      nativeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    closeSelect(true);
+  };
+
+  const moveActive = (step) => {
+    if (visibleOptions.length === 0) return;
+    for (let offset = 1; offset <= visibleOptions.length; offset += 1) {
+      const index = (activeIndex + step * offset + visibleOptions.length) % visibleOptions.length;
+      if (!visibleOptions[index].disabled) {
+        setActiveIndex(index);
+        return;
+      }
+    }
+  };
+
+  const focusSelectNeighbor = (backwards) => {
+    const dialog = triggerRef.current?.closest('[role="dialog"]');
+    const scope = dialog ?? document;
+    const focusable = [...scope.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+      .filter((element) => element !== triggerRef.current && !panelRef.current?.contains(element) && element.offsetParent !== null);
+    const within = [
+      ...focusable.filter((element) => element.compareDocumentPosition(triggerRef.current) & Node.DOCUMENT_POSITION_FOLLOWING),
+      triggerRef.current,
+      ...focusable.filter((element) => element.compareDocumentPosition(triggerRef.current) & Node.DOCUMENT_POSITION_PRECEDING),
+    ];
+    const index = within.indexOf(triggerRef.current);
+    const target = within[index + (backwards ? -1 : 1)];
+    closeSelect();
+    (target ?? triggerRef.current)?.focus({ preventScroll: true });
+  };
+
+  const handleListKeyDown = (event) => {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      moveActive(1);
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      moveActive(-1);
+    } else if (event.key === 'Home' && visibleOptions.length > 0) {
+      event.preventDefault();
+      setActiveIndex(firstEnabledIndex(visibleOptions));
+    } else if (event.key === 'End' && visibleOptions.length > 0) {
+      event.preventDefault();
+      const index = visibleOptions.findLastIndex((option) => !option.disabled);
+      if (index >= 0) setActiveIndex(index);
+    } else if (event.key === 'Enter' && activeOption) {
+      event.preventDefault();
+      choose(activeOption);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeSelect(true);
+    } else if (event.key === 'Tab') {
+      event.preventDefault();
+      event.stopPropagation();
+      focusSelectNeighbor(event.shiftKey);
+    }
+  };
+
+  const handleTriggerKeyDown = (event) => {
+    onTriggerKeyDown?.(event);
+    if (event.defaultPrevented) return;
+    if (!open && ['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(event.key)) {
+      event.preventDefault();
+      openSelect();
+    } else if (open && event.key === 'Tab') {
+      closeSelect();
+    } else if (open && !searchEnabled && ['ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter', ' ', 'Escape'].includes(event.key)) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeSelect(true);
+      } else if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        choose(activeOption);
+      } else {
+        handleListKeyDown(event);
+      }
+    }
+  };
+
+  useLayoutEffect(() => {
+    if (!open) return undefined;
+    const place = () => {
+      const anchor = triggerRef.current?.getBoundingClientRect();
+      const panel = panelRef.current;
+      if (!anchor || !panel) return;
+
+      const edge = 8;
+      const gap = 6;
+      const maxPanelHeight = 352;
+      const width = Math.min(Math.max(anchor.width, 280), Math.max(180, window.innerWidth - edge * 2));
+      const measuredHeight = panel.getBoundingClientRect().height || panel.offsetHeight || maxPanelHeight;
+      const height = Math.min(measuredHeight, maxPanelHeight);
+      const below = Math.max(0, window.innerHeight - anchor.bottom - edge);
+      const above = Math.max(0, anchor.top - edge);
+      const openAbove = below < Math.min(height, 260) && above > below;
+      const available = openAbove ? above : below;
+      const maxHeight = Math.max(150, Math.min(maxPanelHeight, available - gap));
+      const placedHeight = Math.min(height, maxHeight);
+      const left = Math.max(edge, Math.min(anchor.left, window.innerWidth - width - edge));
+      const top = openAbove
+        ? Math.max(edge, anchor.top - gap - placedHeight)
+        : Math.min(anchor.bottom + gap, window.innerHeight - edge - placedHeight);
+      setPosition({ left, top, width, maxHeight });
+    };
+
+    place();
+    window.addEventListener('scroll', place, true);
+    window.addEventListener('resize', place);
+    return () => {
+      window.removeEventListener('scroll', place, true);
+      window.removeEventListener('resize', place);
+    };
+  }, [open, search, allOptions.length]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    if (searchEnabled) searchRef.current?.focus({ preventScroll: true });
+    const onPointerDown = (event) => {
+      if (!triggerRef.current?.contains(event.target) && !panelRef.current?.contains(event.target)) closeSelect();
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [open, searchEnabled]);
+
+  useEffect(() => {
+    if (!open || !activeOptionId) return;
+    document.getElementById(activeOptionId)?.scrollIntoView?.({ block: 'nearest' });
+  }, [open, activeOptionId]);
+
+  const handleNativeChange = (event) => {
+    if (!isControlled) setUncontrolledValue(event.target.value);
+    onChange?.(event);
+  };
+
+  const classes = control(cn('flex items-center justify-between gap-3 text-left', className), 'h-10');
+
   return (
-    <select {...props} className={control(cn('appearance-none bg-[length:1rem] bg-[right_0.7rem_center] bg-no-repeat pr-9', className), 'h-10')} style={{ backgroundImage: CHEVRON }} {...useFieldProps(props)}>
-      {children}
-    </select>
+    <>
+      <select
+        ref={nativeRef}
+        id={`${id}-native`}
+        className="hidden"
+        hidden
+        aria-hidden="true"
+        aria-label={ariaLabel}
+        tabIndex={-1}
+        name={name}
+        form={form}
+        value={currentValue}
+        disabled={disabled}
+        onChange={handleNativeChange}
+      >
+        {children}
+      </select>
+      <button
+        {...triggerProps}
+        ref={triggerRef}
+        id={id}
+        type="button"
+        role="combobox"
+        value={currentValue}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={listId}
+        aria-activedescendant={open && !searchEnabled ? activeOptionId : undefined}
+        aria-required={required || undefined}
+        aria-invalid={fieldProps['aria-invalid']}
+        aria-describedby={fieldProps['aria-describedby']}
+        aria-label={ariaLabel}
+        disabled={disabled}
+        autoFocus={autoFocus}
+        onClick={(event) => {
+          onTriggerClick?.(event);
+          if (!event.defaultPrevented) (open ? closeSelect() : openSelect());
+        }}
+        onKeyDown={handleTriggerKeyDown}
+        onFocus={onFocus}
+        onBlur={onBlur}
+        style={style}
+        className={cn(classes, open && 'border-brand ring-2 ring-brand/20')}
+      >
+        <span className={cn('min-w-0 flex-1 truncate', selectedOption && currentValue !== '' ? 'text-ink' : 'text-soft')}>
+          {selectedOption ? selectedOption.content : placeholder}
+        </span>
+        <ChevronDown className={cn('size-4 shrink-0 text-faint transition-transform', open && 'rotate-180')} aria-hidden="true" />
+      </button>
+
+      {open && createPortal(
+        <div
+          ref={panelRef}
+          style={{
+            left: position?.left ?? 0,
+            top: position?.top ?? 0,
+            width: position?.width ?? 'min(28rem, calc(100vw - 1rem))',
+            maxHeight: position?.maxHeight ?? 'min(22rem, calc(100dvh - 1rem))',
+            visibility: position ? 'visible' : 'hidden',
+          }}
+          className="animate-pop fixed z-[70] flex max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-pop"
+        >
+          {searchEnabled && (
+            <div className="border-b border-line p-2">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-faint" aria-hidden="true" />
+                <input
+                  ref={searchRef}
+                  type="search"
+                  role="searchbox"
+                  value={search}
+                  onChange={(event) => {
+                    const nextSearch = event.target.value;
+                    const nextNeedle = nextSearch.trim().toLocaleLowerCase();
+                    const nextOptions = groups.flatMap((group) => group.options.filter((option) => !nextNeedle || `${option.text} ${group.label}`.toLocaleLowerCase().includes(nextNeedle)));
+                    setSearch(nextSearch);
+                    setActiveIndex(firstEnabledIndex(nextOptions));
+                  }}
+                  onKeyDown={handleListKeyDown}
+                  aria-label={searchPlaceholder}
+                  aria-controls={listId}
+                  aria-activedescendant={activeOptionId}
+                  placeholder={searchPlaceholder}
+                  autoComplete="off"
+                  className="h-9 w-full rounded-lg border border-transparent bg-raised pl-8 pr-2.5 text-sm text-ink placeholder:text-faint focus:border-brand focus:bg-surface focus:outline-none focus:ring-2 focus:ring-brand/20"
+                />
+              </div>
+            </div>
+          )}
+
+          {filteredGroups.length === 0 && (
+            <p role="status" className="px-3 py-4 text-center text-sm text-faint">
+              {needle ? 'No options match your search.' : 'No options available.'}
+            </p>
+          )}
+
+          <div id={listId} role="listbox" aria-labelledby={id} className="min-h-0 overflow-y-auto p-1.5">
+            {filteredGroups.map((group, groupIndex) => {
+              const groupId = `${id}-group-${groupIndex}`;
+              return (
+                <div
+                  key={group.key}
+                  role="group"
+                  aria-labelledby={group.label ? groupId : undefined}
+                  aria-label={group.label || 'Options'}
+                  className={cn('mb-1 last:mb-0', groupIndex === 0 ? 'pt-0' : 'border-t border-line pt-1.5')}
+                >
+                  {group.label && (
+                    <p id={groupId} className="sticky top-0 z-[1] bg-surface px-2.5 py-1.5 text-[13px] font-semibold text-ink">
+                      {group.label}
+                    </p>
+                  )}
+                  {group.options.map((option, optionIndex) => {
+                    const index = visibleOptions.indexOf(option);
+                    const selected = currentValue === option.value;
+                    const active = activeIndex === index;
+                    return (
+                      <div
+                        key={`${group.key}-${option.key}-${optionIndex}`}
+                        id={`${id}-option-${index}`}
+                        role="option"
+                        aria-selected={selected}
+                        aria-disabled={option.disabled || undefined}
+                        data-value={option.value}
+                        data-active={active || undefined}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onMouseMove={() => { if (!option.disabled) setActiveIndex(index); }}
+                        onClick={() => choose(option)}
+                        title={option.text || undefined}
+                        className={cn(
+                          'flex min-h-10 cursor-pointer items-center gap-3 rounded-lg px-2.5 py-2 text-sm transition-colors',
+                          option.disabled ? 'cursor-not-allowed text-faint' : active || selected ? 'bg-brand-soft' : 'text-ink hover:bg-raised',
+                        )}
+                      >
+                        <span className={cn('min-w-0 flex-1 truncate', selected ? 'font-semibold' : 'font-medium', selected && currentValue === '' && 'text-soft')}>
+                          {option.content}
+                        </span>
+                        {selected && <Check className="size-4 shrink-0 text-brand" aria-hidden="true" />}
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
+        </div>,
+        document.body,
+      )}
+    </>
   );
 }
 
