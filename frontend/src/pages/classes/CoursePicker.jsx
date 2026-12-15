@@ -232,7 +232,7 @@ export default function CoursePicker({ id, value, groups, onChange, allowNew = f
               const groupId = `${id}-group-${groupIndex}`;
               return (
                 <div key={group.id || 'none'} role="group" aria-labelledby={groupId} className="mb-1 last:mb-0">
-                  <p id={groupId} className="sticky top-0 z-[1] bg-surface px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-faint">
+                  <p id={groupId} className="sticky top-0 z-[1] bg-surface px-2.5 pb-1 pt-2.5 text-xs font-medium text-soft">
                     {group.name}
                   </p>
                   {group.courses.map((course) => {
@@ -250,13 +250,17 @@ export default function CoursePicker({ id, value, groups, onChange, allowNew = f
                         onMouseMove={() => setActiveIndex(index)}
                         onClick={() => choose({ id: course.id })}
                         className={cn(
-                          'flex h-9 cursor-pointer items-center gap-2 rounded-md px-2.5 text-sm transition-colors',
-                          active ? 'bg-brand-soft' : 'hover:bg-raised',
+                          'flex min-h-12 cursor-pointer items-center gap-3 rounded-lg px-2.5 py-2 transition-colors',
+                          active || selected ? 'bg-brand-soft' : 'hover:bg-raised',
                         )}
                       >
-                        <span className="w-20 shrink-0 truncate font-mono text-xs font-medium text-brand">{course.code}</span>
-                        <span className="min-w-0 flex-1 truncate text-ink">{course.title}</span>
-                        {course.units != null && <span className="shrink-0 text-[11px] text-faint">{course.units} units</span>}
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-medium text-ink">{course.title}</span>
+                          <span className="mt-0.5 block truncate text-[11px] text-faint">
+                            <span className="font-mono text-soft">{course.code}</span>
+                            {course.units != null && <><span aria-hidden="true"> · </span>{course.units} units</>}
+                          </span>
+                        </span>
                         {selected && <Check className="size-4 shrink-0 text-brand" aria-hidden="true" />}
                       </div>
                     );
