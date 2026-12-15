@@ -76,8 +76,9 @@ const control = (className, height) =>
 const FieldContext = createContext(null);
 
 /** Label + control + hint/error, wired together for assistive technology. */
-export function Field({ label, hint, error, required, children, className, optional }) {
-  const id = useId();
+export function Field({ label, hint, error, required, children, className, optional, controlId }) {
+  const generatedId = useId();
+  const id = controlId ?? generatedId;
   return (
     <FieldContext.Provider value={{ id, error: Boolean(error), describedBy: error ? `${id}-error` : hint ? `${id}-hint` : undefined }}>
       <div className={className}>
