@@ -17,25 +17,26 @@ import { useAction } from '../../../lib/query.js';
 import { getSocket, useSocketEvent } from '../../../lib/socket.js';
 import { useClass } from '../useClass.js';
 
-// Short labels: at a glance a teacher reads "Writing · away", not a sentence.
+// Short labels: at a glance a teacher reads "Writing · away", not a sentence. This screen is
+// about what is happening now — grading and scores live on the Results page.
 const STATUS = {
   NOT_STARTED: { label: 'Not started', tone: 'neutral' },
   IN_PROGRESS: { label: 'Writing', tone: 'warn' },
-  SUBMITTED: { label: 'Handed in', tone: 'ok' },
-  AUTO_SUBMITTED: { label: 'Auto-submitted', tone: 'warn' },
-  NEEDS_GRADING: { label: 'Needs grading', tone: 'info' },
-  GRADED: { label: 'Done', tone: 'ok' },
+  SUBMITTED: { label: 'Finished', tone: 'ok' },
+  AUTO_SUBMITTED: { label: 'Finished · auto', tone: 'ok' },
+  NEEDS_GRADING: { label: 'Finished', tone: 'ok' },
+  GRADED: { label: 'Finished', tone: 'ok' },
   TERMINATED: { label: 'Ended (violation)', tone: 'bad' },
   EXCUSED: { label: 'Excused', tone: 'info' },
 };
 
 const FILTERS = [
-  { value: 'all', label: 'Everyone' },
+  { value: 'active', label: 'Still in the exam' },
   { value: 'writing', label: 'Writing' },
   { value: 'waiting', label: 'Not started' },
-  { value: 'done', label: 'Handed in' },
-  { value: 'grading', label: 'Needs grading' },
+  { value: 'done', label: 'Finished' },
   { value: 'flagged', label: 'Ended / violations' },
+  { value: 'all', label: 'Everyone' },
 ];
 
 const SORTS = [
@@ -87,8 +88,6 @@ function subLine(row) {
   if (a.terminated) return `${a.answered} of ${a.total} answered · ${a.terminated.text}`;
   const parts = [];
   if (a.submittedAt) parts.push(a.status === 'AUTO_SUBMITTED' ? `handed in automatically ${formatTime(a.submittedAt)}` : `handed in ${formatTime(a.submittedAt)}`);
-  if (row.status === 'NEEDS_GRADING' || a.needsManualGrading) parts.push('answers waiting for your grade');
-  else if (a.totalScore != null) parts.push('marked');
   return parts.join(' · ') || 'finished';
 }
 
@@ -105,7 +104,7 @@ export default function LiveMonitor() {
   const { quizId } = useParams();
   const { runtime } = useAuth();
   const client = useQueryClient();
-  const [filter, setFilter] = useState('all');
+  const [filter, setFilter] = useState('active');
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState('attention');
   const [openRow, setOpenRow] = useState(null);
@@ -143,10 +142,12 @@ export default function LiveMonitor() {
     const term = search.trim().toLowerCase();
     const matches = (r) => {
       if (term && !`${r.student.name} ${r.student.studentNumber ?? ''}`.toLowerCase().includes(term)) return false;
+      // "Still in the exam" is the point of this screen: everyone the teacher must watch or
+      // wait for. Finished students are one filter away (their record is on the Results page).
+      if (filter === 'active') return r.status === 'IN_PROGRESS' || r.status === 'NOT_STARTED' || r.status === 'TERMINATED' || (r.attempt?.violationCount ?? 0) > 0;
       if (filter === 'writing') return r.status === 'IN_PROGRESS';
       if (filter === 'waiting') return r.status === 'NOT_STARTED';
       if (filter === 'done') return r.attempt && ['SUBMITTED', 'AUTO_SUBMITTED', 'GRADED'].includes(r.attempt.status);
-      if (filter === 'grading') return r.status === 'NEEDS_GRADING';
       if (filter === 'flagged') return r.status === 'TERMINATED' || (r.attempt?.violationCount ?? 0) > 0;
       return true;
     };
@@ -171,6 +172,7 @@ export default function LiveMonitor() {
   }, [data, filter, search, sort]);
 
   const feed = useMemo(() => (data?.feed ?? []).filter((f) => new Date(f.at).getTime() > feedClearedAt), [data, feedClearedAt]);
+  const resultsTo = `${base}/quizzes/${quizId}/results`;
 
   if (!canManage) return <Alert tone="info">Only the class teacher can watch a quiz live.</Alert>;
 
@@ -202,7 +204,7 @@ export default function LiveMonitor() {
               <StatCard icon={Hourglass} label="Writing now" value={d.summary.inProgress} tone={d.summary.inProgress > 0 ? 'warn' : 'brand'} hint={`${d.summary.online} on the page right now`} />
               <StatCard icon={Activity} label="Average progress" value={d.summary.inProgress > 0 ? `${Math.round(d.summary.averageProgress * 100)}%` : '—'} hint="of those still writing" />
               <StatCard icon={FileQuestion} label="Not started" value={d.summary.notStarted} hint="have not opened it" />
-              <StatCard icon={CheckCircle2} label="Handed in" value={d.summary.submitted} tone="ok" hint={`${d.summary.needsGrading} waiting for grading`} />
+              <StatCard icon={CheckCircle2} label="Handed in" value={d.summary.submitted} tone="ok" hint={`of ${d.summary.enrolled} enrolled`} />
               <StatCard icon={ShieldAlert} label="Ended for violations" value={d.summary.terminated} tone={d.summary.terminated > 0 ? 'bad' : 'brand'} hint={plural(d.summary.violations, 'violation')} />
             </div>
 
@@ -229,8 +231,10 @@ export default function LiveMonitor() {
                   <span />
                 </div>
                 {students.length === 0 ? (
-                  <EmptyState compact icon={Users} title={d.students.length === 0 ? 'Nobody has opened this quiz yet' : 'No student matches'}
-                    description={d.students.length === 0 ? 'Share this quiz with your class — students appear here the moment they open it.' : 'Try a different name, or another filter.'} />
+                  <EmptyState compact icon={Users}
+                    title={d.students.length === 0 ? 'Nobody has opened this quiz yet' : filter === 'active' ? 'Everyone is finished' : 'No student matches'}
+                    description={d.students.length === 0 ? 'Share this quiz with your class — students appear here the moment they open it.' : filter === 'active' ? 'Nothing needs watching. The record of what they produced — scores, grades, question analysis — is on the Results page.' : 'Try a different name, or another filter.'}
+                    action={d.students.length > 0 && filter === 'active' ? <Button variant="secondary" to={resultsTo}>Open Results</Button> : undefined} />
                 ) : (
                   <ul className="divide-y divide-line">
                     {students.map((row) => {
@@ -276,7 +280,7 @@ export default function LiveMonitor() {
                           </button>
                           {open && (
                             <div className="animate-in border-t border-line bg-raised/40 px-4 py-3">
-                              <RowDetails row={row} feed={d.feed} onAction={(kind) => setDialog({ kind, row })} resultsTo={`${base}/quizzes/${quizId}/results`} />
+                              <RowDetails row={row} feed={d.feed} onAction={(kind) => setDialog({ kind, row })} resultsTo={resultsTo} />
                             </div>
                           )}
                         </li>
@@ -382,7 +386,6 @@ function RowDetails({ row, feed, onAction, resultsTo }) {
           {a.deadlineAt ? ` · must finish by ${formatTime(a.deadlineAt)}` : ''}
           {a.reopened ? ' · reopened by the teacher' : ''}
           {a.terminated ? ` · ended: ${a.terminated.text}` : ''}
-          {a.late ? ` · late (${a.late.mark.toLowerCase()})` : ''}
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">

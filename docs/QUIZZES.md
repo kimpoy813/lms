@@ -398,6 +398,11 @@ stay open on a projector. Only the class teacher and administrators may watch. T
 comes from `GET /api/quizzes/:id/live` and the roster model is
 `backend/src/modules/quizzes/live.js`.
 
+The monitor and the results page have different jobs. The **monitor is the proctoring screen**:
+what is happening right now — it opens on those still in the exam (writing, not started, ended)
+and never speaks of scores. **Results is the record**: scores, grading, question analysis and
+releasing them; while students are writing it points to the monitor instead of repeating it.
+
 ## When students see their score
 
 Marking and showing are two different settings. The system marks at once; the quiz's *Scores

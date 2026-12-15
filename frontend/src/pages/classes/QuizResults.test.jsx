@@ -146,145 +146,59 @@ describe('excusing a student', () => {
   });
 });
 
-describe('quiz live monitoring', () => {
-  function makeLiveStudent(index, overrides = {}) {
-    const id = `student-${index}`;
-    const names = [
-      ['Ana', 'Santos'],
-      ['Ben', 'Cruz'],
-      ['Cara', 'Reyes'],
-      ['Dan', 'Lopez'],
-      ['Eli', 'Garcia'],
-      ['Faye', 'Mendoza'],
-    ];
-    const [firstName, lastName] = names[(index - 1) % names.length];
+describe('the live banner (the monitor is its own page)', () => {
+  function makeFinishedStudent(index, over = {}) {
     return {
-      student: { id, name: `${firstName} ${lastName}`, firstName, lastName, studentNumber: `S-${index}`, enrollmentStatus: 'ENROLLED' },
-      status: 'IN_PROGRESS',
+      student: { id: `student-${index}`, name: `Bea Cruz`, firstName: 'Bea', lastName: 'Cruz', studentNumber: `S-${index}`, enrollmentStatus: 'ENROLLED' },
+      status: 'GRADED',
       attempts: [{
-        id: `attempt-${index}`,
-        attemptNumber: 1,
-        status: 'IN_PROGRESS',
-        startedAt: '2026-11-24T08:00:00.000Z',
-        submittedAt: null,
-        needsManualGrading: false,
-        totalScore: null,
-        maxScore: 4,
-        terminated: null,
-        reopened: null,
-        violationCount: 0,
-        progress: { answered: 1, total: 4 },
-        lastSavedAt: '2026-11-24T08:05:00.000Z',
-        deadlineAt: '2026-11-24T08:30:00.000Z',
-        ...overrides,
+        id: `attempt-${index}`, attemptNumber: 1, status: 'GRADED', startedAt: '2026-11-24T08:00:00.000Z', submittedAt: '2026-11-24T08:25:00.000Z',
+        needsManualGrading: false, totalScore: 3, maxScore: 3, terminated: null, reopened: null, violationCount: 0, ...over,
       }],
-      countedAttemptId: null,
-      score: null,
-      percent: null,
-      passed: null,
-      lastSubmittedAt: null,
+      countedAttemptId: `attempt-${index}`,
+      score: 3,
+      percent: 100,
+      passed: true,
+      lastSubmittedAt: '2026-11-24T08:25:00.000Z',
     };
   }
 
-  it('shows current question progress and lets the teacher follow an active attempt', async () => {
+  it('points to the Live monitor instead of showing the same thing again', async () => {
     const { container, cleanup } = renderResults();
     await flush();
 
-    expect(container.textContent).toContain('Live monitoring');
-    expect(container.textContent).toContain('1 student taking it now');
-    expect(container.textContent).toContain('1 of 3 questions answered');
-    expect(container.textContent).toContain('Last saved');
-    expect(container.textContent).toContain('33%');
-    expect(container.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('33');
-    expect([...container.querySelectorAll('ul button')].filter((button) => button.textContent.includes('Follow'))).toHaveLength(1);
-    // Filter/sort controls stay hidden for small live groups to keep the panel compact.
-    expect(container.querySelector('input[aria-label="Filter live students"]')).toBeNull();
-
-    cleanup();
-  });
-
-  it('supports collapsing the live monitoring panel', async () => {
-    const { container, cleanup } = renderResults();
-    await flush();
-
-    const toggle = [...container.querySelectorAll('button')].find((button) => button.textContent.includes('Hide'));
-    expect(toggle).toBeTruthy();
-    await act(async () => { toggle.click(); });
-    await flush();
-    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    // The banner names what is happening and where to watch it…
+    expect(container.textContent).toContain('taking this');
+    expect(container.textContent).toContain('Watch progress, presence and clocks on the Live monitor');
+    // …and the page itself does not repeat the monitor's roster (no progress rows or save times).
     expect(container.textContent).not.toContain('1 of 3 questions answered');
-
-    await act(async () => { toggle.click(); });
-    await flush();
-    expect(toggle.getAttribute('aria-expanded')).toBe('true');
-    expect(container.textContent).toContain('1 of 3 questions answered');
+    expect(container.textContent).not.toContain('Last saved');
+    expect(container.querySelector('input[aria-label="Filter live students"]')).toBeNull();
+    // The way there: the banner button, the header button and the "Taking now" card.
+    expect([...container.querySelectorAll('a[href$="/live"]')].length).toBeGreaterThanOrEqual(2);
 
     cleanup();
   });
 
-  it('shows warnings, reopened state, average progress, and filter/sort controls for larger live classes', async () => {
+  it('keeps the record: scores, statuses and the decisions', async () => {
     const before = { students: mockResults.students, stats: mockResults.stats };
     mockResults.students = [
-      makeLiveStudent(1, { progress: { answered: 4, total: 4 }, lastSavedAt: '2026-11-24T08:10:00.000Z' }),
-      makeLiveStudent(2, { progress: { answered: 0, total: 4 }, lastSavedAt: null }),
-      makeLiveStudent(3, { progress: { answered: 2, total: 4 }, violationCount: 2, lastSavedAt: '2026-11-24T08:06:00.000Z' }),
-      makeLiveStudent(4, { progress: { answered: 3, total: 4 }, reopened: { at: '2026-11-24T08:02:00.000Z', waiting: true } }),
-      makeLiveStudent(5, { progress: { answered: 1, total: 4 }, lastSavedAt: '2026-11-24T08:03:00.000Z' }),
-      makeLiveStudent(6, { progress: { answered: 2, total: 4 }, lastSavedAt: '2026-11-24T08:04:00.000Z' }),
+      makeFinishedStudent(2),
+      { ...makeFinishedStudent(3), status: 'TERMINATED', score: null, percent: null, passed: null,
+        attempts: [{ id: 'attempt-3', attemptNumber: 1, status: 'SUBMITTED', startedAt: '2026-11-24T08:00:00.000Z', submittedAt: '2026-11-24T08:10:00.000Z', needsManualGrading: false, totalScore: null, maxScore: 3, terminated: { at: '2026-11-24T08:10:00.000Z', kind: 'LEFT_PAGE', text: 'left the quiz page' }, reopened: null, violationCount: 1 }] },
     ];
-    mockResults.stats = { ...mockResults.stats, inProgress: 6 };
+    mockResults.stats = { ...mockResults.stats, inProgress: 0, submitted: 2, violations: 1, average: 100, highest: 100, lowest: 100 };
 
     const { container, cleanup } = renderResults();
     await flush();
 
-    // Summary badges: 6 active, average 50% (100+0+50+75+25+50)/6 = 50, 1 flagged.
-    expect(container.textContent).toContain('6 students taking it now');
-    expect(container.textContent).toContain('Avg 50%');
-    expect(container.textContent).toContain('1 flagged');
-    expect(container.textContent).toContain('2 warnings');
-    expect(container.textContent).toContain('Waiting');
-
-    const sort = container.querySelector('select[aria-label="Sort live students"]');
-    const liveItems = () => [...container.querySelectorAll('ul li')].map((li) => li.textContent);
-    expect(sort).toBeTruthy();
-
-    // Sort by most warnings brings Reyes, Cara first.
-    await act(async () => {
-      sort.value = 'warnings';
-      sort.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-    await flush();
-    expect(liveItems()[0]).toContain('Reyes, Cara');
-
-    // Sort by oldest save brings the student with no saved answers first.
-    await act(async () => {
-      sort.value = 'saved';
-      sort.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-    await flush();
-    expect(liveItems()[0]).toContain('Cruz, Ben');
-    expect(liveItems()[0]).toContain('No answers saved');
-
-    // Filter down to a single student and clear empty results.
-    const filter = container.querySelector('input[aria-label="Filter live students"]');
-    const setFilter = async (val) => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-      await act(async () => {
-        setter.call(filter, val);
-        filter.dispatchEvent(new Event('input', { bubbles: true }));
-      });
-      await flush();
-    };
-    await setFilter('S-3');
-    expect(liveItems()).toHaveLength(1);
-    expect(liveItems()[0]).toContain('Reyes, Cara');
-
-    await setFilter('nobody-here');
-    expect(container.textContent).toContain('No active students match');
-    const clear = [...container.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Clear filter');
-    await act(async () => { clear.click(); });
-    await flush();
-    expect(liveItems()).toHaveLength(6);
+    // No live banner when nobody is writing.
+    expect(container.textContent).not.toContain('Watch progress, presence and clocks');
+    expect(container.textContent).toContain('No active attempts');
+    // The record: the score of the graded student and the violation waiting for a decision.
+    expect(container.textContent).toContain('3');
+    expect(container.textContent).toContain('ended for a rule violation');
+    expect([...container.querySelectorAll('button')].some((b) => b.textContent === 'Decide')).toBe(true);
 
     cleanup();
     Object.assign(mockResults, before);
