@@ -136,8 +136,14 @@ describe('the live monitor', () => {
     expect(container.textContent).toContain('Examination');
     expect(container.textContent).toContain('45 min');
     expect(container.textContent).toContain('Strict rules');
-    // Everyone is on the roster, with the problems' language.
-    for (const name of ['Ana Cruz', 'Ben Diaz', 'Carl Esguerra', 'Dan Flores', 'Eva Garcia']) expect(container.textContent).toContain(name);
+    // The default view is "Still in the exam": the finished student is not on the roster
+    // (he may still appear in the activity feed, where his submission is news).
+    const roster = () => [...container.querySelectorAll('button[aria-expanded]')].map((b) => b.textContent);
+    for (const name of ['Ana Cruz', 'Ben Diaz', 'Carl Esguerra', 'Eva Garcia']) expect(roster().some((t) => t.includes(name))).toBe(true);
+    expect(roster().some((t) => t.includes('Dan Flores'))).toBe(false);
+    await click([...container.querySelectorAll('button')].find((b) => b.textContent === 'Everyone'));
+    expect(roster().some((t) => t.includes('Dan Flores'))).toBe(true);
+    // The problems' language, at a glance.
     expect(container.textContent).toContain('Writing · away');
     expect(container.textContent).toContain('on the page now');
     expect(container.textContent).toContain('Ended (violation)');
@@ -204,7 +210,9 @@ describe('the live monitor', () => {
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
     expect(apiPost).toHaveBeenCalledWith('/attempts/a3/count-answers', {});
 
-    // And a finished attempt can be removed with a reason.
+    // And a finished attempt can be removed with a reason (finished students live under
+    // "Everyone" — the default view is for those still in the exam).
+    await click([...container.querySelectorAll('button')].find((b) => b.textContent === 'Everyone'));
     await click(rowFor('Dan Flores'));
     await settle('handed in');
     await click([...container.querySelectorAll('button')].find((b) => b.textContent === 'Remove attempt'));

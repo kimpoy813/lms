@@ -1,13 +1,13 @@
 // Quiz results for the teacher: who took it, what needs grading, how each question performed.
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Activity, AlertTriangle, BarChart3, CheckCircle2, ChevronDown, ChevronLeft, ChevronUp, Clock, Download, Eye, EyeOff, FileQuestion, History, MonitorOff, Radio, RotateCcw, Search, ShieldAlert, Trash2, Users } from 'lucide-react';
-import { Fragment, useId, useMemo, useState } from 'react';
+import { Activity, AlertTriangle, BarChart3, CheckCircle2, ChevronLeft, Download, Eye, EyeOff, FileQuestion, History, MonitorOff, Radio, RotateCcw, ShieldAlert, Trash2, Users } from 'lucide-react';
+import { Fragment, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { useAuth } from '../../auth/AuthContext.jsx';
 import { toast } from '../../components/toast.jsx';
 import { Alert, Avatar, Badge, Button, Card, cn, ConfirmDialog, EmptyState, Field, Input, Menu, MenuItem, Modal, ProgressBar, QueryState, StatCard, Table, Tabs, Td, Textarea, Th, Tr } from '../../components/ui.jsx';
 import { api } from '../../lib/api.js';
-import { dateKeyOf, formatDate, formatDateTime, formatPercent, formatScore, formatSpan, formatTime, formatTimeExact, fromLocalInput, plural, titleCase, toLocalInput } from '../../lib/format.js';
+import { formatDateTime, formatPercent, formatScore, formatSpan, formatTime, formatTimeExact, fromLocalInput, plural, titleCase, toLocalInput } from '../../lib/format.js';
 import { useAction } from '../../lib/query.js';
 import { AnswerReview, PartHeading, QuestionText, typeLabel } from './quiz/QuestionParts.jsx';
 import { rulesSummary, violationText } from './quiz/Rules.jsx';
@@ -125,13 +125,25 @@ export default function QuizResults() {
 
             <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
               <StatCard label="Submitted" value={`${stats.submitted}/${students.length}`} icon={Users} />
-              <StatCard label="Taking now" value={liveStudents.length} icon={Activity} tone={liveStudents.length > 0 ? 'warn' : 'brand'} hint={liveStudents.length > 0 ? 'Live progress available below' : 'No active attempts'} />
+              <StatCard label="Taking now" value={liveStudents.length} icon={Activity} tone={liveStudents.length > 0 ? 'warn' : 'brand'} hint={liveStudents.length > 0 ? 'Watch them on the Live monitor' : 'No active attempts'} to={liveStudents.length > 0 ? `${base}/quizzes/${quiz.id}/live` : undefined} />
               <StatCard label="Needs grading" value={stats.needsGrading} icon={FileQuestion} tone={stats.needsGrading > 0 ? 'info' : 'ok'} hint={stats.needsGrading > 0 ? 'Waiting for your grade' : 'Nothing waiting'} />
               <StatCard label="Class average" value={stats.average === null ? '—' : formatPercent(stats.average)} icon={BarChart3} hint={stats.highest !== null ? `Highest ${formatPercent(stats.highest, 0)} · lowest ${formatPercent(stats.lowest, 0)}` : 'No scores yet'} />
               <StatCard label="Passed" value={quiz.passingPercent == null ? '—' : stats.passed} icon={CheckCircle2} tone="ok" hint={quiz.passingPercent == null ? 'No passing score set' : `Passing score ${quiz.passingPercent}%`} />
             </div>
 
-            {liveStudents.length > 0 && <LiveMonitoring students={liveStudents} onFollow={(id) => setParams({ attempt: id })} />}
+            {liveStudents.length > 0 && (
+              <Card className="mb-4 flex flex-wrap items-center gap-3 border-warn/35 bg-warn-soft/30">
+                <span className="relative flex size-2.5 shrink-0" aria-hidden="true">
+                  <span className="absolute inline-flex size-full rounded-full bg-warn opacity-60 motion-safe:animate-ping" />
+                  <span className="relative inline-flex size-2.5 rounded-full bg-warn" />
+                </span>
+                <p className="min-w-0 flex-1 basis-64 text-sm text-ink">
+                  <strong className="font-semibold">{plural(liveStudents.length, 'student')}</strong> {liveStudents.length === 1 ? 'is' : 'are'} taking this {quiz.kind === 'EXAM' ? 'examination' : 'quiz'} right now.
+                  {' '}<span className="text-soft">Watch progress, presence and clocks on the Live monitor — this page keeps the record.</span>
+                </p>
+                <Button size="sm" variant="secondary" icon={Radio} to={`${base}/quizzes/${quiz.id}/live`}>Open the Live monitor</Button>
+              </Card>
+            )}
 
             <Tabs className="mb-4" value={tab} onChange={(t) => setParams(t === 'students' ? {} : { tab: t })} tabs={[{ value: 'students', label: 'Students', icon: Users }, { value: 'analysis', label: 'Question analysis', icon: BarChart3 }]} />
 
@@ -221,221 +233,6 @@ export default function QuizResults() {
         );
       }}
     </QueryState>
-  );
-}
-
-function compactTime(value, now) {
-  if (!value) return '';
-  const key = dateKeyOf(value);
-  const today = dateKeyOf(now);
-  if (key === today) return formatTime(value);
-  if (key.slice(0, 4) === today.slice(0, 4)) return `${formatDate(value).replace(/, \d{4}$/, '')}, ${formatTime(value)}`;
-  return formatDateTime(value);
-}
-
-const LIVE_SORT = {
-  name: 'Name',
-  progress: 'Least progress',
-  warnings: 'Most warnings',
-  saved: 'Oldest save',
-};
-
-function compareNames(a, b) {
-  return `${a.student.lastName}, ${a.student.firstName}`.localeCompare(`${b.student.lastName}, ${b.student.firstName}`);
-}
-
-function LiveMonitoring({ students, onFollow }) {
-  const [collapsed, setCollapsed] = useState(false);
-  const [filter, setFilter] = useState('');
-  const [sortBy, setSortBy] = useState('name');
-  const panelId = useId();
-  const now = Date.now();
-
-  const rows = useMemo(() => students
-    .map((entry) => {
-      const attempt = entry.attempts.find((item) => item.status === 'IN_PROGRESS');
-      if (!attempt) return null;
-      const answered = attempt.progress?.answered ?? 0;
-      const total = attempt.progress?.total ?? 0;
-      const percent = total > 0 ? Math.round((answered / total) * 100) : 0;
-      const savedMs = attempt.lastSavedAt ? new Date(attempt.lastSavedAt).getTime() : null;
-      const deadlineMs = attempt.deadlineAt ? new Date(attempt.deadlineAt).getTime() : null;
-      return {
-        student: entry.student,
-        attempt,
-        answered,
-        total,
-        percent,
-        savedMs,
-        deadlineMs,
-        waiting: Boolean(attempt.reopened?.waiting),
-        warnings: attempt.violationCount ?? 0,
-      };
-    })
-    .filter(Boolean), [students]);
-
-  const showControls = rows.length >= 6;
-  const visibleRows = useMemo(() => {
-    const query = filter.trim().toLowerCase();
-    const filtered = showControls && query
-      ? rows.filter((row) => `${row.student.lastName}, ${row.student.firstName} ${row.student.name} ${row.student.studentNumber ?? ''}`.toLowerCase().includes(query))
-      : rows;
-    return [...filtered].sort((a, b) => {
-      if (sortBy === 'progress') return a.percent - b.percent || a.answered - b.answered || compareNames(a, b);
-      if (sortBy === 'warnings') return b.warnings - a.warnings || compareNames(a, b);
-      if (sortBy === 'saved') {
-        if (a.savedMs === null && b.savedMs !== null) return -1;
-        if (a.savedMs !== null && b.savedMs === null) return 1;
-        return (a.savedMs ?? 0) - (b.savedMs ?? 0) || compareNames(a, b);
-      }
-      return compareNames(a, b);
-    });
-  }, [rows, filter, sortBy, showControls]);
-
-  if (rows.length === 0) return null;
-  const averagePercent = Math.round(rows.reduce((sum, row) => sum + row.percent, 0) / rows.length);
-  const flaggedCount = rows.filter((row) => row.warnings > 0).length;
-
-  return (
-    <Card padded={false} className="mb-4 overflow-hidden border-warn/35">
-      <div className={cn('flex flex-wrap items-center justify-between gap-2 bg-warn-soft/40 px-3 py-2 sm:px-3.5', !collapsed && 'border-b border-line')}>
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="grid size-6 shrink-0 place-items-center rounded-md bg-warn-soft text-warn"><Activity className="size-3.5" aria-hidden="true" /></span>
-          <h2 className="text-sm font-semibold text-ink">Live monitoring</h2>
-          <Badge tone="warn" className="gap-1.5 tabular-nums">
-            <span className="relative flex size-1.5 shrink-0" aria-hidden="true">
-              <span className="absolute inline-flex size-full rounded-full bg-warn opacity-60 motion-safe:animate-ping" />
-              <span className="relative inline-flex size-1.5 rounded-full bg-warn" />
-            </span>
-            {plural(rows.length, 'student')} taking it now
-          </Badge>
-          <span className="hidden text-xs text-faint md:inline">Auto-refresh 5s</span>
-        </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          {rows.length > 1 && <span className="text-xs font-medium tabular-nums text-soft">Avg <strong className="font-semibold text-ink">{averagePercent}%</strong></span>}
-          {flaggedCount > 0 && <Badge tone="bad" icon={ShieldAlert} className="tabular-nums">{flaggedCount} flagged</Badge>}
-          <button
-            type="button"
-            onClick={() => setCollapsed((value) => !value)}
-            aria-expanded={!collapsed}
-            aria-controls={panelId}
-            className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-soft transition-colors hover:bg-surface/75 hover:text-ink"
-          >
-            {collapsed ? 'Show' : 'Hide'}
-            {collapsed ? <ChevronDown className="size-3.5" aria-hidden="true" /> : <ChevronUp className="size-3.5" aria-hidden="true" />}
-          </button>
-        </div>
-      </div>
-
-      {!collapsed && (
-        <div id={panelId}>
-          {showControls && (
-            <div className="flex flex-wrap items-center gap-2 border-b border-line bg-raised/40 px-3 py-1.5 sm:px-3.5">
-              <div className="relative min-w-[10rem] flex-1 sm:max-w-xs">
-                <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-faint" aria-hidden="true" />
-                <input
-                  type="search"
-                  value={filter}
-                  onChange={(e) => setFilter(e.target.value)}
-                  placeholder="Filter live students…"
-                  aria-label="Filter live students"
-                  className="h-7 w-full rounded-md border border-line-strong bg-surface pl-8 pr-2 text-xs text-ink placeholder:text-faint focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
-                />
-              </div>
-              <label className="inline-flex items-center gap-1.5 text-xs text-faint">
-                <span className="sr-only">Sort live students</span>
-                <select
-                  value={sortBy}
-                  onChange={(e) => setSortBy(e.target.value)}
-                  aria-label="Sort live students"
-                  className="h-7 rounded-md border border-line-strong bg-surface px-2 pr-6 text-xs font-medium text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
-                >
-                  {Object.entries(LIVE_SORT).map(([value, label]) => (
-                    <option key={value} value={value}>Sort: {label}</option>
-                  ))}
-                </select>
-              </label>
-              {filter.trim() && (
-                <span className="ml-auto text-[11px] tabular-nums text-faint">{visibleRows.length} of {rows.length}</span>
-              )}
-            </div>
-          )}
-
-          {visibleRows.length === 0 ? (
-            <div className="flex items-center justify-between gap-3 px-3.5 py-3 text-xs text-soft">
-              <span>No active students match “{filter.trim()}”.</span>
-              <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setFilter('')}>Clear filter</Button>
-            </div>
-          ) : (
-            <div className="max-h-[24rem] overflow-y-auto">
-              <ul className="divide-y divide-line">
-                {visibleRows.map(({ student, attempt, answered, total, percent, deadlineMs, waiting, warnings }) => {
-                  const fullName = `${student.lastName}, ${student.firstName}`;
-                  const identityTitle = student.studentNumber ? `${fullName} (${student.studentNumber})` : fullName;
-                  const done = total > 0 && answered >= total;
-                  const remainingMs = deadlineMs !== null ? deadlineMs - now : null;
-                  const deadlineTone = !waiting && remainingMs !== null
-                    ? remainingMs <= 60_000 ? 'font-medium text-bad' : remainingMs <= 300_000 ? 'font-medium text-warn' : ''
-                    : '';
-                  return (
-                    <li
-                      key={student.id}
-                      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5 px-3 py-2 transition-colors hover:bg-raised/40 sm:px-3.5 lg:grid-cols-[minmax(12rem,1.4fr)_minmax(11rem,1.1fr)_minmax(13.5rem,auto)_auto] lg:gap-x-3"
-                    >
-                      <div className="col-start-1 row-start-1 flex min-w-0 items-center gap-2">
-                        <Avatar name={student.name} size={26} />
-                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                          <span className="truncate text-[13px] font-semibold text-ink" title={identityTitle}>{fullName}</span>
-                          <span className="shrink-0 text-[11px] text-faint">· Att {attempt.attemptNumber}</span>
-                          {waiting
-                            ? <Badge tone="info" className="px-1.5 py-0 text-[11px]" title="Reopened, waiting to continue">Waiting</Badge>
-                            : attempt.reopened
-                              ? <Badge tone="info" className="px-1.5 py-0 text-[11px]">Reopened</Badge>
-                              : null}
-                          {warnings > 0 && (
-                            <Badge tone="bad" icon={ShieldAlert} className="px-1.5 py-0 text-[11px] tabular-nums" title={plural(warnings, 'warning')}>
-                              {plural(warnings, 'warning')}
-                            </Badge>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="col-span-2 row-start-2 flex min-w-0 items-center gap-2 sm:pl-[2.125rem] lg:col-span-1 lg:col-start-2 lg:row-start-1 lg:pl-0">
-                        <ProgressBar
-                          value={answered}
-                          max={total}
-                          tone={done ? 'ok' : 'brand'}
-                          label={`${student.name}'s quiz progress`}
-                          className="h-1.5 min-w-[4rem] flex-1"
-                        />
-                        <span className="shrink-0 whitespace-nowrap text-xs font-medium tabular-nums text-ink">
-                          {answered} of {total}<span className="sr-only"> questions answered</span>
-                        </span>
-                        <span className="w-8 shrink-0 text-right text-[11px] tabular-nums text-faint">{percent}%</span>
-                      </div>
-
-                      <div className="col-span-2 row-start-3 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] tabular-nums text-faint sm:pl-[2.125rem] lg:col-span-1 lg:col-start-3 lg:row-start-1 lg:justify-end lg:pl-0">
-                        <span className="inline-flex items-center gap-1 whitespace-nowrap" title={attempt.lastSavedAt ? `Last saved ${formatDateTime(attempt.lastSavedAt)}` : 'No answers saved yet'}>
-                          <Clock className="size-3 shrink-0" aria-hidden="true" />
-                          {attempt.lastSavedAt ? `Last saved ${compactTime(attempt.lastSavedAt, now)}` : 'No answers saved'}
-                        </span>
-                        {attempt.deadlineAt && (
-                          <span className={cn('whitespace-nowrap', deadlineTone)} title={`Deadline ${formatDateTime(attempt.deadlineAt)}`}>
-                            Due {compactTime(attempt.deadlineAt, now)}
-                          </span>
-                        )}
-                      </div>
-
-                      <Button size="sm" variant="secondary" className="col-start-2 row-start-1 h-7 shrink-0 px-2.5 text-xs lg:col-start-4 lg:row-start-1" onClick={() => onFollow(attempt.id)}>Follow</Button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          )}
-        </div>
-      )}
-    </Card>
   );
 }
 
