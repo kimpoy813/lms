@@ -41,7 +41,7 @@ function setNativeValue(el, value) {
 }
 
 async function chooseCourseOption(dialog, optionId) {
-  const picker = dialog.querySelector('[role="combobox"]');
+  const picker = dialog.querySelector('[data-course-picker="true"]');
   await act(async () => {
     picker.click();
     await new Promise((resolve) => setTimeout(resolve, 10));

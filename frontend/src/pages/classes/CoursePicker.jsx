@@ -153,6 +153,7 @@ export default function CoursePicker({ id, value, groups, onChange, allowNew = f
         ref={triggerRef}
         id={id}
         type="button"
+        data-course-picker="true"
         role="combobox"
         aria-haspopup="listbox"
         aria-expanded={open}
