@@ -17,12 +17,16 @@ const mount = async (node) => {
 
 it('draws every reaction as its own small illustration, with a name for screen readers', async () => {
   expect(REACTIONS.map((r) => r.kind)).toEqual(['KUDOS', 'LOVE', 'CLAP', 'HAHA', 'WOW', 'THINK']);
+  // The set belongs to the design system: one glyph per reaction, coloured by the app's tones.
+  expect(REACTIONS.map((r) => r.tone)).toEqual(['warn', 'bad', 'ok', 'brand', 'info', 'neutral']);
   await mount(<div>{REACTIONS.map((r) => <ReactionIcon key={r.kind} kind={r.kind} />)}</div>);
   const arts = container.querySelectorAll('span[role="img"]');
   expect(arts).toHaveLength(6);
   for (const art of arts) {
     expect(art.querySelector('svg')).toBeTruthy();
     expect(art.getAttribute('aria-label')).toBeTruthy();
+    // Monoline drawing that follows the text colour, like every other icon in the app.
+    expect(art.querySelector('svg').getAttribute('stroke')).toBe('currentColor');
   }
   // An unknown kind draws nothing rather than breaking the message list.
   expect(container.querySelectorAll('svg').length).toBe(6);
