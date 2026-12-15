@@ -40,6 +40,20 @@ function setNativeValue(el, value) {
   el.dispatchEvent(new Event(el.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
 }
 
+async function chooseCourseOption(dialog, optionId) {
+  const picker = dialog.querySelector('[data-course-picker="true"]');
+  await act(async () => {
+    picker.click();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+  const option = document.body.querySelector(`[data-course-option="${optionId}"]`);
+  expect(option).toBeTruthy();
+  await act(async () => {
+    option.click();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+}
+
 function render(ui, initialEntry = '/') {
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -145,14 +159,7 @@ describe('course units decimal precision', () => {
     });
 
     const dialog = document.body.querySelector('[role="dialog"]');
-    const selects = [...dialog.querySelectorAll('select')];
-    const courseSelect = selects[0];
-    act(() => {
-      setNativeValue(courseSelect, 'new');
-    });
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 10));
-    });
+    await chooseCourseOption(dialog, 'new');
 
     const codeInput = dialog.querySelector('input[placeholder="IT 102"]');
     const titleInput = dialog.querySelector('input[placeholder="Computer Programming 1"]');
@@ -171,14 +178,10 @@ describe('course units decimal precision', () => {
     }
     expect(unitsInput.checkValidity()).toBe(true);
 
-    // A later re-render (the teachers/semesters queries settling) resets this controlled select to
-    // its first option, which would silently drop the new course from the payload. Choose it once
-    // the dialog has stopped re-rendering.
-    await act(async () => {
-      setNativeValue(courseSelect, 'new');
-      await new Promise((r) => setTimeout(r, 10));
-    });
-    // The code/title fields are recreated by that change, so fill them again from the live nodes.
+    // Choosing a teacher clears the course; select the inline new-course option again once the
+    // dialog has stopped re-rendering.
+    await chooseCourseOption(dialog, 'new');
+    // The code/title fields are recreated by that choice, so fill them again from the live nodes.
     const codeInput2 = dialog.querySelector('input[placeholder="IT 102"]');
     const titleInput2 = dialog.querySelector('input[placeholder="Computer Programming 1"]');
     const unitsInput2 = dialog.querySelector('input[type="number"]');
@@ -301,7 +304,7 @@ describe('choosing a campus when creating a class', () => {
           { id: 's2', name: 'BSEd 1A', campusId: 'c2', campus: { id: 'c2', name: 'ISPSC Santa Maria Campus' }, isActive: true },
         ]);
       }
-      if (path === '/catalog/courses') return Promise.resolve([{ id: 'co1', code: 'IT 101', title: 'Intro', isActive: true }]);
+      if (path === '/catalog/courses') return Promise.resolve([{ id: 'co1', code: 'IT 101', title: 'Intro', campusId: 'c2', units: 3, isActive: true }]);
       if (path === '/catalog/semesters') return Promise.resolve([{ id: 'sem-1', label: 'First Semester', isCurrent: true }]);
       if (path === '/admin/users') return Promise.resolve([{ id: 't1', name: 'Tess Teacher' }]);
       return Promise.resolve([]);
@@ -338,6 +341,7 @@ describe('choosing a campus when creating a class', () => {
       setNativeValue(teacherSelect, 't1');
       await new Promise((r) => setTimeout(r, 10));
     });
+    await chooseCourseOption(dialog, 'co1');
     act(() => {
       dialog.querySelector('form#class-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });

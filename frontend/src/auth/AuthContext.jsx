@@ -1,6 +1,6 @@
 // Who is signed in. The session lives in an HTTP-only cookie; this context only mirrors what
 // GET /api/auth/session says about it.
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { api, onAuthEvent, setCsrfToken, setPhotoReduction, setSchoolHeader, setUploadLimit } from '../lib/api.js';
 import { setTimeZone } from '../lib/format.js';
 import { queryClient } from '../lib/query.js';
@@ -27,8 +27,14 @@ const PICKED_SCHOOL_KEY = 'discenda.school';
 
 export function AuthProvider({ children }) {
   const [state, setState] = useState({ status: 'loading', ...SIGNED_OUT });
+  // Guards against a slow /auth/session response overwriting a newer login, logout, or profile save.
+  const sessionEpoch = useRef(0);
+  const lastRefreshAt = useRef(0);
+  const statusRef = useRef(state.status);
+  statusRef.current = state.status;
 
   const accept = useCallback((payload) => {
+    lastRefreshAt.current = Date.now();
     const runtime = { ...DEFAULT_RUNTIME, ...payload.runtime };
     setCsrfToken(payload.csrfToken);
     setUploadLimit(runtime.maxUploadBytes);
@@ -55,21 +61,30 @@ export function AuthProvider({ children }) {
   }, []);
 
   const clear = useCallback(() => {
+    sessionEpoch.current += 1;
+    lastRefreshAt.current = Date.now();
     setCsrfToken(null);
     disconnectSocket();
     queryClient.clear();
     setState({ status: 'out', ...SIGNED_OUT });
   }, []);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async ({ maxAgeMs = 0 } = {}) => {
+    if (maxAgeMs > 0 && Date.now() - lastRefreshAt.current < maxAgeMs) return null;
+    const epoch = sessionEpoch.current;
+    lastRefreshAt.current = Date.now();
     try {
       // `optional` makes "not signed in" a normal answer (null) instead of a 401.
       const payload = await api.get('/auth/session', { optional: 1 });
+      if (epoch !== sessionEpoch.current) return null;
       if (payload) accept(payload);
       else clear();
+      return payload;
     } catch (err) {
+      if (epoch !== sessionEpoch.current) return null;
       if (err.status === 401) clear();
       else setState((s) => (s.status === 'loading' ? { ...s, status: 'error', error: err } : s));
+      return null;
     }
   }, [accept, clear]);
 
@@ -77,7 +92,20 @@ export function AuthProvider({ children }) {
     refresh();
     // A request anywhere in the app found the session gone (expired, or signed out in another tab).
     onAuthEvent('unauthorized', clear);
-    return () => onAuthEvent('unauthorized', null);
+    // Keep account preferences (such as a teacher's class order) current when returning to the app
+    // on a phone or backgrounded tab.
+    const onReturn = () => {
+      if (document.visibilityState === 'visible' && statusRef.current === 'in') {
+        refresh({ maxAgeMs: 5_000 });
+      }
+    };
+    document.addEventListener('visibilitychange', onReturn);
+    window.addEventListener('focus', onReturn);
+    return () => {
+      onAuthEvent('unauthorized', null);
+      document.removeEventListener('visibilitychange', onReturn);
+      window.removeEventListener('focus', onReturn);
+    };
   }, [refresh, clear]);
 
   const value = useMemo(
@@ -89,12 +117,15 @@ export function AuthProvider({ children }) {
       /** Administrators can do everything; other roles need the permission switched on. */
       can: (key) => state.user?.role === 'ADMIN' || state.permissions.includes(key),
       async login(email, password) {
+        sessionEpoch.current += 1;
         const payload = await api.post('/auth/login', { email, password });
+        sessionEpoch.current += 1;
         queryClient.clear();
         accept(payload);
         return payload.user;
       },
       async logout() {
+        sessionEpoch.current += 1;
         try {
           await api.post('/auth/logout');
         } finally {
@@ -107,10 +138,12 @@ export function AuthProvider({ children }) {
        */
       setSession(updated) {
         if (!updated?.id) return;
+        sessionEpoch.current += 1;
         setState((current) => (current.status === 'in' && current.user?.id === updated.id ? { ...current, user: updated } : current));
       },
       /** Platform administrators: work in another school (null = the default one). */
       chooseSchool(schoolId) {
+        sessionEpoch.current += 1;
         // setSchoolHeader remembers the choice, so a reload starts in the same school.
         sendSchoolHeader(schoolId ?? null);
         // Everything on screen belongs to the previous school: start again from the session.

@@ -1,7 +1,7 @@
 // "My classes": what a student is enrolled in, what a teacher teaches, or everything (admin).
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Archive, BookOpen, CalendarDays, Check, Clock, Copy, KeyRound, MapPin, Plus, Users, X } from 'lucide-react';
-import { useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useAuth } from '../../auth/AuthContext.jsx';
 import { Alert, Avatar, Badge, Button, Card, Checkbox, cn, EmptyState, Field, Input, Modal, PageHeader, QueryState, SearchInput, Segmented, Select, Skeleton, Switch, Textarea, useDebounced, useForm } from '../../components/ui.jsx';
@@ -9,9 +9,10 @@ import { SortableCardList, SortHint } from '../../components/SortableGrid.jsx';
 import { api } from '../../lib/api.js';
 import { formatClock, plural, relativeTime } from '../../lib/format.js';
 import { useAction } from '../../lib/query.js';
-import { applyClassOrder, moveItem, useClassOrder } from './classOrder.js';
+import { applyClassOrder, moveItem, readLegacyClassOrder, savedClassOrder, useClassOrder } from './classOrder.js';
 import { CLASS_COLORS, classColor } from './classColors.js';
 import { classLabel, DAYS, DAYS_SHORT } from './useClass.js';
+import CoursePicker from './CoursePicker.jsx';
 
 export const scheduleSummary = (schedules = []) => {
   if (schedules.length === 0) return 'No fixed schedule';
@@ -24,7 +25,8 @@ export const scheduleSummary = (schedules = []) => {
 };
 
 export default function Classes() {
-  const { user, isStudent, isTeacher, isAdmin, can, setSession } = useAuth();
+  const { user, isStudent, isTeacher, isAdmin, can, setSession, refresh } = useAuth();
+  const queryClient = useQueryClient();
   const [status, setStatus] = useState('ACTIVE');
   const [search, setSearch] = useState('');
   const [joining, setJoining] = useState(false);
@@ -54,10 +56,24 @@ export default function Classes() {
   // A campus or department narrowing the list beyond its default: arranging is for the whole list.
   const filtered = Boolean(departmentId) || (campusChoice !== undefined && campusChoice !== ownCampusId);
   const canArrange = !isStudent && !isAdmin && status === 'ACTIVE' && !term && !filtered;
-  const [order, saveOrder] = useClassOrder(user, setSession);
+  const showOrder = !isStudent && !isAdmin && status === 'ACTIVE' && !term && !departmentId;
+  const onOrderSaved = useCallback(() => {
+    queryClient.invalidateQueries({ queryKey: ['classes'] });
+    queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+  }, [queryClient]);
+  const [order, saveOrder] = useClassOrder(user, setSession, { onSaved: onOrderSaved });
+  const refreshedOnMount = useRef(false);
+  useEffect(() => {
+    // Pull the latest saved class order when a teacher visits Classes (legacy migration already
+    // fetches /auth/session itself before writing).
+    if (refreshedOnMount.current || !isTeacher) return;
+    refreshedOnMount.current = true;
+    const hasLegacy = savedClassOrder(user).length === 0 && readLegacyClassOrder(user?.id).length > 0;
+    if (!hasLegacy) refresh?.({ maxAgeMs: 5_000 });
+  }, [isTeacher, refresh, user]);
   const onMove = (from, to) => {
     // The ids as the list is *displayed*, so the saved arrangement matches what is on screen.
-    const rendered = canArrange ? applyClassOrder(classes.data ?? [], order) : (classes.data ?? []);
+    const rendered = showOrder ? applyClassOrder(classes.data ?? [], order) : (classes.data ?? []);
     saveOrder(moveItem(rendered.map((c) => c.id), from, to));
   };
   const mine = useQuery({ queryKey: ['enrollments', 'mine'], queryFn: () => api.get('/enrollments/mine'), enabled: isStudent });
@@ -135,7 +151,7 @@ export default function Classes() {
           </Card>
         ) : (
           <ClassGrid
-            classes={applyClassOrder(list, canArrange ? order : [])}
+            classes={applyClassOrder(list, showOrder ? order : [])}
             canArrange={canArrange}
             onMove={onMove}
             render={(c, opts) => <ClassCard cls={c} showTeacher={c.teacher.id !== user.id} onCopy={canCreate ? () => setCopying(c) : null} {...opts} />}
@@ -284,8 +300,9 @@ function JoinDialog({ onClose }) {
 function CreateClassDialog({ onClose }) {
   const navigate = useNavigate();
   const { user, isAdmin, can } = useAuth();
+  const coursePickerId = useId();
   const semesters = useQuery({ queryKey: ['catalog', 'semesters'], queryFn: () => api.get('/catalog/semesters') });
-  const courses = useQuery({ queryKey: ['catalog', 'courses'], queryFn: () => api.get('/catalog/courses') });
+  const courses = useQuery({ queryKey: ['catalog', 'courses'], queryFn: () => api.get('/catalog/courses', { active: true, pageSize: 500 }) });
   const sections = useQuery({ queryKey: ['catalog', 'sections'], queryFn: () => api.get('/catalog/sections') });
   // ISPSC has seven campuses, each with its own colleges: a teacher picks the campus first, and the
   // section list is then the sections that meet there.
@@ -314,34 +331,41 @@ function CreateClassDialog({ onClose }) {
   const v = form.values;
   const selectedTeacher = isAdmin ? (teachers.data?.find((t) => t.id === v.teacherId) ?? null) : user;
   const departmentId = isAdmin ? selectedTeacher?.teacherProfile?.departmentId : user.teacherProfile?.departmentId;
-  // Every course of the school is offered: a teacher may stand in front of a class of another
-  // department, so being assigned one is where they belong, not what they may teach. The list is
-  // grouped with their own department first, so the usual choice is still the first one in reach.
-  const visibleCourses = (courses.data ?? []).filter((c) => c.isActive);
+  const semesterId = v.semesterId || semesters.data?.find((s) => s.isCurrent)?.id || semesters.data?.[0]?.id || '';
+  const campusList = (campuses.data ?? []).filter((c) => c.isActive !== false);
+  // In a single-campus school the hidden campus field still resolves to that one campus.
+  const selectedCampusId = v.campusId || (campusList.length === 1 ? campusList[0].id : '');
+  // Catalogue courses belong to a campus. Narrow by the selected campus, while still allowing
+  // teachers to choose any department's offerings there (their own is grouped first).
+  const visibleCourses = (courses.data ?? []).filter((c) => c.isActive && (!selectedCampusId || c.campusId === selectedCampusId));
   const courseGroups = [...visibleCourses.reduce((groups, c) => {
     const key = c.departmentId ?? c.department?.id ?? '';
     if (!groups.has(key)) groups.set(key, { id: key, name: c.department?.name ?? 'No department', courses: [] });
     groups.get(key).courses.push(c);
     return groups;
   }, new Map()).values()].sort((a, b) => (a.id === departmentId ? -1 : b.id === departmentId ? 1 : a.name.localeCompare(b.name)));
-  const semesterId = v.semesterId || semesters.data?.find((s) => s.isCurrent)?.id || semesters.data?.[0]?.id || '';
-  const campusList = (campuses.data ?? []).filter((c) => c.isActive !== false);
-  // Sections of the chosen campus (a section without one is offered everywhere, so an old catalogue
-  // does not disappear from the form).
-  const sectionList = (sections.data ?? []).filter((s) => s.isActive && (!v.campusId || !s.campusId || s.campusId === v.campusId));
-  // A choice of campus narrows the sections: one that meets elsewhere is not left selected.
+  // Sections without their own campus remain available across campuses for older catalogues.
+  const sectionList = (sections.data ?? []).filter((s) => s.isActive && (!selectedCampusId || !s.campusId || s.campusId === selectedCampusId));
+  // A choice of campus narrows both lists and clears existing choices that belong elsewhere.
   const chooseCampus = (campusId) => {
     form.set('campusId', campusId);
-    const chosen = (sections.data ?? []).find((s) => s.id === v.sectionId);
-    if (chosen?.campusId && campusId && chosen.campusId !== campusId) form.set('sectionId', '');
+    const chosenCourse = (courses.data ?? []).find((c) => c.id === v.courseId);
+    if (v.courseId && v.courseId !== 'new' && campusId && chosenCourse?.campusId !== campusId) form.set('courseId', '');
+    const chosenSection = (sections.data ?? []).find((s) => s.id === v.sectionId);
+    if (chosenSection?.campusId && campusId && chosenSection.campusId !== campusId) form.set('sectionId', '');
   };
+  const ready = semesterId && (v.courseId === 'new' ? v.newCode.trim() && v.newTitle.trim() : v.courseId) && (!isAdmin || v.teacherId);
   const submit = (e) => {
     e.preventDefault();
+    if (!ready) {
+      if (!v.courseId) form.setErrors((errors) => ({ ...errors, courseId: 'Choose a course.' }));
+      return;
+    }
     setError(null);
     create.mutate({
       semesterId,
       ...(v.courseId === 'new' ? { newCourse: { code: v.newCode.trim(), title: v.newTitle.trim(), units: v.newUnits === '' ? 3 : Number(v.newUnits) } } : { courseId: v.courseId }),
-      ...(v.campusId ? { campusId: v.campusId } : {}),
+      ...(selectedCampusId ? { campusId: selectedCampusId } : {}),
       ...(v.sectionId === 'new' ? { newSectionName: v.newSectionName.trim() } : v.sectionId ? { sectionId: v.sectionId } : {}),
       ...(isAdmin && v.teacherId ? { teacherId: v.teacherId } : {}),
       room: v.room.trim() || null,
@@ -351,7 +375,6 @@ function CreateClassDialog({ onClose }) {
       schedules: schedules.map((s) => ({ ...s, room: v.room.trim() || null })),
     });
   };
-  const ready = semesterId && (v.courseId === 'new' ? v.newCode.trim() && v.newTitle.trim() : v.courseId) && (!isAdmin || v.teacherId);
 
   return (
     <Modal open onClose={onClose} title="New class" description="A class is one course taught to one section in one semester." size="lg"
@@ -361,20 +384,20 @@ function CreateClassDialog({ onClose }) {
       ) : (
         <form id="class-form" onSubmit={submit} className="space-y-4">
           {error && <Alert tone="bad">{error}</Alert>}
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Course" required error={form.errors.courseId} hint="Your department’s courses are listed first; you may also teach a course of another department.">
-              <Select {...form.bind('courseId')} required>
-                <option value="">Choose a course…</option>
-                {courseGroups.map((group) => (
-                  <optgroup key={group.id || 'none'} label={group.name}>
-                    {group.courses.map((c) => <option key={c.id} value={c.id}>{c.code} — {c.title}</option>)}
-                  </optgroup>
-                ))}
-                {mayAddCatalog && <option value="new">＋ Add a new course…</option>}
+          {campusList.length > 1 && (
+            <Field label="Campus" optional hint="Select a campus to narrow the course and section lists, or leave All campuses to browse the school.">
+              <Select value={v.campusId} onChange={(e) => chooseCampus(e.target.value)} aria-label="Campus">
+                <option value="">All campuses</option>
+                {campusList.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </Select>
             </Field>
+          )}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field controlId={coursePickerId} label="Course" required error={form.errors.courseId} hint="The campus above filters this searchable list; courses are grouped by department.">
+              <CoursePicker id={coursePickerId} value={v.courseId} groups={courseGroups} onChange={(value) => form.set('courseId', value)} allowNew={mayAddCatalog} error={form.errors.courseId} />
+            </Field>
             <Field label="Semester" required error={form.errors.semesterId}>
-              <Select value={semesterId} onChange={(e) => form.set('semesterId', e.target.value)}>
+              <Select value={semesterId} onChange={(e) => form.set('semesterId', e.target.value)} required>
                 {(semesters.data ?? []).map((s) => <option key={s.id} value={s.id}>{s.label}{s.isCurrent ? ' (current)' : ''}</option>)}
               </Select>
             </Field>
@@ -385,14 +408,6 @@ function CreateClassDialog({ onClose }) {
               <Field label="Course title" required error={form.errors['newCourse.title']}><Input {...form.bind('newTitle')} placeholder="Computer Programming 1" /></Field>
               <Field label="Units" error={form.errors['newCourse.units']}><Input type="number" min="0" max="12" step="any" inputMode="decimal" placeholder="e.g. 4.25" {...form.bind('newUnits')} /></Field>
             </div>
-          )}
-          {campusList.length > 1 && (
-            <Field label="Campus" optional hint="The section list shows the sections that meet on this campus.">
-              <Select value={v.campusId} onChange={(e) => chooseCampus(e.target.value)} aria-label="Campus">
-                <option value="">All campuses</option>
-                {campusList.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </Select>
-            </Field>
           )}
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Section" optional error={form.errors.sectionId}>

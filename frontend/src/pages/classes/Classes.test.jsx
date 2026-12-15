@@ -34,6 +34,14 @@ let signedIn = { ...TEACHER };
 // has saved since (setSession mirrors the API's answer the way the real context does).
 let session = signedIn;
 const ADMIN = { ...TEACHER, role: 'ADMIN' };
+let catalog = { campuses: [], departments: [], courses: [], semesters: [], sections: [] };
+let sessionAnswer = null;
+let patchError = null;
+const mockRefresh = vi.fn(() => Promise.resolve(sessionAnswer));
+const mockToastError = vi.hoisted(() => vi.fn());
+vi.mock('../../components/toast.jsx', () => ({
+  toast: { error: mockToastError, success: vi.fn(), info: vi.fn() },
+}));
 vi.mock('../../auth/AuthContext.jsx', () => ({
   // The role flags the page reads, derived from who is looking.
   useAuth: () => ({
@@ -44,27 +52,28 @@ vi.mock('../../auth/AuthContext.jsx', () => ({
     ...viewer,
     can: () => mayCreate,
     setSession: (updated) => { session = updated; },
+    refresh: mockRefresh,
   }),
 }));
-// The catalogue lookups the campus and department filters (and the New class dialog) need; a test
-// sets `catalog` to add them.
-let catalog = { campuses: [], departments: [], courses: [], semesters: [], sections: [] };
 vi.mock('../../lib/api.js', () => ({
   api: {
     get: vi.fn((path) => (
-      path === '/catalog/campuses' ? Promise.resolve(catalog.campuses)
-        : path === '/catalog/departments' ? Promise.resolve(catalog.departments)
-          : path === '/catalog/courses' ? Promise.resolve(catalog.courses)
-            : path === '/catalog/semesters' ? Promise.resolve(catalog.semesters)
-              : path === '/catalog/sections' ? Promise.resolve(catalog.sections)
-                : Promise.resolve(classes)
+      path === '/auth/session' ? Promise.resolve(sessionAnswer)
+        : path === '/catalog/campuses' ? Promise.resolve(catalog.campuses)
+          : path === '/catalog/departments' ? Promise.resolve(catalog.departments)
+            : path === '/catalog/courses' ? Promise.resolve(catalog.courses)
+              : path === '/catalog/semesters' ? Promise.resolve(catalog.semesters)
+                : path === '/catalog/sections' ? Promise.resolve(catalog.sections)
+                  : Promise.resolve(classes)
     )),
     post: vi.fn(), delete: vi.fn(),
     // Saving the arrangement saves the teacher's profile, and the answer is the whole account.
-    patch: vi.fn((path, body) => Promise.resolve({
-      ...session,
-      teacherProfile: { ...session.teacherProfile, ...body?.teacherProfile },
-    })),
+    patch: vi.fn((path, body) => (
+      patchError ? Promise.reject(patchError) : Promise.resolve({
+        ...session,
+        teacherProfile: { ...(session.teacherProfile ?? {}), ...body?.teacherProfile },
+      })
+    )),
   },
 }));
 
@@ -80,6 +89,10 @@ beforeEach(() => {
   session = signedIn;
   classes = [cls('c1', 'IT 101'), cls('c2', 'CS 201'), cls('c3', 'GE 105')];
   catalog = { campuses: [], departments: [], courses: [], semesters: [], sections: [] };
+  sessionAnswer = null;
+  patchError = null;
+  mockRefresh.mockClear();
+  mockToastError.mockClear();
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   container = document.createElement('div');
   document.body.appendChild(container);
@@ -321,52 +334,194 @@ describe('arranging my classes', () => {
     expect(session.teacherProfile.classOrder).toEqual(['c3', 'c2', 'c1']);
     expect(readLegacyClassOrder('teacher-1')).toEqual([]);
   });
+
+  it('automatically saves a legacy browser arrangement to the account once the fresh session confirms it is empty', async () => {
+    sessionAnswer = { user: { ...TEACHER, teacherProfile: { ...TEACHER.teacherProfile, classOrder: [] } } };
+    window.localStorage.setItem(classOrderKey('teacher-1'), JSON.stringify(['c3', 'c1']));
+    await render();
+    await settle(60);
+    expect(shownOrder()).toEqual(['GE 105', 'IT 101', 'CS 201']);
+    expect(session.teacherProfile.classOrder).toEqual(['c3', 'c1']);
+    expect(readLegacyClassOrder('teacher-1')).toEqual([]);
+  });
+
+  it('discards a stale legacy browser arrangement when the fresh session already has one from another device', async () => {
+    sessionAnswer = { user: { ...TEACHER, teacherProfile: { ...TEACHER.teacherProfile, classOrder: ['c2', 'c3', 'c1'] } } };
+    window.localStorage.setItem(classOrderKey('teacher-1'), JSON.stringify(['c3', 'c2', 'c1']));
+    await render();
+    await settle(60);
+    expect(shownOrder()).toEqual(['CS 201', 'GE 105', 'IT 101']);
+    expect(session.teacherProfile.classOrder).toEqual(['c2', 'c3', 'c1']);
+    expect(readLegacyClassOrder('teacher-1')).toEqual([]);
+  });
+
+  it('updates the displayed order when the account session refreshes with a newer order', async () => {
+    signedIn = { ...TEACHER, teacherProfile: { ...TEACHER.teacherProfile, classOrder: ['c1', 'c2', 'c3'] } };
+    session = signedIn;
+    await render();
+    expect(shownOrder()).toEqual(['IT 101', 'CS 201', 'GE 105']);
+    expect(mockRefresh).toHaveBeenCalledWith({ maxAgeMs: 5_000 });
+
+    session = { ...TEACHER, teacherProfile: { ...TEACHER.teacherProfile, classOrder: ['c3', 'c2', 'c1'] } };
+    await render();
+    expect(shownOrder()).toEqual(['GE 105', 'CS 201', 'IT 101']);
+  });
+
+  it('saves a teacher\'s arrangement even if teacherProfile was missing, and reports save failures', async () => {
+    signedIn = { ...TEACHER, teacherProfile: null };
+    session = signedIn;
+    await render();
+    await dragCard(0, 1);
+    expect(session.teacherProfile.classOrder).toEqual(['c2', 'c1', 'c3']);
+
+    patchError = new Error('Offline');
+    await dragCard(0, 2);
+    expect(mockToastError).toHaveBeenCalledWith(expect.stringContaining('Could not save your class order'));
+  });
+
+  it('keeps the saved order when switching to all campuses', async () => {
+    catalog = {
+      ...catalog,
+      campuses: [{ id: 'campus-main', name: 'Main' }, { id: 'campus-north', name: 'North' }],
+    };
+    signedIn = { ...TEACHER, teacherProfile: { ...TEACHER.teacherProfile, classOrder: ['c3', 'c1', 'c2'] } };
+    session = signedIn;
+    await render();
+    const select = [...container.querySelectorAll('select')].find((el) => [...el.options].some((o) => o.textContent.includes('All my campuses')));
+    expect(select).toBeTruthy();
+    await act(async () => {
+      select.value = '';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await settle();
+    expect(shownOrder()).toEqual(['GE 105', 'IT 101', 'CS 201']);
+    expect(container.querySelector('[data-slot]')).toBeNull();
+  });
 });
 
 describe('creating a class', () => {
   const semester = { id: 'sem-1', label: 'First Semester · AY 2026–2027', isCurrent: true, isActive: true };
-  // The catalogue gives a course both its department's id and the department itself, as the API does.
-  const course = (id, code, title, departmentId, departmentName) => ({ id, code, title, isActive: true, departmentId, department: departmentId ? { id: departmentId, name: departmentName } : null });
+  const mainCampus = { id: 'campus-main', code: 'MAIN', name: 'Main Campus', isActive: true };
+  const otherCampus = { id: 'campus-far', code: 'SM', name: 'Santa Maria Campus', isActive: true };
+  // The catalogue gives a course its campus, department id and department object, as the API does.
+  const course = (id, code, title, departmentId, departmentName, campusId = 'campus-main') => ({
+    id, code, title, units: 3, isActive: true, campusId, departmentId,
+    department: departmentId ? { id: departmentId, name: departmentName } : null,
+  });
   const theirs = course('course-1', 'IT 101', 'Introduction to Computing', 'dept-1', 'College of Computer Studies');
   const shared = course('course-2', 'GE 105', 'Purposive Communication', 'dept-1', 'College of Computer Studies');
   const another = course('course-3', 'ED 210', 'Assessment of Learning', 'dept-2', 'College of Teacher Education');
   const noDepartment = course('course-4', 'NSTP 1', 'National Service Training', null, null);
+  const farCourse = course('course-5', 'BIO 101', 'General Biology', 'dept-3', 'College of Science', 'campus-far');
+  const campusless = course('course-6', 'HUM 101', 'Humanities', null, null, null);
 
   const openDialog = async () => {
     await render();
     const open = [...container.querySelectorAll('button')].find((b) => b.textContent.includes('New class'));
     await act(async () => { open.click(); });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
-    // The dialog is a modal: the Course picker is the control its own Field labels "Course".
+    // The dialog is a modal: the custom course control is the field labelled "Course".
     const dialog = document.querySelector('[role="dialog"]');
     const label = [...dialog.querySelectorAll('label')].find((el) => el.textContent.trim().replace(/\s*\*$/, '') === 'Course');
     return document.getElementById(label.getAttribute('for'));
   };
 
+  const openCourseOptions = async (picker) => {
+    await act(async () => { picker.click(); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+    return document.getElementById(`${picker.id}-listbox`);
+  };
+
+  const chooseCourse = async (picker, courseId) => {
+    const option = document.querySelector(`[data-course-option="${courseId}"]`);
+    expect(option).toBeTruthy();
+    await act(async () => { option.click(); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+  };
+
   beforeEach(() => {
-    catalog = { ...catalog, courses: [theirs, shared, another, noDepartment], semesters: [semester], sections: [] };
-    // The teacher belongs to one department; a limit would hide the other colleges' courses.
+    catalog = {
+      ...catalog,
+      campuses: [mainCampus, otherCampus],
+      courses: [theirs, shared, another, noDepartment, farCourse, campusless],
+      semesters: [semester],
+      sections: [],
+    };
+    // The teacher belongs to one department; any department's course at their campus is available.
     signedIn = { ...TEACHER, teacherProfile: { ...TEACHER.teacherProfile, departmentId: 'dept-1' } };
     session = signedIn;
   });
 
-  it('offers a teacher the courses of other departments too, their own first', async () => {
+  it('offers every department at the selected campus, groups their own first, and hides other campuses', async () => {
     const picker = await openDialog();
     expect(picker).toBeTruthy();
-    const offered = [...picker.querySelectorAll('option')].map((o) => o.value).filter((v) => v && v !== 'new');
-    // Every course of the school is there, not only the teacher's own department…
+    expect(picker.getAttribute('role')).toBe('combobox');
+    const listbox = await openCourseOptions(picker);
+    const offered = [...listbox.querySelectorAll('[role="option"]')].map((option) => option.dataset.courseOption).filter((id) => id !== 'new');
     expect(offered).toEqual(expect.arrayContaining(['course-1', 'course-2', 'course-3', 'course-4']));
-    // …and one that belongs to another department is really offered, not merely present in the data:
-    // a department's own course is the case a limit would hide.
-    expect(offered).toContain('course-3');
-    // …grouped by department, with their own at the top of the list.
-    const groups = [...picker.querySelectorAll('optgroup')].map((g) => g.label);
+    expect(offered).not.toContain('course-5');
+    expect(offered).not.toContain('course-6');
+    const groupNodes = [...listbox.querySelectorAll('[role="group"]')];
+    const groups = groupNodes.map((group) => document.getElementById(group.getAttribute('aria-labelledby')).textContent);
     expect(groups[0]).toBe('College of Computer Studies');
     expect(groups).toContain('College of Teacher Education');
     expect(groups).toContain('No department');
-    // A course of another department can be chosen and sent as it is.
-    expect(picker.querySelector('option[value="course-3"]').textContent).toContain('ED 210');
-    expect(picker.textContent).not.toMatch(/assigned department/i);
+    expect(groupNodes[1].className).toContain('border-t');
+    expect(groupNodes[1].querySelector('p').className).toContain('font-semibold');
+    const courseTitle = listbox.querySelector('[data-course-option="course-1"] > span > span:first-child');
+    expect(courseTitle.className).toContain('text-ink');
+    expect(courseTitle.className).toContain('font-semibold');
+    expect(listbox.textContent).not.toMatch(/assigned department/i);
+    // The custom popover replaces the browser's native option menu and still lets teachers choose
+    // an offering outside their own department on this campus.
+    expect(container.querySelector('select[aria-label="Course"]')).toBeNull();
+    await chooseCourse(picker, 'course-3');
+    expect(picker.textContent).toContain('Assessment of Learning');
+  });
+
+  it('changes the course list and clears a selection when the campus changes', async () => {
+    const picker = await openDialog();
+    await openCourseOptions(picker);
+    await chooseCourse(picker, 'course-1');
+    expect(picker.textContent).toContain('Introduction to Computing');
+
+    const campus = document.querySelector('[role="dialog"] select[aria-label="Campus"]');
+    Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set.call(campus, 'campus-far');
+    await act(async () => { campus.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(picker.textContent).toContain('Choose a course');
+
+    const listbox = await openCourseOptions(picker);
+    const offered = [...listbox.querySelectorAll('[role="option"]')].map((option) => option.dataset.courseOption).filter((id) => id !== 'new');
+    expect(offered).toEqual(['course-5']);
+  });
+
+  it('uses the only active campus as the scope when no campus picker is needed', async () => {
+    signedIn = { ...signedIn, teacherProfile: { ...signedIn.teacherProfile, campusId: '' } };
+    session = signedIn;
+    catalog = { ...catalog, campuses: [mainCampus] };
+
+    const picker = await openDialog();
+    expect(document.querySelector('[role="dialog"] select[aria-label="Campus"]')).toBeNull();
+    const listbox = await openCourseOptions(picker);
+    const offered = [...listbox.querySelectorAll('[role="option"]')].map((option) => option.dataset.courseOption).filter((id) => id !== 'new');
+    expect(offered).toEqual(['course-1', 'course-2', 'course-3', 'course-4']);
+  });
+
+  it('searches the campus list and accepts the active option from the keyboard', async () => {
+    const picker = await openDialog();
+    const listbox = await openCourseOptions(picker);
+    const search = listbox.parentElement.querySelector('[role="searchbox"]');
+    const setInputValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    await act(async () => {
+      setInputValue.call(search, 'ED 210');
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const offered = [...listbox.querySelectorAll('[role="option"]')].map((option) => option.dataset.courseOption);
+    expect(offered).toEqual(['course-3', 'new']);
+    await act(async () => {
+      search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    expect(picker.textContent).toContain('Assessment of Learning');
   });
 });
 
