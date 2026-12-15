@@ -25,6 +25,22 @@ location-verified session, or changing a record after the session closed, requir
 reason and is written to the audit log. Students can file a correction request, which the
 teacher approves or declines.
 
+## Excuse letters for a class date
+
+A student can send an excuse letter for one date of the class — before the absence ("I will be
+away on Friday") or after it — from **Attendance → Excuse letter**, with an optional photo or PDF
+of an excuse letter or medical certificate. The date is checked against the class's weekly
+meetings, the term and the school calendar *as it is picked*: a date with no class cannot be
+sent. The dialog says why (a weekend, no meeting that day, outside the term, or a suspension
+such as "Foundation Day") and offers the next real class dates with one tap — so a request for a
+day with no class never reaches the teacher. The same check runs again on the server when the
+letter is sent.
+
+When the teacher approves a letter, any attendance record of that date becomes **excused**. When
+a class meeting is cancelled (session → Cancel), the letters waiting for that date resolve on
+their own with the note "no excuse needed". Teachers review letters together with correction
+requests under **Attendance → Requests**.
+
 ## What happens during a check-in
 
 1. **The credential.** The student scans the QR code or types the code. The server checks that

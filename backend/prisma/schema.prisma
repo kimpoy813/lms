@@ -420,6 +420,8 @@ model User {
   attendanceAttempts     AttendanceAttempt[]
   correctionRequests     AttendanceCorrectionRequest[] @relation("CorrectionStudent")
   correctionReviews      AttendanceCorrectionRequest[] @relation("CorrectionReviewer")
+  excuseLetters          AttendanceExcuseRequest[]      @relation("ExcuseLetterStudent")
+  excuseLettersReviewed  AttendanceExcuseRequest[]      @relation("ExcuseLetterReviewer")
   modulesCreated         LearningModule[]
   resourcesCreated       LearningResource[]
   lessonProgress         LessonProgress[]
@@ -459,6 +461,7 @@ model User {
   problemReportsHandled  ProblemReport[]                @relation("ReportHandler")
   conversations          ConversationParticipant[]
   messages               Message[]
+  messageReactions       MessageReaction[]
   discussionThreads      DiscussionThread[]
   discussionReplies      DiscussionReply[]
   calendarEvents         CalendarEvent[]
@@ -873,6 +876,7 @@ model Class {
   invitations         ClassInvitation[]
   classroomLocations  ClassroomLocation[]
   attendanceSessions  AttendanceSession[]
+  excuseRequests      AttendanceExcuseRequest[]
   modules             LearningModule[]
   resources           LearningResource[]
   assignments         Assignment[]
@@ -983,17 +987,19 @@ model File {
   replyId             String?
   studentAnswerId     String?
   correctionRequestId String?
+  excuseRequestId     String?
 
   owner             User                         @relation("FileOwner", fields: [ownerId], references: [id], onDelete: Restrict)
   avatarOf          User?                        @relation("UserAvatar")
   assignment        Assignment?                  @relation(fields: [assignmentId], references: [id], onDelete: SetNull)
   submission        AssignmentSubmission?        @relation(fields: [submissionId], references: [id], onDelete: Restrict)
-  announcement      Announcement?                @relation(fields: [announcementId], references: [id], onDelete: SetNull)
+  announcement      Announcement?               @relation(fields: [announcementId], references: [id], onDelete: SetNull)
   message           Message?                     @relation(fields: [messageId], references: [id], onDelete: SetNull)
   thread            DiscussionThread?            @relation(fields: [threadId], references: [id], onDelete: SetNull)
   reply             DiscussionReply?             @relation(fields: [replyId], references: [id], onDelete: SetNull)
   studentAnswer     StudentAnswer?               @relation(fields: [studentAnswerId], references: [id], onDelete: Restrict)
   correctionRequest AttendanceCorrectionRequest? @relation(fields: [correctionRequestId], references: [id], onDelete: Restrict)
+  excuseRequest     AttendanceExcuseRequest?     @relation(fields: [excuseRequestId], references: [id], onDelete: Restrict)
   resources         LearningResource[]
   aiReferences      AIModuleReference[]
 
@@ -1006,6 +1012,7 @@ model File {
   @@index([replyId])
   @@index([studentAnswerId])
   @@index([correctionRequestId])
+  @@index([excuseRequestId])
 }
 
 /// The bytes of uploaded files when STORAGE_DRIVER=database (hosts without a lasting disk).
@@ -1162,6 +1169,32 @@ model AttendanceCorrectionRequest {
   files      File[]
 
   @@index([sessionId])
+  @@index([studentId, status])
+}
+
+/// An excuse letter for one class date, filed before or after the meeting. The date must be a day
+/// the class actually meets: a request for a date with no class is refused, and the answer carries
+/// the next real class dates so the student can pick the right one instead.
+model AttendanceExcuseRequest {
+  id           String        @id @default(cuid())
+  classId      String
+  studentId    String
+  /// The class date being excused, as "YYYY-MM-DD" in the institution timezone.
+  forDate      String
+  reason       String
+  status       RequestStatus @default(PENDING)
+  reviewedById String?
+  reviewedAt   DateTime?     @db.Timestamptz(3)
+  reviewNote   String?
+  createdAt    DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime      @updatedAt @db.Timestamptz(3)
+
+  class      Class  @relation(fields: [classId], references: [id], onDelete: Cascade)
+  student    User   @relation("ExcuseLetterStudent", fields: [studentId], references: [id], onDelete: Restrict)
+  reviewedBy User?  @relation("ExcuseLetterReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  files      File[]
+
+  @@index([classId, forDate])
   @@index([studentId, status])
 }
 
@@ -1391,6 +1424,8 @@ model Assignment {
   rubricId          String?
   /// Set once the "due soon" reminder has been sent, so it is never sent twice.
   reminderSentAt    DateTime?       @db.Timestamptz(3)
+  /// Set once the "opening soon" reminder has been sent, so it is never sent twice.
+  openingReminderSentAt DateTime?   @db.Timestamptz(3)
   createdById       String
   createdAt         DateTime        @default(now()) @db.Timestamptz(3)
   updatedAt         DateTime        @updatedAt @db.Timestamptz(3)
@@ -1562,6 +1597,8 @@ model Quiz {
   /// Set by the teacher's "Publish results" action (used when resultVisibility = MANUAL).
   resultsPublishedAt DateTime?        @db.Timestamptz(3)
   reminderSentAt     DateTime?        @db.Timestamptz(3)
+  /// Set once the "opening soon" reminder has been sent, so it is never sent twice.
+  openingReminderSentAt DateTime?     @db.Timestamptz(3)
   createdById        String
   createdAt          DateTime         @default(now()) @db.Timestamptz(3)
   updatedAt          DateTime         @updatedAt @db.Timestamptz(3)
@@ -2155,8 +2192,25 @@ model Message {
   conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   sender       User         @relation(fields: [senderId], references: [id], onDelete: Restrict)
   attachments  File[]
+  reactions    MessageReaction[]
 
   @@index([conversationId, createdAt])
+}
+
+/// One reaction per person per message: choosing another reaction replaces the first.
+/// `kind` is one of the reaction keys the messages module knows (kudos, love, clap, haha, wow, think).
+model MessageReaction {
+  id        String   @id @default(cuid())
+  messageId String
+  userId    String
+  kind      String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId])
+  @@index([messageId])
 }
 
 model DiscussionThread {

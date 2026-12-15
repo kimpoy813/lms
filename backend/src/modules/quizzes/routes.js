@@ -30,6 +30,7 @@ import { matchingCategoryId, matchingLessonId, matchingModuleId, resolveTargetCl
 import { recordGrade, syncLinkedItem } from '../gradebook/service.js';
 import { quizOutcome } from './attemptScore.js';
 import { defaultBankFor, questionFingerprint, questionProblems, questionTextKey, readImportRequest, saveQuestion } from './banks.js';
+import { liveSnapshot, quizLiveTouched } from './live.js';
 import { MAX_ACCESS_CODE_LENGTH, adjustedScore, daysLate, isLate, lateDecision, lateDeductionPercent, lateOutcome, latenessText } from './lateWork.js';
 import { LEAVING_KINDS, MAX_WARNINGS, VIOLATION_KINDS, durationText, pageOpening, reopenClock, rulesApply, secondsLeftWhenEnded, violationOutcome, violationText } from './rules.js';
 
@@ -312,13 +313,31 @@ const fullQuiz = (id, db = prisma) => db.quiz.findUnique({ where: { id }, includ
 
 async function announce(quiz, cls) {
   const tz = await getTimeZone();
+  const opensLater = quiz.availableFrom && quiz.availableFrom > new Date();
   const parts = [classLabel(cls)];
-  if (quiz.timeLimitMin) parts.push(`${quiz.timeLimitMin} min`);
+  if (quiz.timeLimitMinutes) parts.push(`${quiz.timeLimitMinutes} min`);
   if (quiz.availableUntil) parts.push(`Closes ${formatDateTimeInZone(quiz.availableUntil, tz)}`);
+  if (opensLater) parts.push(`Opens ${formatDateTimeInZone(quiz.availableFrom, tz)}`);
   await notify(await enrolledStudentIds(cls.id), {
     type: 'quiz.published',
     title: `New ${quiz.kind.toLowerCase()} in ${classLabel(cls)}: ${quiz.title}`,
-    body: `${parts.join(' · ')}. Open Discenda to review details and start when ready.`,
+    body: `${parts.join(' · ')}. ${opensLater ? 'Open Discenda to review the details.' : 'Open Discenda to review details and start when ready.'}`,
+    link: `/classes/${cls.id}/quizzes/${quiz.id}`,
+    classId: cls.id,
+  });
+}
+
+/** The window or time limit of a quiz the class can already see changed: their plans for when to take it just moved. */
+async function announceUpdate(quiz, cls) {
+  const tz = await getTimeZone();
+  const when = [];
+  if (quiz.availableFrom) when.push(`Opens ${formatDateTimeInZone(quiz.availableFrom, tz)}`);
+  if (quiz.availableUntil) when.push(`closes ${formatDateTimeInZone(quiz.availableUntil, tz)}`);
+  if (quiz.timeLimitMinutes) when.push(`${quiz.timeLimitMinutes} min`);
+  await notify(await enrolledStudentIds(cls.id), {
+    type: 'quiz.updated',
+    title: `Updated: ${quiz.title}`,
+    body: `${classLabel(cls)} — ${when.length ? when.join(' · ') : 'the dates were changed'}.`,
     link: `/classes/${cls.id}/quizzes/${quiz.id}`,
     classId: cls.id,
   });
@@ -471,6 +490,7 @@ quizzesRouter.patch('/:quizId', validate({ params: quizParams, body: patchOf(bod
   }
   const wasVisible = isPublished(quiz);
   const closeChanged = b.availableUntil !== undefined && (b.availableUntil?.getTime() ?? null) !== (quiz.availableUntil?.getTime() ?? null);
+  const openChanged = b.availableFrom !== undefined && (b.availableFrom?.getTime() ?? null) !== (quiz.availableFrom?.getTime() ?? null);
   await prisma.$transaction(async (tx) => {
     await tx.quiz.update({
       where: { id: quiz.id },
@@ -485,6 +505,7 @@ quizzesRouter.patch('/:quizId', validate({ params: quizParams, body: patchOf(bod
         ...(b.accessCode !== undefined ? { accessCodeHash: b.accessCode === null ? null : await hashPassword(b.accessCode) } : {}),
         ...(placementChanged ? { moduleId: nextModuleId, lessonId: nextLessonId } : {}),
         ...(closeChanged ? { reminderSentAt: null } : {}),
+        ...(openChanged ? { openingReminderSentAt: null } : {}),
         ...publication,
       },
     });
@@ -505,7 +526,9 @@ quizzesRouter.patch('/:quizId', validate({ params: quizParams, body: patchOf(bod
     }
   });
   const full = await fullQuiz(quiz.id);
+  const limitChanged = b.timeLimitMinutes !== undefined && b.timeLimitMinutes !== quiz.timeLimitMinutes;
   if (!wasVisible && full.status === 'PUBLISHED') await announce(full, cls);
+  else if (wasVisible && isPublished(full) && (closeChanged || openChanged || limitChanged)) await announceUpdate(full, cls);
   ok(res, manageView(full, new Date()));
 });
 
@@ -647,6 +670,7 @@ quizzesRouter.post(
       const wasVisible = isPublished(target);
       const resultVisibility = quiz.resultVisibility === 'AFTER_CLOSE' && !quiz.availableUntil ? 'MANUAL' : quiz.resultVisibility;
       const closeChanged = (quiz.availableUntil?.getTime() ?? null) !== (target.availableUntil?.getTime() ?? null);
+      const openChanged = (quiz.availableFrom?.getTime() ?? null) !== (target.availableFrom?.getTime() ?? null);
       // Late work is only valid when the closing time it is counted from is present.
       const lateWork = {
         lateWorkEnabled: quiz.lateWorkEnabled && Boolean(quiz.availableUntil),
@@ -676,6 +700,7 @@ quizzesRouter.post(
             resultVisibility,
             answerVisibility: quiz.answerVisibility,
             ...(closeChanged ? { reminderSentAt: null } : {}),
+            ...(openChanged ? { openingReminderSentAt: null } : {}),
             ...pub,
           },
         });
@@ -695,6 +720,7 @@ quizzesRouter.post(
         return tx.quiz.findUnique({ where: { id: target.id } });
       });
       if (!wasVisible && updated.status === 'PUBLISHED') await announce(updated, access.cls);
+      else if (wasVisible && isPublished(updated, now) && (closeChanged || openChanged || quiz.timeLimitMinutes !== target.timeLimitMinutes)) await announceUpdate(updated, access.cls);
       synced.push({ id: updated.id, classId: updated.classId, classLabel: classLabel(access.cls), status: updated.status });
     }
     ok(res, { synced, skipped });
@@ -1246,6 +1272,7 @@ quizzesRouter.post('/:quizId/attempts', requireRole('STUDENT'), validate({ param
     // So the page can say what the lateness costs before the student starts answering.
     ...(result.late ? { late: { days: daysLate(quiz.availableUntil, new Date()), percent: result.attempt.lateMark === 'EXCUSED' ? 0 : lateDeductionPercent(quiz, daysLate(quiz.availableUntil, new Date())) } } : {}),
   });
+  quizLiveTouched(quiz.id, result.resumed ? 'resumed' : 'started');
 });
 
 async function answerFiles(answerIds) {
@@ -1435,6 +1462,7 @@ attemptsRouter.put('/:attemptId/answers/:position', requireRole('STUDENT'), vali
     }
   });
   ok(res, { position: answer.position, savedAt: now, answered: isAnswered(response === undefined ? answer.response : response), deadlineAt: attempt.deadlineAt, serverTime: now });
+  quizLiveTouched(attempt.quizId, 'saved');
 });
 
 attemptsRouter.post('/:attemptId/submit', requireRole('STUDENT'), validate({ params: attemptParams }), async (req, res) => {
@@ -1446,6 +1474,7 @@ attemptsRouter.post('/:attemptId/submit', requireRole('STUDENT'), validate({ par
   if (attempt.status === 'IN_PROGRESS') await closeAttempt(attempt.id, { auto: isOverdue(attempt, now), now });
   const fresh = await prisma.quizAttempt.findUnique({ where: { id: attempt.id }, include: attemptInclude });
   ok(res, await studentAttemptView(fresh, new Date()));
+  quizLiveTouched(attempt.quizId, 'submitted');
 });
 
 /**
@@ -1477,6 +1506,7 @@ attemptsRouter.post(
     // Seen back on the page: if it is opened anew from here on, it was closed without a word (see /open).
     if (back && attempt.awaySince) await prisma.quizAttempt.updateMany({ where: { id: attempt.id, status: 'IN_PROGRESS' }, data: { awaySince: null } });
     noContent(res);
+    quizLiveTouched(attempt.quizId, 'signal');
   },
 );
 
@@ -1566,6 +1596,7 @@ attemptsRouter.post(
     if (result.ended) await announceTermination({ attempt, quiz, cls: access.cls, student: req.user, kind });
     const { ended: _ended, ...answer } = result;
     ok(res, answer);
+    quizLiveTouched(attempt.quizId, 'violation');
   },
 );
 
@@ -1648,6 +1679,7 @@ attemptsRouter.post('/:attemptId/open', requireRole('STUDENT'), validate({ param
   });
   if (result.ended) await announceTermination({ attempt, quiz, cls: access.cls, student: req.user, kind });
   const { ended: _ended, ...answer } = result;
+  quizLiveTouched(attempt.quizId, result.ended ? 'violation' : 'opened');
   return ok(res, answer);
 });
 
@@ -1750,6 +1782,16 @@ function markedAgain(answer) {
 const markableAttempts = (quizId) => ({ quizId, status: { in: FINISHED }, terminatedAt: null });
 /** The questions whose answer is typed and held against a key: where a better comparison can change a mark. */
 const TYPED_ANSWERS = ['SHORT_ANSWER', 'IDENTIFICATION', 'FILL_BLANKS', 'MODIFIED_TRUE_FALSE'];
+
+/**
+ * The live monitor of a quiz in progress: one row per enrolled student with their progress,
+ * own clock, presence and rule violations, plus the recent activity across all attempts.
+ * The dashboard refreshes this when the `quiz:live` socket event nudges it (see live.js).
+ */
+quizzesRouter.get('/:quizId/live', validate({ params: quizParams }), async (req, res) => {
+  const { quiz } = await loadManaged(req, { writable: false });
+  ok(res, await liveSnapshot(quiz));
+});
 
 quizzesRouter.get('/:quizId/results', validate({ params: quizParams }), async (req, res) => {
   const { quiz } = await loadManaged(req, { writable: false });
@@ -1940,6 +1982,7 @@ attemptsRouter.post(
       link: `/classes/${access.cls.id}/quizzes/${quiz.id}`, classId: access.cls.id,
     });
     ok(res, await teacherAttemptView(await prisma.quizAttempt.findUnique({ where: { id: attempt.id }, include: attemptInclude })));
+    quizLiveTouched(attempt.quizId, 'reopened');
   },
 );
 
@@ -1982,6 +2025,7 @@ attemptsRouter.post('/:attemptId/count-answers', validate({ params: attemptParam
     link: `/classes/${access.cls.id}/quizzes/${quiz.id}`, classId: access.cls.id,
   });
   ok(res, await teacherAttemptView(await prisma.quizAttempt.findUnique({ where: { id: attempt.id }, include: attemptInclude })));
+  quizLiveTouched(attempt.quizId, 'counted');
 });
 
 /**
@@ -2136,6 +2180,7 @@ attemptsRouter.delete('/:attemptId', validate({ params: attemptParams, body: z.o
   });
   await notify([attempt.studentId], { type: 'quiz.attempt.reset', title: `You can retake: ${attempt.quiz.title}`, body: reason, link: `/classes/${access.cls.id}/quizzes/${attempt.quizId}`, classId: access.cls.id });
   noContent(res);
+  quizLiveTouched(attempt.quizId, 'voided');
 });
 
 const release = (publish) => async (req, res) => {

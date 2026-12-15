@@ -24,6 +24,9 @@ import { attachFiles, fileSummary } from '../../services/storage.js';
 export const messagesRouter = Router();
 messagesRouter.use(requireAuth);
 
+/** The reaction set the web app draws (see components/Reactions.jsx). One per person per message. */
+export const REACTION_KINDS = ['KUDOS', 'LOVE', 'CLAP', 'HAHA', 'WOW', 'THINK'];
+
 const person = { id: true, firstName: true, lastName: true, role: true, status: true, avatarFileId: true };
 const personView = (u) => ({ id: u.id, name: fullName(u), role: u.role, avatarFileId: u.avatarFileId ?? null, active: u.status === 'ACTIVE' });
 const directKey = (a, b) => [a, b].sort().join(':');
@@ -71,10 +74,17 @@ async function loadConversation(user, id) {
   return { conversation, me, other };
 }
 
-const messageView = (m) => ({
+/** Counts per reaction kind in the order the picker shows them, and whether the viewer's own is among them. */
+function reactionSummary(reactions, viewerId) {
+  const mine = reactions.find((r) => r.userId === viewerId)?.kind ?? null;
+  return REACTION_KINDS.map((kind) => ({ kind, count: reactions.filter((r) => r.kind === kind).length, mine: mine === kind })).filter((r) => r.count > 0);
+}
+
+const messageView = (m, viewerId) => ({
   id: m.id, conversationId: m.conversationId, senderId: m.senderId, createdAt: m.createdAt, deleted: Boolean(m.deletedAt),
   body: m.deletedAt ? '' : m.body,
   attachments: m.deletedAt ? [] : (m.attachments ?? []).filter((f) => !f.deletedAt).map(fileSummary),
+  reactions: m.deletedAt ? [] : reactionSummary(m.reactions ?? [], viewerId),
 });
 
 export async function unreadCount(userId) {
@@ -159,7 +169,7 @@ messagesRouter.get(
     const cursor = before ? await prisma.message.findFirst({ where: { id: before, conversationId: conversation.id }, select: { createdAt: true } }) : null;
     const rows = await prisma.message.findMany({
       where: { conversationId: conversation.id, ...(cursor ? { createdAt: { lt: cursor.createdAt } } : {}) },
-      include: { attachments: true }, orderBy: { createdAt: 'desc' }, take: limit + 1,
+      include: { attachments: true, reactions: true }, orderBy: { createdAt: 'desc' }, take: limit + 1,
     });
     const hasMore = rows.length > limit;
     ok(res, {
@@ -167,7 +177,7 @@ messagesRouter.get(
       with: other ? personView(other.user) : null,
       canSend: other ? await canWriteTo(req.user, other.user, conversation.id) : false,
       otherLastReadAt: other?.lastReadAt ?? null,
-      messages: rows.slice(0, limit).reverse().map(messageView),
+      messages: rows.slice(0, limit).reverse().map((m) => messageView(m, req.user.id)),
       hasMore,
     });
   },
@@ -189,9 +199,9 @@ messagesRouter.post(
       await attachFiles(tx, { fileIds, ownerId: req.user.id, field: 'messageId', parentId: row.id, max: 5 });
       await tx.conversation.update({ where: { id: conversation.id }, data: { lastMessageAt: now } });
       await tx.conversationParticipant.update({ where: { conversationId_userId: { conversationId: conversation.id, userId: req.user.id } }, data: { lastReadAt: now } });
-      return tx.message.findUnique({ where: { id: row.id }, include: { attachments: true } });
+      return tx.message.findUnique({ where: { id: row.id }, include: { attachments: true, reactions: true } });
     });
-    const view = messageView(message);
+    const view = messageView(message, req.user.id);
     emitToUser(other.userId, 'message:new', { ...view, from: { id: req.user.id, name: fullName(req.user) } });
     emitToUser(req.user.id, 'message:sent', view);
     if (pushConfigured()) {
@@ -232,4 +242,61 @@ messagesRouter.delete('/messages/:messageId', validate({ params: idParams('messa
     for (const p of message.conversation.participants) emitToUser(p.userId, 'message:deleted', { id: message.id, conversationId: message.conversationId });
   }
   noContent(res);
+});
+
+// ── Reactions ─────────────────────────────────────────────────────────────────────
+// A reaction is one per person per message: choosing another one replaces it, choosing the same
+// one again takes it back. Both people in the conversation see the change at once.
+
+async function loadReactableMessage(req) {
+  const message = await prisma.message.findUnique({
+    where: { id: req.valid.params.messageId },
+    include: { conversation: { include: { participants: { select: { userId: true } } } } },
+  });
+  if (!message || message.deletedAt) throw notFound('Message');
+  if (!message.conversation.participants.some((p) => p.userId === req.user.id)) throw notFound('Message');
+  return message;
+}
+
+async function react(message, userId) {
+  const reactions = await prisma.messageReaction.findMany({ where: { messageId: message.id }, select: { userId: true, kind: true } });
+  return { messageId: message.id, conversationId: message.conversationId, reactions: reactionSummary(reactions, userId) };
+}
+
+function announceReaction(message, view) {
+  for (const p of message.conversation.participants) emitToUser(p.userId, 'message:reaction', view);
+}
+
+/** Set my reaction (or take it back when it is the same one I already gave). */
+messagesRouter.put(
+  '/messages/:messageId/reactions',
+  validate({ params: idParams('messageId'), body: z.object({ kind: z.enum(REACTION_KINDS) }) }),
+  async (req, res) => {
+    const message = await loadReactableMessage(req);
+    const { kind } = req.valid.body;
+    await prisma.$transaction(async (tx) => {
+      const existing = await tx.messageReaction.findUnique({ where: { messageId_userId: { messageId: message.id, userId: req.user.id } } });
+      if (existing?.kind === kind) {
+        await tx.messageReaction.delete({ where: { messageId_userId: { messageId: message.id, userId: req.user.id } } });
+      } else {
+        await tx.messageReaction.upsert({
+          where: { messageId_userId: { messageId: message.id, userId: req.user.id } },
+          create: { messageId: message.id, userId: req.user.id, kind },
+          update: { kind },
+        });
+      }
+    });
+    const view = await react(message, req.user.id);
+    announceReaction(message, view);
+    ok(res, view);
+  },
+);
+
+/** Take back the reaction I gave, if any. */
+messagesRouter.delete('/messages/:messageId/reactions', validate({ params: idParams('messageId') }), async (req, res) => {
+  const message = await loadReactableMessage(req);
+  await prisma.messageReaction.deleteMany({ where: { messageId: message.id, userId: req.user.id } });
+  const view = await react(message, req.user.id);
+  announceReaction(message, view);
+  ok(res, view);
 });

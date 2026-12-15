@@ -181,6 +181,21 @@ async function announceModule(mod, cls) {
   });
 }
 
+/**
+ * A lesson went live in a module students can already see. A module that was just created and
+ * published for a bulk copy announces itself via announceModule — one notice, not two.
+ */
+async function announceLesson(lesson, mod, cls) {
+  if (lesson.status !== 'PUBLISHED' || !isPublished(mod)) return;
+  await notify(await enrolledStudentIds(cls.id), {
+    type: 'lesson.published',
+    title: `New lesson in ${classLabel(cls)}: ${lesson.title}`,
+    body: `"${lesson.title}" is now available in the module "${mod.title}".`,
+    link: `/classes/${cls.id}/modules/${mod.id}`,
+    classId: cls.id,
+  });
+}
+
 const createModuleBody = moduleBody.extend({
   targetClassIds: z.array(zId).max(50).default([]),
 });
@@ -568,7 +583,7 @@ async function assertLessonPrerequisite(moduleId, prerequisiteLessonId, selfId) 
 }
 
 contentRouter.post('/modules/:moduleId/lessons', validate({ params: idParams('moduleId'), body: createLessonBody }), async (req, res) => {
-  const { mod } = await loadManagedModule(req);
+  const { mod, cls } = await loadManagedModule(req);
   const body = req.valid.body;
   await assertLessonPrerequisite(mod.id, body.prerequisiteLessonId, null);
   const targets = await resolveLessonTargets(req.user, mod.classId, body);
@@ -626,6 +641,16 @@ contentRouter.post('/modules/:moduleId/lessons', validate({ params: idParams('mo
 
   for (const c of extra) {
     if (c.autoMod?.status === 'PUBLISHED') await announceModule(c.autoMod, c.cls);
+  }
+  // The lesson went live in modules that were already there: those classes hear about it now.
+  if (body.status === 'PUBLISHED') {
+    await announceLesson(primary, mod, cls);
+    for (const c of extra) {
+      if (!c.autoMod) {
+        const targetMod = await prisma.learningModule.findUnique({ where: { id: c.lesson.moduleId } });
+        if (targetMod) await announceLesson(c.lesson, targetMod, c.cls);
+      }
+    }
   }
   const detail = await lessonDetail(req.user, primary.id);
   created(res, extra.length > 0 ? { ...detail, createdCopies: extra.map((c) => ({ id: c.lesson.id, moduleId: c.lesson.moduleId, classId: c.cls.id, classLabel: classLabel(c.cls), status: c.lesson.status })) } : detail);
@@ -870,10 +895,10 @@ async function loadManagedLesson(req) {
 }
 
 contentRouter.patch('/lessons/:lessonId', validate({ params: idParams('lessonId'), body: patchOf(lessonBody) }), async (req, res) => {
-  const { lesson } = await loadManagedLesson(req);
+  const { lesson, cls } = await loadManagedLesson(req);
   const body = req.valid.body;
   if (body.prerequisiteLessonId !== undefined) await assertLessonPrerequisite(lesson.moduleId, body.prerequisiteLessonId, lesson.id);
-  await prisma.lesson.update({
+  const updated = await prisma.lesson.update({
     where: { id: lesson.id },
     data: {
       ...(body.title !== undefined ? { title: plainText(body.title, 200) } : {}),
@@ -887,6 +912,8 @@ contentRouter.patch('/lessons/:lessonId', validate({ params: idParams('lessonId'
       ...(body.prerequisiteLessonId !== undefined ? { prerequisiteLessonId: body.prerequisiteLessonId } : {}),
     },
   });
+  // Draft → published: a lesson went live for the class (if the module is already visible).
+  if (body.status === 'PUBLISHED' && lesson.status !== 'PUBLISHED') await announceLesson(updated, lesson.module, cls);
   ok(res, await lessonDetail(req.user, lesson.id));
 });
 

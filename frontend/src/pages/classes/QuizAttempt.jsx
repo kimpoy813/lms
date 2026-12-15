@@ -459,7 +459,47 @@ function Taking({ attempt, back, onFinished, onClosedElsewhere }) {
   const urgent = showTimer && remaining <= 60;
   const soon = showTimer && remaining <= 300;
 
-  const go = (i) => { setIndex(Math.max(0, Math.min(questions.length - 1, i))); setPalette(false); window.scrollTo({ top: 0 }); };
+  const go = (i) => { setIndex(Math.max(0, Math.min(questions.length - 1, i))); setPalette(false); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+  /** The nearest question without an answer, searching forward from here and wrapping around. */
+  const jumpUnanswered = () => {
+    for (let step = 0; step < questions.length; step += 1) {
+      const i = (index + step) % questions.length;
+      if (answers[questions[i].position].response == null) return go(i);
+    }
+  };
+  const jumpFlagged = () => {
+    for (let step = 0; step < questions.length; step += 1) {
+      const i = (index + step) % questions.length;
+      if (answers[questions[i].position].flagged) return go(i);
+    }
+  };
+
+  // Keyboard: arrows move between questions, digits answer choices — never while typing in a
+  // field, and not while a dialog is up.
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.altKey || e.ctrlKey || e.metaKey || ended || confirm || warning) return;
+      const el = e.target;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return;
+      if (e.key === 'ArrowLeft') { e.preventDefault(); go(index - 1); return; }
+      if (e.key === 'ArrowRight') { e.preventDefault(); go(index + 1); return; }
+      if (!/^[1-9]$/.test(e.key)) return;
+      const q = questions[index];
+      const kind = q.question.type;
+      if (!['MULTIPLE_CHOICE', 'TRUE_FALSE', 'MULTIPLE_RESPONSE'].includes(kind)) return;
+      const choice = q.question.choices[Number(e.key) - 1];
+      if (!choice) return;
+      if (kind === 'MULTIPLE_RESPONSE') {
+        const chosen = answers[q.position].response?.choiceIds ?? [];
+        const next = chosen.includes(choice.id) ? chosen.filter((id) => id !== choice.id) : [...chosen, choice.id];
+        change(q.position, { response: next.length ? { choiceIds: next } : null }, 150);
+      } else {
+        change(q.position, { response: { choiceId: choice.id } }, 150);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
 
   // The parts of this attempt, in the order they are taken; a quiz without parts is one group.
   const parts = attempt.parts ?? [];
@@ -494,6 +534,8 @@ function Taking({ attempt, back, onFinished, onClosedElsewhere }) {
         <li className="flex items-center gap-1.5"><span className="size-3 rounded border border-line bg-surface" />Not yet</li>
         <li className="flex items-center gap-1.5"><Flag className="size-3 fill-warn text-warn" />Flagged</li>
       </ul>
+      <p className="mt-2 text-xs text-faint">On a keyboard: <kbd className="rounded border border-line px-1 py-px">←</kbd> <kbd className="rounded border border-line px-1 py-px">→</kbd> move between questions, <kbd className="rounded border border-line px-1 py-px">1</kbd>–<kbd className="rounded border border-line px-1 py-px">9</kbd> answer.</p>
+      {unanswered > 0 && <Button variant="secondary" size="sm" className="mt-3 w-full" data-testid="jump-unanswered" onClick={jumpUnanswered}>Jump to an unanswered question</Button>}
     </nav>
   );
 
@@ -629,6 +671,12 @@ function Taking({ attempt, back, onFinished, onClosedElsewhere }) {
       <ConfirmDialog open={confirm} onClose={() => !submitting && setConfirm(false)} onConfirm={() => submit(false)} loading={submitting} tone="primary" title="Submit your answers?" confirmLabel="Submit">
         {unanswered > 0 ? <p className="mb-2 flex items-start gap-2 font-medium text-warn"><AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />{plural(unanswered, 'question')} {unanswered === 1 ? 'has' : 'have'} no answer yet.</p> : <p className="mb-2 flex items-center gap-2 font-medium text-ok"><CheckCircle2 className="size-4" aria-hidden="true" />Every question is answered.</p>}
         {flaggedCount > 0 && <p className="mb-2">{plural(flaggedCount, 'question')} flagged for review.</p>}
+        {(unanswered > 0 || flaggedCount > 0) && (
+          <div className="mb-2 flex flex-wrap gap-2">
+            {unanswered > 0 && <Button size="sm" variant="secondary" data-testid="dialog-jump-unanswered" onClick={() => { setConfirm(false); jumpUnanswered(); }}>Go to an unanswered question</Button>}
+            {flaggedCount > 0 && <Button size="sm" variant="secondary" data-testid="dialog-jump-flagged" onClick={() => { setConfirm(false); jumpFlagged(); }}>Review a flagged question</Button>}
+          </div>
+        )}
         <p>You cannot change your answers after submitting.</p>
       </ConfirmDialog>
 

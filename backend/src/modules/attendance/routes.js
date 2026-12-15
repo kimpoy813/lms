@@ -3,11 +3,11 @@ import { Router } from 'express';
 import { env } from '../../config/env.js';
 import { z } from 'zod';
 import { lockKey, prisma } from '../../db/prisma.js';
-import { conflict, fieldErrors, notFound } from '../../lib/errors.js';
+import { conflict, fieldErrors, forbidden, notFound } from '../../lib/errors.js';
 import { exportFormat, sendTable } from '../../lib/exporter.js';
 import { created, fullName, idParams, noContent, ok, patchOf, round, zDateKey, zId, zTime } from '../../lib/http.js';
 import { plainText } from '../../lib/sanitize.js';
-import { addDays, atTime, dateKey, dateKeyToDb, timeKey } from '../../lib/time.js';
+import { addDays, atTime, dateKey, dateKeyToDb, dbToDateKey, timeKey } from '../../lib/time.js';
 import { randomDigits, randomToken } from '../../lib/tokens.js';
 import { assertPermission, requireAuth, requireRole } from '../../middleware/auth.js';
 import { checkInLimiter } from '../../middleware/rateLimit.js';
@@ -22,6 +22,7 @@ import {
   STATUSES, attendancePolicy, attendanceRate, checkIn, classAttendanceSummary, closeSession, currentQrToken, recordView,
   sessionCounts, studentSessionView, teacherRecordView,
 } from './service.js';
+import { classDayInfo, noClassSentence } from './classDays.js';
 
 export const attendanceRouter = Router();
 attendanceRouter.use(requireAuth);
@@ -478,6 +479,12 @@ attendanceRouter.post('/sessions/:sessionId/cancel', validate({ params: sessionP
   await prisma.$transaction(async (tx) => {
     await tx.attendanceSession.update({ where: { id: session.id }, data: { status: 'CANCELLED', cancelledAt: new Date(), cancelReason: req.valid.body.reason } });
     await audit(req, { action: 'attendance.session.cancel', entityType: 'AttendanceSession', entityId: session.id, classId: session.classId, summary: `Cancelled attendance session: ${req.valid.body.reason}` }, tx);
+    // The class did not meet after all: any excuse letter waiting for that date is resolved on
+    // its own — there is nothing left to excuse and nothing for the teacher to review.
+    await tx.attendanceExcuseRequest.updateMany({
+      where: { classId: session.classId, forDate: dbToDateKey(session.date), status: 'PENDING' },
+      data: { status: 'APPROVED', reviewedById: req.user.id, reviewedAt: new Date(), reviewNote: 'The class meeting was cancelled — no excuse needed.' },
+    });
   });
   emitToRoom(`attendance:${session.id}`, 'attendance:update', { sessionId: session.id, type: 'closed' });
   ok(res, await teacherSessionDetail(session.id));
@@ -836,6 +843,179 @@ attendanceRouter.post('/corrections/:correctionId/approve', requireRole('TEACHER
 });
 attendanceRouter.post('/corrections/:correctionId/reject', requireRole('TEACHER', 'ADMIN'), validate({ params: idParams('correctionId'), body: decisionBody }), async (req, res) => {
   await decideCorrection(req, false);
+  ok(res, { status: 'REJECTED' });
+});
+
+// ── Excuse letters for a class date ───────────────────────────────────────────
+// A student asks to be excused for one date of the class — before the absence ("I will be away on
+// Friday") or after it. The date is checked against the class's weekly meetings and the school
+// calendar first: a date with no class never becomes a request. The refusal carries the reason
+// and the next real class dates, so the student can put the letter on the right day with one tap.
+
+function excuseView(e) {
+  return {
+    id: e.id,
+    classId: e.classId,
+    forDate: e.forDate,
+    type: 'EXCUSE',
+    reason: e.reason,
+    status: e.status,
+    reviewNote: e.reviewNote,
+    reviewedAt: e.reviewedAt,
+    createdAt: e.createdAt,
+    student: e.student ? { id: e.student.id, name: fullName(e.student) } : undefined,
+    files: (e.files ?? []).map(fileSummary),
+  };
+}
+
+/** The class with its weekly meetings, for the schedule checks below. */
+async function classWithSchedule(user, classId) {
+  const access = await loadClassAccess(user, classId);
+  const schedules = await prisma.classSchedule.findMany({ where: { classId }, orderBy: [{ dayOfWeek: 'asc' }, { startTime: 'asc' }] });
+  return { access, cls: { ...access.cls, schedules } };
+}
+
+/** The schedule guard itself: refuse a date with no class, and say when the next class is. */
+async function assertClassDay(cls, forDate, tz) {
+  const info = await classDayInfo(cls, forDate, tz);
+  if (!info.isClassDay) {
+    const next = info.nextDates.length > 0
+      ? ` Your next class ${info.nextDates.length === 1 ? 'is' : 'dates are'} ${info.nextDates.join(', ')}.`
+      : '';
+    throw conflict(`${noClassSentence(info)}${info.note ? ` ${info.note}` : ''}${next}`, 'NO_CLASS_ON_DATE', info);
+  }
+  return info;
+}
+
+/** Can this date still take an excuse letter? Used by the checker and the filing itself. */
+attendanceRouter.get(
+  '/excuse-check',
+  validate({ query: z.object({ classId: zId, date: zDateKey }) }),
+  async (req, res) => {
+    const { classId, date } = req.valid.query;
+    const { access, cls } = await classWithSchedule(req.user, classId);
+    if (!access.isStudent && !access.canManage) throw notFound('Class');
+    const tz = await getTimeZone();
+    ok(res, await classDayInfo(cls, date, tz));
+  },
+);
+
+const excuseBody = z.object({
+  classId: zId,
+  forDate: zDateKey,
+  reason: z.string().trim().min(10, 'Please explain in at least 10 characters').max(1000),
+  fileIds: z.array(zId).max(5).default([]),
+});
+
+attendanceRouter.post('/excuse-letters', requireRole('STUDENT'), validate({ body: excuseBody }), async (req, res) => {
+  const body = req.valid.body;
+  const { access, cls } = await classWithSchedule(req.user, body.classId);
+  if (!access.isStudent) throw forbidden('Only students enrolled in this class can do that.');
+  assertClassWritable(cls);
+  const tz = await getTimeZone();
+  // The fix for "there is no class that day": the request is not created at all, and the answer
+  // says why and when the class does meet — so no meaningless request reaches the teacher.
+  await assertClassDay(cls, body.forDate, tz);
+
+  const letter = await prisma.$transaction(async (tx) => {
+    await lockKey(tx, `excuse:${cls.id}:${req.user.id}:${body.forDate}`);
+    const pending = await tx.attendanceExcuseRequest.findFirst({ where: { classId: cls.id, studentId: req.user.id, forDate: body.forDate, status: 'PENDING' }, select: { id: true } });
+    if (pending) throw conflict('You already have a request waiting for your teacher for this date.', 'REQUEST_PENDING');
+    const row = await tx.attendanceExcuseRequest.create({
+      data: { classId: cls.id, studentId: req.user.id, forDate: body.forDate, reason: plainText(body.reason, 1000) },
+    });
+    await attachFiles(tx, { fileIds: body.fileIds, ownerId: req.user.id, field: 'excuseRequestId', parentId: row.id, max: 5 });
+    return tx.attendanceExcuseRequest.findUnique({ where: { id: row.id }, include: { files: true } });
+  });
+  await notify([cls.teacherId], {
+    type: 'attendance.correction_requested',
+    title: `${fullName(req.user)} submitted an excuse letter`,
+    body: `${classLabel(cls)} · ${body.forDate}`,
+    link: `/classes/${cls.id}/attendance?tab=requests`,
+    classId: cls.id,
+  });
+  created(res, excuseView(letter));
+});
+
+attendanceRouter.get(
+  '/excuse-letters',
+  validate({ query: z.object({ classId: zId.optional(), status: z.enum(['PENDING', 'APPROVED', 'REJECTED']).optional() }) }),
+  async (req, res) => {
+    const q = req.valid.query;
+    if (req.user.role === 'STUDENT') {
+      const rows = await prisma.attendanceExcuseRequest.findMany({
+        where: { studentId: req.user.id, ...(q.status ? { status: q.status } : {}), ...(q.classId ? { classId: q.classId } : {}) },
+        include: { files: { where: { deletedAt: null } } },
+        orderBy: { createdAt: 'desc' },
+        take: 200,
+      });
+      return ok(res, rows.map(excuseView));
+    }
+    const classIds = q.classId ? [(await requireClassManager(req.user, q.classId)).cls.id] : await classIdsFor(req.user);
+    const rows = await prisma.attendanceExcuseRequest.findMany({
+      where: { classId: { in: classIds }, ...(q.status ? { status: q.status } : {}) },
+      include: { files: { where: { deletedAt: null } }, student: { select: { id: true, firstName: true, lastName: true } } },
+      orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
+      take: 300,
+    });
+    ok(res, rows.map(excuseView));
+  },
+);
+
+async function decideExcuse(req, approve) {
+  const letter = await prisma.attendanceExcuseRequest.findUnique({
+    where: { id: req.valid.params.excuseId },
+    include: { student: { select: { id: true, firstName: true, lastName: true } }, class: { include: { course: { select: { code: true, title: true } }, section: { select: { name: true } } } } },
+  });
+  if (!letter) throw notFound('Request');
+  const access = await requireClassManager(req.user, letter.classId);
+  assertClassWritable(access.cls);
+  const note = req.valid.body.note ? plainText(req.valid.body.note, 500) : null;
+  if (!approve && !note) throw fieldErrors({ note: 'Tell the student why the request was not approved.' });
+
+  await prisma.$transaction(async (tx) => {
+    const claimed = await tx.attendanceExcuseRequest.updateMany({
+      where: { id: letter.id, status: 'PENDING' },
+      data: { status: approve ? 'APPROVED' : 'REJECTED', reviewedById: req.user.id, reviewedAt: new Date(), reviewNote: note },
+    });
+    if (claimed.count === 0) throw conflict('This request has already been decided.', 'ALREADY_DECIDED');
+    if (approve) {
+      // An approved letter carries into the attendance record of every meeting held on that date.
+      const sessions = await tx.attendanceSession.findMany({ where: { classId: letter.classId, date: dateKeyToDb(letter.forDate), status: { not: 'CANCELLED' } }, select: { id: true } });
+      for (const s of sessions) {
+        const before = await tx.attendanceRecord.findUnique({ where: { sessionId_studentId: { sessionId: s.id, studentId: letter.studentId } } });
+        const data = {
+          status: 'EXCUSED',
+          verificationMethod: 'CORRECTION_APPROVED',
+          verifiedById: req.user.id,
+          overrideReason: `Approved excuse letter for ${letter.forDate}${note ? `: ${note}` : ''}`.slice(0, 300),
+          checkInTime: null,
+        };
+        if (before) await tx.attendanceRecord.update({ where: { id: before.id }, data });
+        else await tx.attendanceRecord.create({ data: { sessionId: s.id, studentId: letter.studentId, ...data } });
+      }
+    }
+    await audit(req, {
+      action: approve ? 'attendance.excuse.approve' : 'attendance.excuse.reject',
+      entityType: 'AttendanceExcuseRequest', entityId: letter.id, classId: letter.classId,
+      summary: `${approve ? 'Approved' : 'Declined'} excuse letter of ${fullName(letter.student)} for ${letter.forDate}${note ? ` — ${note}` : ''}`,
+    }, tx);
+  });
+  await notify([letter.studentId], {
+    type: approve ? 'attendance.correction_approved' : 'attendance.correction_rejected',
+    title: `Your excuse letter was ${approve ? 'approved' : 'not approved'}`,
+    body: `${classLabel(letter.class)} · ${letter.forDate}${note ? ` — ${note}` : ''}`,
+    link: `/classes/${letter.classId}/attendance`,
+    classId: letter.classId,
+  });
+}
+
+attendanceRouter.post('/excuse-letters/:excuseId/approve', requireRole('TEACHER', 'ADMIN'), validate({ params: idParams('excuseId'), body: decisionBody }), async (req, res) => {
+  await decideExcuse(req, true);
+  ok(res, { status: 'APPROVED' });
+});
+attendanceRouter.post('/excuse-letters/:excuseId/reject', requireRole('TEACHER', 'ADMIN'), validate({ params: idParams('excuseId'), body: decisionBody }), async (req, res) => {
+  await decideExcuse(req, false);
   ok(res, { status: 'REJECTED' });
 });
 

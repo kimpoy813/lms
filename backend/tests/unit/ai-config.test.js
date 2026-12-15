@@ -20,7 +20,9 @@ afterEach(() => {
 /** The AI part of the configuration, as the application would read it in this environment. */
 async function aiWith(vars) {
   for (const key of KEYS) delete process.env[key];
-  Object.assign(process.env, vars);
+  // The application reads no .env file while NODE_ENV is "test" (config/env.js): these cases must
+  // stay hermetic on a machine whose backend/.env exists.
+  Object.assign(process.env, { NODE_ENV: 'test' }, vars);
   vi.resetModules();
   const { env } = await import('../../src/config/env.js');
   return env.ai;

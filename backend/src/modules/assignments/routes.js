@@ -250,9 +250,11 @@ async function resolveLinks(user, classId, { rubricId, moduleId, lessonId }) {
 
 async function announce(assignment, cls) {
   const tz = await getTimeZone();
+  const opensLater = assignment.availableFrom && assignment.availableFrom > new Date();
   const parts = [classLabel(cls)];
   if (assignment.points != null) parts.push(`${assignment.points} pts`);
   if (assignment.dueAt) parts.push(`Due ${formatDateTimeInZone(assignment.dueAt, tz)}`);
+  if (opensLater) parts.push(`Opens ${formatDateTimeInZone(assignment.availableFrom, tz)}`);
   const desc = assignment.instructionsHtml ? excerpt(assignment.instructionsHtml, 140) : '';
   await notify(await enrolledStudentIds(cls.id), {
     type: 'assignment.published',
@@ -433,6 +435,7 @@ assignmentsRouter.patch('/:assignmentId', validate({ params: assignmentParams, b
   }
   const wasVisible = isPublished(assignment);
   const dueChanged = b.dueAt !== undefined && (b.dueAt?.getTime() ?? null) !== (assignment.dueAt?.getTime() ?? null);
+  const openChanged = b.availableFrom !== undefined && (b.availableFrom?.getTime() ?? null) !== (assignment.availableFrom?.getTime() ?? null);
 
   await prisma.$transaction(async (tx) => {
     await tx.assignment.update({
@@ -450,6 +453,8 @@ assignmentsRouter.patch('/:assignmentId', validate({ params: assignmentParams, b
         ...(b.rubricId !== undefined ? { rubricId: rubric?.id ?? null } : {}),
         // A new deadline deserves a new reminder.
         ...(dueChanged ? { reminderSentAt: null } : {}),
+        // A new opening time deserves a new opening reminder.
+        ...(openChanged ? { openingReminderSentAt: null } : {}),
         ...publication,
       },
     });
@@ -470,13 +475,15 @@ assignmentsRouter.patch('/:assignmentId', validate({ params: assignmentParams, b
   });
   const full = await fullAssignment(assignment.id);
   if (!wasVisible && full.status === 'PUBLISHED') await announce(full, cls);
-  else if (dueChanged && wasVisible && isPublished(full)) {
+  else if ((dueChanged || openChanged) && wasVisible && isPublished(full)) {
     const tz = await getTimeZone();
-    const dueText = full.dueAt ? `New deadline: ${formatDateTimeInZone(full.dueAt, tz)}.` : 'The due date was removed.';
+    const changes = [];
+    if (openChanged) changes.push(full.availableFrom ? `Opens ${formatDateTimeInZone(full.availableFrom, tz)}` : 'The opening date was removed.');
+    if (dueChanged) changes.push(full.dueAt ? `due ${formatDateTimeInZone(full.dueAt, tz)}` : 'the due date was removed');
     await notify(await enrolledStudentIds(cls.id), {
       type: 'assignment.updated',
-      title: `Due date changed: ${full.title}`,
-      body: `${classLabel(cls)} — ${dueText}`,
+      title: `Dates changed: ${full.title}`,
+      body: `${classLabel(cls)} — ${changes.join(' · ')}.`,
       link: `/classes/${cls.id}/assignments/${full.id}`,
       classId: cls.id,
     });

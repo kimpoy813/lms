@@ -78,6 +78,30 @@ export async function attachRealtime(httpServer) {
     socket.on('attendance:unwatch', (sessionId) => {
       if (typeof sessionId === 'string') socket.leave(`attendance:${sessionId}`);
     });
+
+    // Live quiz monitor — only the class teacher (or an administrator) may watch a quiz.
+    socket.on('quiz:watch', async (quizId, ack) => {
+      try {
+        if (typeof quizId !== 'string' || quizId.length > 40) throw new Error('bad id');
+        const quiz = await prisma.quiz.findUnique({
+          where: { id: quizId },
+          select: { id: true, deletedAt: true, class: { select: { teacherId: true } } },
+        });
+        const allowed = quiz && !quiz.deletedAt && (user.role === 'ADMIN' || quiz.class.teacherId === user.id);
+        if (!allowed) {
+          if (typeof ack === 'function') ack({ ok: false });
+          return;
+        }
+        socket.join(`quiz:${quizId}`);
+        if (typeof ack === 'function') ack({ ok: true });
+      } catch {
+        if (typeof ack === 'function') ack({ ok: false });
+      }
+    });
+
+    socket.on('quiz:unwatch', (quizId) => {
+      if (typeof quizId === 'string') socket.leave(`quiz:${quizId}`);
+    });
   });
 
   return io;

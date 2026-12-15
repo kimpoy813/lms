@@ -79,6 +79,61 @@ export async function publishScheduled(now = new Date()) {
 
 const DAY = 24 * 60 * 60 * 1000;
 
+/**
+ * One reminder per assignment / quiz, about a day before it opens, to students who have not
+ * started. A quiz the teacher scheduled in advance is easy to forget between the announcement
+ * and the opening — this is the nudge that brings the class back on the day.
+ */
+export async function sendOpeningReminders(now = new Date()) {
+  const soon = new Date(now.getTime() + DAY);
+  let sent = 0;
+
+  const assignments = await prisma.assignment.findMany({
+    where: { status: 'PUBLISHED', deletedAt: null, openingReminderSentAt: null, availableFrom: { gt: now, lte: soon }, class: { status: 'ACTIVE' } },
+    include: classInclude,
+    take: 200,
+  });
+  for (const a of assignments) {
+    const claimed = await prisma.assignment.updateMany({ where: { id: a.id, openingReminderSentAt: null }, data: { openingReminderSentAt: now } });
+    if (claimed.count === 0) continue;
+    const tz = await getTimeZone();
+    const done = await prisma.assignmentSubmission.findMany({ where: { assignmentId: a.id, status: { not: 'DRAFT' } }, select: { studentId: true } });
+    const doneIds = new Set(done.map((d) => d.studentId));
+    const pending = (await enrolledStudentIds(a.classId)).filter((id) => !doneIds.has(id));
+    await notify(pending, {
+      type: 'assignment.opening_soon',
+      title: `Opens soon: ${a.title}`,
+      body: `${classLabel(a.class)} — you can submit from ${formatDateTimeInZone(a.availableFrom, tz)}.`,
+      link: `/classes/${a.classId}/assignments/${a.id}`,
+      classId: a.classId,
+    });
+    sent += pending.length;
+  }
+
+  const quizzes = await prisma.quiz.findMany({
+    where: { status: 'PUBLISHED', deletedAt: null, openingReminderSentAt: null, availableFrom: { gt: now, lte: soon }, class: { status: 'ACTIVE' } },
+    include: classInclude,
+    take: 200,
+  });
+  for (const q of quizzes) {
+    const claimed = await prisma.quiz.updateMany({ where: { id: q.id, openingReminderSentAt: null }, data: { openingReminderSentAt: now } });
+    if (claimed.count === 0) continue;
+    const tz = await getTimeZone();
+    const attempted = await prisma.quizAttempt.findMany({ where: { quizId: q.id }, select: { studentId: true } });
+    const attemptedIds = new Set(attempted.map((d) => d.studentId));
+    const pending = (await enrolledStudentIds(q.classId)).filter((id) => !attemptedIds.has(id));
+    await notify(pending, {
+      type: 'quiz.opening_soon',
+      title: `Opens soon: ${q.title}`,
+      body: `${classLabel(q.class)} — you can start it from ${formatDateTimeInZone(q.availableFrom, tz)}.`,
+      link: `/classes/${q.classId}/quizzes/${q.id}`,
+      classId: q.classId,
+    });
+    sent += pending.length;
+  }
+  return sent;
+}
+
 /** One reminder per assignment / quiz, about a day before it is due, to students who still owe it. */
 export async function sendDeadlineReminders(now = new Date()) {
   const soon = new Date(now.getTime() + DAY);
@@ -118,7 +173,8 @@ export async function sendDeadlineReminders(now = new Date()) {
 
 registerJob('publishing', 60_000, async () => {
   const counts = await publishScheduled();
+  const opened = await sendOpeningReminders();
   const reminders = await sendDeadlineReminders();
   const published = Object.values(counts).reduce((a, b) => a + b, 0);
-  if (published > 0 || reminders > 0) logger.info({ ...counts, reminders }, 'published scheduled content / sent reminders');
+  if (published > 0 || reminders > 0 || opened > 0) logger.info({ ...counts, openingReminders: opened, reminders }, 'published scheduled content / sent reminders');
 });

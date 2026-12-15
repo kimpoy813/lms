@@ -143,11 +143,13 @@ export function QuestionText({ question, className }) {
   return <RichText html={html} className={cn('[&_.blank-gap]:mx-0.5 [&_.blank-gap]:inline-block [&_.blank-gap]:min-w-14 [&_.blank-gap]:border-b-2 [&_.blank-gap]:border-brand [&_.blank-gap]:text-center [&_.blank-gap]:text-xs [&_.blank-gap]:font-semibold [&_.blank-gap]:text-brand', className)} />;
 }
 
-function Option({ type, checked, onChange, disabled, children, name }) {
+function Option({ type, checked, onChange, disabled, children, name, shortcut }) {
   return (
-    <label className={cn('flex cursor-pointer items-start gap-3 rounded-xl border px-3.5 py-3 text-[15px] transition-colors', checked ? 'border-brand bg-brand-soft' : 'border-line hover:border-line-strong', disabled && 'cursor-default opacity-70')}>
+    <label className={cn('flex cursor-pointer items-start gap-3 rounded-xl border px-3.5 py-3 text-[15px] transition-colors', checked ? 'border-brand bg-brand-soft ring-1 ring-brand/30' : 'border-line hover:border-line-strong hover:bg-raised/60', disabled && 'cursor-default opacity-70')}>
       <input type={type} name={name} checked={checked} onChange={onChange} disabled={disabled} className="mt-0.5 size-[18px] shrink-0 accent-[var(--brand-fill)]" />
       <span className="min-w-0 flex-1 text-ink">{children}</span>
+      {shortcut != null && <kbd className="mt-0.5 grid size-5 shrink-0 place-items-center rounded border border-line bg-surface text-[11px] font-semibold text-faint">{shortcut}</kbd>}
+      {checked && <Check className="mt-0.5 size-4 shrink-0 text-brand" aria-hidden="true" />}
     </label>
   );
 }
@@ -163,7 +165,7 @@ export function AnswerInput({ question: q, response, onChange, disabled, name, f
     case 'TRUE_FALSE':
       return (
         <div className="space-y-2" role="radiogroup">
-          {q.choices.map((c) => <Option key={c.id} type="radio" name={name} checked={r.choiceId === c.id} disabled={disabled} onChange={() => onChange({ choiceId: c.id })}>{c.text}</Option>)}
+          {q.choices.map((c, i) => <Option key={c.id} type="radio" name={name} checked={r.choiceId === c.id} disabled={disabled} shortcut={i < 9 ? i + 1 : null} onChange={() => onChange({ choiceId: c.id })}>{c.text}</Option>)}
         </div>
       );
     case 'MODIFIED_TRUE_FALSE': {
@@ -187,8 +189,8 @@ export function AnswerInput({ question: q, response, onChange, disabled, name, f
       return (
         <div className="space-y-2">
           <p className="text-[13px] text-faint">Choose all that apply.</p>
-          {q.choices.map((c) => (
-            <Option key={c.id} type="checkbox" checked={chosen.includes(c.id)} disabled={disabled} onChange={(e) => { const next = e.target.checked ? [...chosen, c.id] : chosen.filter((id) => id !== c.id); onChange(next.length ? { choiceIds: next } : null); }}>{c.text}</Option>
+          {q.choices.map((c, i) => (
+            <Option key={c.id} type="checkbox" checked={chosen.includes(c.id)} disabled={disabled} shortcut={i < 9 ? i + 1 : null} onChange={(e) => { const next = e.target.checked ? [...chosen, c.id] : chosen.filter((id) => id !== c.id); onChange(next.length ? { choiceIds: next } : null); }}>{c.text}</Option>
           ))}
         </div>
       );
@@ -213,7 +215,7 @@ export function AnswerInput({ question: q, response, onChange, disabled, name, f
           {blanks.map((value, i) => (
             <li key={i} className="flex items-center gap-3">
               <span className="grid size-7 shrink-0 place-items-center rounded-full bg-brand-soft text-xs font-bold text-brand">{i + 1}</span>
-              <Input value={value} disabled={disabled} onChange={(e) => { const next = blanks.map((b, n) => (n === i ? e.target.value : b)); onChange(next.some((b) => b.trim()) ? { blanks: next } : null); }} aria-label={`Blank ${i + 1}`} maxLength={300} autoComplete="off" spellCheck={false} className="max-w-sm" />
+              <Input value={value} disabled={disabled} onChange={(e) => { const next = blanks.map((b, n) => (n === i ? e.target.value : b)); onChange(next.some((b) => b.trim()) ? { blanks: next } : null); }} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.closest('ol')?.querySelectorAll('input')[i + 1]?.focus(); } }} aria-label={`Blank ${i + 1}`} maxLength={300} autoComplete="off" spellCheck={false} className="max-w-sm" />
             </li>
           ))}
         </ol>
