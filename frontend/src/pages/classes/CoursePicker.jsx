@@ -231,8 +231,13 @@ export default function CoursePicker({ id, value, groups, onChange, allowNew = f
             {filteredGroups.map((group, groupIndex) => {
               const groupId = `${id}-group-${groupIndex}`;
               return (
-                <div key={group.id || 'none'} role="group" aria-labelledby={groupId} className="mb-1 last:mb-0">
-                  <p id={groupId} className="sticky top-0 z-[1] bg-surface px-2.5 pb-1 pt-2.5 text-xs font-medium text-soft">
+                <div
+                  key={group.id || 'none'}
+                  role="group"
+                  aria-labelledby={groupId}
+                  className={cn('mb-1 last:mb-0', groupIndex === 0 ? 'pt-0' : 'border-t border-line pt-1.5')}
+                >
+                  <p id={groupId} className="sticky top-0 z-[1] bg-surface px-2.5 py-1.5 text-[13px] font-semibold text-ink">
                     {group.name}
                   </p>
                   {group.courses.map((course) => {
@@ -255,9 +260,9 @@ export default function CoursePicker({ id, value, groups, onChange, allowNew = f
                         )}
                       >
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm font-medium text-ink">{course.title}</span>
-                          <span className="mt-0.5 block truncate text-[11px] text-faint">
-                            <span className="font-mono text-soft">{course.code}</span>
+                          <span className="block truncate text-sm font-semibold text-ink">{course.title}</span>
+                          <span className="mt-0.5 block truncate text-xs text-soft">
+                            <span className="font-mono">{course.code}</span>
                             {course.units != null && <><span aria-hidden="true"> · </span>{course.units} units</>}
                           </span>
                         </span>
