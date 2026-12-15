@@ -6,6 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useSearchParams } from 'react-router';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { FileList } from '../components/Files.jsx';
+import { AddReactionButton, ReactionChip } from '../components/Reactions.jsx';
 import { toast } from '../components/toast.jsx';
 import { Alert, Avatar, Badge, Button, cn, EmptyState, Input, Modal, PageHeader, Spinner, useDebounced } from '../components/ui.jsx';
 import { api } from '../lib/api.js';
@@ -134,6 +135,12 @@ function Conversation({ id, onBack }) {
   useSocketEvent('message:sent', append);
   useSocketEvent('message:read', useCallback((e) => { if (e.conversationId === id) client.setQueryData(key, (d) => (d ? { ...d, otherLastReadAt: e.readAt } : d)); }, [id, key, client]));
   useSocketEvent('message:deleted', useCallback((e) => { if (e.conversationId === id) client.setQueryData(key, (d) => (d ? { ...d, messages: d.messages.map((m) => (m.id === e.id ? { ...m, deleted: true, body: null, attachments: [] } : m)) } : d)); }, [id, key, client]));
+  // A reaction was added, switched or taken back — by either side.
+  const applyReactions = useCallback((e) => {
+    if (e.conversationId !== id) return;
+    client.setQueryData(key, (d) => (d ? { ...d, messages: d.messages.map((m) => (m.id === e.messageId ? { ...m, reactions: e.reactions } : m)) } : d));
+  }, [id, key, client]);
+  useSocketEvent('message:reaction', applyReactions);
 
   useEffect(() => { if (data) markRead(); }, [Boolean(data), markRead]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -204,6 +211,8 @@ function Conversation({ id, onBack }) {
     onSuccess: (m) => { setText(''); setFiles([]); stick.current = true; append(m); poller.current.active(); client.invalidateQueries({ queryKey: ['messages', 'conversations'] }); },
   });
   const remove = useAction((messageId) => api.delete(`/messages/messages/${messageId}`), {});
+  // One reaction per person per message: the same reaction again takes it back, another one replaces it.
+  const react = useAction(({ id: messageId, kind }) => api.put(`/messages/messages/${messageId}/reactions`, { kind }), { onSuccess: applyReactions });
 
   const loadOlder = async () => {
     if (!data?.messages.length) return;
@@ -269,13 +278,22 @@ function Conversation({ id, onBack }) {
             <div key={m.id}>
               {newDay && <p className="py-3 text-center text-[11px] font-semibold uppercase tracking-wide text-faint">{formatDateKey(day)}</p>}
               <div className={cn('group flex items-end gap-2', mine ? 'justify-end' : 'justify-start', grouped ? 'mb-0.5' : 'mb-2.5')}>
+                {mine && !m.deleted && <AddReactionButton align="right" onPick={(kind) => react.mutate({ id: m.id, kind })} className="mb-1 max-sm:opacity-60 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100" />}
                 {mine && !m.deleted && <button type="button" onClick={() => remove.mutate(m.id)} className="mb-1 rounded p-1 text-faint max-sm:opacity-60 sm:opacity-0 hover:bg-raised hover:text-bad focus:opacity-100 sm:group-hover:opacity-100" aria-label="Delete this message" title="Delete for everyone"><Trash2 className="size-3.5" /></button>}
-                <div className={cn('max-w-[80%] rounded-2xl px-3.5 py-2 text-[15px] leading-snug sm:max-w-[70%]', m.deleted ? 'border border-dashed border-line-strong bg-transparent italic text-faint' : mine ? 'rounded-br-md bg-brand-fill text-white' : 'rounded-bl-md border border-line bg-surface text-ink')}>
-                  {/* Message text is shown as plain text, never interpreted as HTML. */}
-                  {m.deleted ? 'This message was deleted' : m.body && <p className="whitespace-pre-wrap break-words">{m.body}</p>}
-                  {!m.deleted && m.attachments?.length > 0 && <div className={cn(m.body && 'mt-2', '[&_li]:border-0 [&_li]:bg-black/5', mine && '[&_a]:text-white [&_span]:text-white/80 [&_svg]:text-white')}><FileList files={m.attachments} compact /></div>}
-                  {!grouped && <p className={cn('mt-1 text-right text-[10px]', m.deleted ? 'text-faint' : mine ? 'text-white/70' : 'text-faint')}>{formatTime(m.createdAt)}</p>}
+                <div className={cn('flex max-w-[80%] flex-col sm:max-w-[70%]', mine ? 'items-end' : 'items-start')}>
+                  <div className={cn('rounded-2xl px-3.5 py-2 text-[15px] leading-snug', m.deleted ? 'border border-dashed border-line-strong bg-transparent italic text-faint' : mine ? 'rounded-br-md bg-brand-fill text-white' : 'rounded-bl-md border border-line bg-surface text-ink')}>
+                    {/* Message text is shown as plain text, never interpreted as HTML. */}
+                    {m.deleted ? 'This message was deleted' : m.body && <p className="whitespace-pre-wrap break-words">{m.body}</p>}
+                    {!m.deleted && m.attachments?.length > 0 && <div className={cn(m.body && 'mt-2', '[&_li]:border-0 [&_li]:bg-black/5', mine && '[&_a]:text-white [&_span]:text-white/80 [&_svg]:text-white')}><FileList files={m.attachments} compact /></div>}
+                    {!grouped && <p className={cn('mt-1 text-right text-[10px]', m.deleted ? 'text-faint' : mine ? 'text-white/70' : 'text-faint')}>{formatTime(m.createdAt)}</p>}
+                  </div>
+                  {m.reactions?.length > 0 && (
+                    <div className="relative z-10 mt-1 flex flex-wrap gap-1">
+                      {m.reactions.map((r) => <ReactionChip key={r.kind} {...r} onClick={() => react.mutate({ id: m.id, kind: r.kind })} />)}
+                    </div>
+                  )}
                 </div>
+                {!mine && !m.deleted && <AddReactionButton align="left" onPick={(kind) => react.mutate({ id: m.id, kind })} className="mb-1 max-sm:opacity-60 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100" />}
               </div>
               {mine && lastMine?.id === m.id && <p className="-mt-1.5 mb-2 flex items-center justify-end gap-1 pr-1 text-[11px] text-faint">{seen ? <><CheckCheck className="size-3.5 text-brand" aria-hidden="true" />Seen</> : <><Check className="size-3.5" aria-hidden="true" />Sent</>}</p>}
             </div>

@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { CalendarCheck, Check, ClipboardList, Download, Hash, Inbox, MapPin, QrCode, Radio, Table2, UserCheck, X } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useAuth } from '../../../auth/AuthContext.jsx';
 import { FileList } from '../../../components/Files.jsx';
@@ -22,6 +22,7 @@ export default function TeacherAttendance() {
   const tab = params.get('tab') ?? 'sessions';
   const sessions = useQuery({ queryKey: ['class', cls.id, 'attendance', 'sessions'], queryFn: () => api.get(`${base}/attendance/sessions`) });
   const requests = useQuery({ queryKey: ['class', cls.id, 'attendance', 'corrections'], queryFn: () => api.get('/attendance/corrections', { classId: cls.id, status: 'PENDING' }) });
+  const excuseLetters = useQuery({ queryKey: ['class', cls.id, 'attendance', 'excuse-letters', 'PENDING'], queryFn: () => api.get('/attendance/excuse-letters', { classId: cls.id, status: 'PENDING' }) });
   const readOnly = cls.status === 'ARCHIVED';
 
   if (sessionId) return <SessionPanel key={sessionId} sessionId={sessionId} onBack={() => setParams({})} />;
@@ -33,7 +34,7 @@ export default function TeacherAttendance() {
         <Tabs className="min-w-0 flex-1 border-b-0" value={tab} onChange={(t) => setParams(t === 'sessions' ? {} : { tab: t })} tabs={[
           { value: 'sessions', label: 'Sessions', icon: CalendarCheck },
           { value: 'summary', label: 'Summary', icon: Table2 },
-          { value: 'requests', label: 'Requests', icon: Inbox, count: requests.data?.length },
+          { value: 'requests', label: 'Requests', icon: Inbox, count: (requests.data?.length ?? 0) + (excuseLetters.data?.length ?? 0) },
         ]} />
         {openSession
           ? <Button icon={Radio} onClick={() => setParams({ session: openSession.id })}>Open session in progress</Button>
@@ -163,7 +164,21 @@ function Requests() {
   const { cls } = useClass();
   const [status, setStatus] = useState('PENDING');
   const [reviewing, setReviewing] = useState(null);
-  const query = useQuery({ queryKey: ['class', cls.id, 'attendance', 'corrections', status], queryFn: () => api.get('/attendance/corrections', { classId: cls.id, status }) });
+  const corrections = useQuery({ queryKey: ['class', cls.id, 'attendance', 'corrections', status], queryFn: () => api.get('/attendance/corrections', { classId: cls.id, status }) });
+  const excuses = useQuery({ queryKey: ['class', cls.id, 'attendance', 'excuse-letters', status], queryFn: () => api.get('/attendance/excuse-letters', { classId: cls.id, status }) });
+  // Corrections of a recorded meeting and excuse letters for a class date, in one list.
+  const list = useMemo(() => [
+    ...(corrections.data ?? []).map((c) => ({ ...c, key: `c${c.id}`, forDate: null })),
+    ...(excuses.data ?? []).map((e) => ({ ...e, key: `e${e.id}`, forDate: e.forDate, sessionDate: e.forDate, requestedStatus: 'EXCUSED' })),
+  ], [corrections.data, excuses.data]);
+  // One query state over the two requests, so loading and "try again" behave as usual.
+  const merged = {
+    isPending: corrections.isPending || excuses.isPending,
+    isError: corrections.isError || excuses.isError,
+    error: corrections.error ?? excuses.error,
+    data: list,
+    refetch: () => { corrections.refetch(); excuses.refetch(); },
+  };
   return (
     <>
       <div className="mb-3 flex gap-2">
@@ -171,18 +186,18 @@ function Requests() {
           <button key={value} type="button" onClick={() => setStatus(value)} aria-pressed={status === value} className={cn('rounded-full border px-3 py-1 text-[13px] font-medium', status === value ? 'border-brand bg-brand-soft text-brand' : 'border-line text-soft hover:border-line-strong')}>{label}</button>
         ))}
       </div>
-      <QueryState query={query}>
-        {(list) => list.length === 0 ? <Card><EmptyState icon={Inbox} title={status === 'PENDING' ? 'No requests are waiting' : 'Nothing here'} description={status === 'PENDING' ? 'Students can ask for a correction or an excused absence from their attendance page.' : null} /></Card> : (
+      <QueryState query={merged}>
+        {(items) => items.length === 0 ? <Card><EmptyState icon={Inbox} title={status === 'PENDING' ? 'No requests are waiting' : 'Nothing here'} description={status === 'PENDING' ? 'Students can ask for a correction, an excused absence, or an excuse letter for a date of the class.' : null} /></Card> : (
           <ul className="space-y-3">
-            {list.map((c) => (
-              <li key={c.id}>
+            {items.map((c) => (
+              <li key={c.key}>
                 <Card className="p-4">
                   <div className="flex flex-wrap items-start gap-3">
                     <Avatar name={c.student?.name} size={38} />
                     <div className="min-w-0 flex-1 basis-56">
-                      <p className="text-sm font-semibold text-ink">{c.student?.name} <span className="font-normal text-faint">· {c.type === 'EXCUSE' ? 'asks for an excused absence' : 'asks for a correction'}</span></p>
-                      <p className="text-[13px] text-faint">{c.sessionTitle ?? 'Class meeting'} · {formatDateKey(c.sessionDate)} · sent {relativeTime(c.createdAt)}</p>
-                      <p className="mt-2 flex flex-wrap items-center gap-2 text-sm text-soft">Recorded as <StatusPill status={c.currentStatus} /> → requested <StatusPill status={c.requestedStatus} /></p>
+                      <p className="text-sm font-semibold text-ink">{c.student?.name} <span className="font-normal text-faint">· {c.forDate ? 'sends an excuse letter for a class date' : c.type === 'EXCUSE' ? 'asks for an excused absence' : 'asks for a correction'}</span></p>
+                      <p className="text-[13px] text-faint">{c.forDate ? `Class date ${formatDateKey(c.forDate)}` : `${c.sessionTitle ?? 'Class meeting'} · ${formatDateKey(c.sessionDate)}`} · sent {relativeTime(c.createdAt)}</p>
+                      {!c.forDate && <p className="mt-2 flex flex-wrap items-center gap-2 text-sm text-soft">Recorded as <StatusPill status={c.currentStatus} /> → requested <StatusPill status={c.requestedStatus} /></p>}
                       <p className="mt-2 whitespace-pre-wrap rounded-lg bg-raised px-3 py-2 text-sm text-ink">{c.reason}</p>
                       {c.files?.length > 0 && <FileList files={c.files} className="mt-2" />}
                       {c.reviewNote && <p className="mt-2 text-[13px] text-soft"><span className="font-medium text-ink">Your note:</span> {c.reviewNote}</p>}
@@ -208,15 +223,20 @@ function Requests() {
 function ReviewDialog({ request, approve, onClose }) {
   const { cls } = useClass();
   const [note, setNote] = useState('');
-  const review = useAction(() => api.post(`/attendance/corrections/${request.id}/${approve ? 'approve' : 'reject'}`, { note: note.trim() || undefined }), {
+  const letters = Boolean(request.forDate);
+  const review = useAction(() => api.post(`/attendance/${letters ? 'excuse-letters' : 'corrections'}/${request.id}/${approve ? 'approve' : 'reject'}`, { note: note.trim() || undefined }), {
     invalidate: [['class', cls.id, 'attendance'], ['dashboard'], ['class', cls.id, 'gradebook']],
-    success: approve ? 'Request approved. The record was updated.' : 'Request declined.',
+    success: approve ? (letters ? 'Excuse letter approved. The attendance record is updated.' : 'Request approved. The record was updated.') : 'Request declined.',
     onSuccess: onClose,
   });
   return (
     <Modal open onClose={onClose} size="sm" title={approve ? 'Approve this request?' : 'Decline this request?'}
       footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button variant={approve ? 'primary' : 'danger'} loading={review.isPending} onClick={() => review.mutate()}>{approve ? 'Approve' : 'Decline'}</Button></>}>
-      <p className="text-sm text-soft">{approve ? <>{request.student?.name}’s record for {formatDateKey(request.sessionDate)} changes to <strong className="text-ink">{request.requestedStatus.toLowerCase()}</strong>.</> : `${request.student?.name} is told that the record stays as it is.`}</p>
+      <p className="text-sm text-soft">{approve
+        ? letters
+          ? <>{request.student?.name} is marked <strong className="text-ink">excused</strong> for {formatDateKey(request.forDate)}.</>
+          : <>{request.student?.name}’s record for {formatDateKey(request.sessionDate)} changes to <strong className="text-ink">{request.requestedStatus.toLowerCase()}</strong>.</>
+        : `${request.student?.name} is told that the request was not approved.`}</p>
       <Field label="Note to the student" optional className="mt-4"><Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} /></Field>
     </Modal>
   );

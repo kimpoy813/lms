@@ -30,6 +30,7 @@ import { matchingCategoryId, matchingLessonId, matchingModuleId, resolveTargetCl
 import { recordGrade, syncLinkedItem } from '../gradebook/service.js';
 import { quizOutcome } from './attemptScore.js';
 import { defaultBankFor, questionFingerprint, questionProblems, questionTextKey, readImportRequest, saveQuestion } from './banks.js';
+import { liveSnapshot, quizLiveTouched } from './live.js';
 import { MAX_ACCESS_CODE_LENGTH, adjustedScore, daysLate, isLate, lateDecision, lateDeductionPercent, lateOutcome, latenessText } from './lateWork.js';
 import { LEAVING_KINDS, MAX_WARNINGS, VIOLATION_KINDS, durationText, pageOpening, reopenClock, rulesApply, secondsLeftWhenEnded, violationOutcome, violationText } from './rules.js';
 
@@ -1246,6 +1247,7 @@ quizzesRouter.post('/:quizId/attempts', requireRole('STUDENT'), validate({ param
     // So the page can say what the lateness costs before the student starts answering.
     ...(result.late ? { late: { days: daysLate(quiz.availableUntil, new Date()), percent: result.attempt.lateMark === 'EXCUSED' ? 0 : lateDeductionPercent(quiz, daysLate(quiz.availableUntil, new Date())) } } : {}),
   });
+  quizLiveTouched(quiz.id, result.resumed ? 'resumed' : 'started');
 });
 
 async function answerFiles(answerIds) {
@@ -1435,6 +1437,7 @@ attemptsRouter.put('/:attemptId/answers/:position', requireRole('STUDENT'), vali
     }
   });
   ok(res, { position: answer.position, savedAt: now, answered: isAnswered(response === undefined ? answer.response : response), deadlineAt: attempt.deadlineAt, serverTime: now });
+  quizLiveTouched(attempt.quizId, 'saved');
 });
 
 attemptsRouter.post('/:attemptId/submit', requireRole('STUDENT'), validate({ params: attemptParams }), async (req, res) => {
@@ -1446,6 +1449,7 @@ attemptsRouter.post('/:attemptId/submit', requireRole('STUDENT'), validate({ par
   if (attempt.status === 'IN_PROGRESS') await closeAttempt(attempt.id, { auto: isOverdue(attempt, now), now });
   const fresh = await prisma.quizAttempt.findUnique({ where: { id: attempt.id }, include: attemptInclude });
   ok(res, await studentAttemptView(fresh, new Date()));
+  quizLiveTouched(attempt.quizId, 'submitted');
 });
 
 /**
@@ -1477,6 +1481,7 @@ attemptsRouter.post(
     // Seen back on the page: if it is opened anew from here on, it was closed without a word (see /open).
     if (back && attempt.awaySince) await prisma.quizAttempt.updateMany({ where: { id: attempt.id, status: 'IN_PROGRESS' }, data: { awaySince: null } });
     noContent(res);
+    quizLiveTouched(attempt.quizId, 'signal');
   },
 );
 
@@ -1566,6 +1571,7 @@ attemptsRouter.post(
     if (result.ended) await announceTermination({ attempt, quiz, cls: access.cls, student: req.user, kind });
     const { ended: _ended, ...answer } = result;
     ok(res, answer);
+    quizLiveTouched(attempt.quizId, 'violation');
   },
 );
 
@@ -1648,6 +1654,7 @@ attemptsRouter.post('/:attemptId/open', requireRole('STUDENT'), validate({ param
   });
   if (result.ended) await announceTermination({ attempt, quiz, cls: access.cls, student: req.user, kind });
   const { ended: _ended, ...answer } = result;
+  quizLiveTouched(attempt.quizId, result.ended ? 'violation' : 'opened');
   return ok(res, answer);
 });
 
@@ -1750,6 +1757,16 @@ function markedAgain(answer) {
 const markableAttempts = (quizId) => ({ quizId, status: { in: FINISHED }, terminatedAt: null });
 /** The questions whose answer is typed and held against a key: where a better comparison can change a mark. */
 const TYPED_ANSWERS = ['SHORT_ANSWER', 'IDENTIFICATION', 'FILL_BLANKS', 'MODIFIED_TRUE_FALSE'];
+
+/**
+ * The live monitor of a quiz in progress: one row per enrolled student with their progress,
+ * own clock, presence and rule violations, plus the recent activity across all attempts.
+ * The dashboard refreshes this when the `quiz:live` socket event nudges it (see live.js).
+ */
+quizzesRouter.get('/:quizId/live', validate({ params: quizParams }), async (req, res) => {
+  const { quiz } = await loadManaged(req, { writable: false });
+  ok(res, await liveSnapshot(quiz));
+});
 
 quizzesRouter.get('/:quizId/results', validate({ params: quizParams }), async (req, res) => {
   const { quiz } = await loadManaged(req, { writable: false });
@@ -1940,6 +1957,7 @@ attemptsRouter.post(
       link: `/classes/${access.cls.id}/quizzes/${quiz.id}`, classId: access.cls.id,
     });
     ok(res, await teacherAttemptView(await prisma.quizAttempt.findUnique({ where: { id: attempt.id }, include: attemptInclude })));
+    quizLiveTouched(attempt.quizId, 'reopened');
   },
 );
 
@@ -1982,6 +2000,7 @@ attemptsRouter.post('/:attemptId/count-answers', validate({ params: attemptParam
     link: `/classes/${access.cls.id}/quizzes/${quiz.id}`, classId: access.cls.id,
   });
   ok(res, await teacherAttemptView(await prisma.quizAttempt.findUnique({ where: { id: attempt.id }, include: attemptInclude })));
+  quizLiveTouched(attempt.quizId, 'counted');
 });
 
 /**
@@ -2136,6 +2155,7 @@ attemptsRouter.delete('/:attemptId', validate({ params: attemptParams, body: z.o
   });
   await notify([attempt.studentId], { type: 'quiz.attempt.reset', title: `You can retake: ${attempt.quiz.title}`, body: reason, link: `/classes/${access.cls.id}/quizzes/${attempt.quizId}`, classId: access.cls.id });
   noContent(res);
+  quizLiveTouched(attempt.quizId, 'voided');
 });
 
 const release = (publish) => async (req, res) => {

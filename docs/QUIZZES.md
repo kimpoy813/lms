@@ -379,6 +379,18 @@ teacher excused. Neither changes how an attempt is marked: the deduction is appl
 afterwards, and it is the deducted score that reaches the gradebook. See
 [QUIZ-LATE-WORK.md](QUIZ-LATE-WORK.md).
 
+## Watching a quiz live
+
+**Results → Live monitor** (or *Live* on a quiz whose students are writing now) shows the class
+as the quiz happens, in the spirit of a supervised examination: one row per enrolled student with
+their progress (answered of total), their own clock counting down, presence ("on the page now",
+"last seen 2 minutes ago"), rule violations and ended attempts, a class summary on top and an
+activity feed beside it (starts, submissions, violations, reopenings). The screen moves on its
+own — the server nudges it over a socket when anything happens on an attempt, and it polls when
+push is off — so it can stay open on a projector at the back of the room. Only the class teacher
+and administrators may watch. The snapshot comes from `GET /api/quizzes/:id/live` and the roster
+model is `backend/src/modules/quizzes/live.js`.
+
 ## When students see their score
 
 Marking and showing are two different settings. The system marks at once; the quiz's *Scores

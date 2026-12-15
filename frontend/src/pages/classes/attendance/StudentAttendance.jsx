@@ -1,11 +1,11 @@
 // A student's own attendance in one class, with a way to ask for a correction or an excuse.
 import { useQuery } from '@tanstack/react-query';
-import { CalendarCheck, MessageSquareWarning, Radio, ScanLine } from 'lucide-react';
+import { CalendarCheck, CalendarX2, MessageSquareWarning, Radio, ScanLine, Send } from 'lucide-react';
 import { useState } from 'react';
 import { FileUpload } from '../../../components/Files.jsx';
-import { Alert, Badge, Button, Card, CardHeader, cn, EmptyState, Field, Modal, QueryState, Segmented, Select, Textarea } from '../../../components/ui.jsx';
+import { Alert, Badge, Button, Card, CardHeader, cn, EmptyState, Field, Input, Modal, QueryState, Segmented, Select, Spinner, Textarea } from '../../../components/ui.jsx';
 import { api } from '../../../lib/api.js';
-import { formatDateKey, formatPercent, formatTime, relativeTime } from '../../../lib/format.js';
+import { dateKeyOf, formatClock, formatDateKey, formatPercent, formatTime, relativeTime } from '../../../lib/format.js';
 import { useAction } from '../../../lib/query.js';
 import { useClass } from '../useClass.js';
 import { ATT, ATT_ORDER, StatusPill } from './shared.jsx';
@@ -13,8 +13,10 @@ import { ATT, ATT_ORDER, StatusPill } from './shared.jsx';
 export default function StudentAttendance() {
   const { cls } = useClass();
   const [requesting, setRequesting] = useState(null);
+  const [excusing, setExcusing] = useState(false);
   const mine = useQuery({ queryKey: ['class', cls.id, 'attendance', 'mine'], queryFn: () => api.get('/attendance/mine', { classId: cls.id }) });
   const active = useQuery({ queryKey: ['attendance', 'active'], queryFn: () => api.get('/attendance/active'), refetchInterval: 30_000 });
+  const letters = useQuery({ queryKey: ['class', cls.id, 'attendance', 'excuse-letters'], queryFn: () => api.get('/attendance/excuse-letters', { classId: cls.id }) });
   const open = (active.data ?? []).filter((s) => s.classId === cls.id && !s.record);
 
   return (
@@ -46,7 +48,7 @@ export default function StudentAttendance() {
             </div>
 
             <Card padded={false}>
-              <div className="px-5 pt-5"><CardHeader icon={CalendarCheck} title="Class meetings" description="Something wrong? Ask your teacher for a correction, or send an excuse letter." /></div>
+              <div className="px-5 pt-5"><CardHeader icon={CalendarCheck} title="Class meetings" description="Something wrong? Ask your teacher for a correction, or send an excuse letter." action={cls.status !== 'ARCHIVED' && <Button size="sm" variant="secondary" icon={Send} onClick={() => setExcusing(true)}>Excuse letter</Button>} /></div>
               {c.records.length === 0 ? <EmptyState compact icon={CalendarCheck} title="No attendance has been recorded yet" /> : (
                 <ul className="divide-y divide-line border-t border-line">
                   {c.records.map((r) => {
@@ -83,7 +85,22 @@ export default function StudentAttendance() {
                 </ul>
               </Card>
             )}
+            {(letters.data ?? []).length > 0 && (
+              <Card>
+                <CardHeader icon={CalendarX2} title="My excuse letters" description="Excuses for a date of this class, before or after the absence." />
+                <ul className="divide-y divide-line">
+                  {letters.data.map((r) => (
+                    <li key={r.id} className="py-3 first:pt-0 last:pb-0">
+                      <p className="flex flex-wrap items-center gap-2 text-sm"><span className="font-medium text-ink">{formatDateKey(r.forDate)}</span><span className="text-soft">Excuse letter</span><Badge tone={r.status === 'APPROVED' ? 'ok' : r.status === 'REJECTED' ? 'bad' : 'warn'}>{r.status === 'APPROVED' ? 'Approved' : r.status === 'REJECTED' ? 'Declined' : 'Waiting'}</Badge></p>
+                      <p className="mt-1 text-[13px] text-soft">{r.reason}</p>
+                      {r.reviewNote && <p className="mt-1 text-[13px] text-soft"><span className="font-medium text-ink">Teacher:</span> {r.reviewNote}</p>}
+                    </li>
+                  ))}
+                </ul>
+              </Card>
+            )}
             {requesting && <RequestDialog record={requesting} onClose={() => setRequesting(null)} />}
+            {excusing && <ExcuseLetterDialog onClose={() => setExcusing(false)} />}
           </div>
         );
       }}
@@ -126,6 +143,82 @@ function RequestDialog({ record, onClose }) {
           <FileUpload value={files} onChange={setFiles} max={3} compact label="Attach a photo or PDF" accept="image/*,application/pdf" />
         </Field>
         {type === 'EXCUSE' && <Alert tone="info">Documents you attach are visible only to your teacher and the school administrator.</Alert>}
+      </div>
+    </Modal>
+  );
+}
+
+/**
+ * An excuse letter for one date of this class — before the absence or after it. The date is
+ * checked against the class's weekly meetings and the school calendar as it is picked: a date
+ * with no class cannot be sent, and the dialog says why and offers the next real class dates.
+ * That is the fix for "the student asks for an excuse but there is no class that day".
+ */
+function ExcuseLetterDialog({ onClose }) {
+  const { cls } = useClass();
+  const [date, setDate] = useState(dateKeyOf());
+  const [reason, setReason] = useState('');
+  const [files, setFiles] = useState([]);
+  const [errors, setErrors] = useState({});
+  const validDate = /^\d{4}-\d{2}-\d{2}$/.test(date);
+  const check = useQuery({
+    queryKey: ['attendance', 'excuse-check', cls.id, date],
+    queryFn: () => api.get('/attendance/excuse-check', { classId: cls.id, date }),
+    enabled: validDate,
+    retry: false,
+  });
+  const info = check.data;
+  const noClass = Boolean(info && !info.isClassDay);
+  const reasonText = info ? ({
+    OUTSIDE_TERM: info.note ?? 'This date is outside the term.',
+    WEEKEND: 'This is a weekend — the class does not meet.',
+    NO_MEETING: info.note ?? 'This class does not meet on this day.',
+    SUSPENDED: info.note ?? 'Classes are suspended on this date.',
+  }[info.reason] ?? 'There is no class on this date.') : null;
+  const send = useAction(() => api.post('/attendance/excuse-letters', { classId: cls.id, forDate: date, reason: reason.trim(), fileIds: files.map((f) => f.id) }), {
+    invalidate: [['class', cls.id, 'attendance'], ['dashboard']],
+    success: 'Your excuse letter was sent to your teacher.',
+    onSuccess: onClose,
+    onError: (err) => {
+      // The server checked too and found no class (the schedule changed since the dialog opened).
+      if (err.code === 'NO_CLASS_ON_DATE') { check.refetch(); return true; }
+      if (err.fields) { setErrors(err.fields); return true; }
+      return false;
+    },
+  });
+  return (
+    <Modal open onClose={onClose} title="Send an excuse letter" description="For one date of this class — before the absence or after it. Your teacher decides."
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button icon={Send} loading={send.isPending} disabled={!validDate || noClass || check.isPending || reason.trim().length < 5} onClick={() => send.mutate()}>Send letter</Button></>}>
+      <div className="space-y-4">
+        <Field label="Which class date?" error={errors.forDate} hint="Only days the class meets can take an excuse letter.">
+          <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} data-autofocus />
+        </Field>
+        {check.isPending && validDate && <p className="flex items-center gap-2 text-sm text-faint"><Spinner className="size-4" label="Checking" /> Checking the class schedule…</p>}
+        {info && !noClass && (
+          <Alert tone="info" title={`Class meets on ${formatDateKey(info.date)}`}>
+            {info.meetings.map((m) => `${formatClock(m.startTime)}–${formatClock(m.endTime)}`).join(', ')}.
+          </Alert>
+        )}
+        {noClass && (
+          <Alert tone="warn" title={`There is no class on ${formatDateKey(info.date)}`}>
+            <p>{reasonText}</p>
+            {info.nextDates.length > 0 && (
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <span className="text-sm">Class meets next on:</span>
+                {info.nextDates.map((d) => (
+                  <Button key={d} size="sm" variant="secondary" onClick={() => setDate(d)}>{formatDateKey(d)}</Button>
+                ))}
+              </div>
+            )}
+          </Alert>
+        )}
+        <Field label="Reason for the absence" error={errors.reason} hint="At least a short sentence.">
+          <Textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={1000} placeholder="e.g. I have a medical appointment and will bring a certificate." />
+        </Field>
+        <Field label="Excuse letter or medical certificate" optional error={errors.fileIds}>
+          <FileUpload value={files} onChange={setFiles} max={3} compact label="Attach a photo or PDF" accept="image/*,application/pdf" />
+        </Field>
+        <Alert tone="info">Documents you attach are visible only to your teacher and the school administrator.</Alert>
       </div>
     </Modal>
   );

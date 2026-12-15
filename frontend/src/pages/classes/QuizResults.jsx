@@ -1,6 +1,6 @@
 // Quiz results for the teacher: who took it, what needs grading, how each question performed.
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Activity, AlertTriangle, BarChart3, CheckCircle2, ChevronDown, ChevronLeft, ChevronUp, Clock, Download, Eye, EyeOff, FileQuestion, History, MonitorOff, RotateCcw, Search, ShieldAlert, Trash2, Users } from 'lucide-react';
+import { Activity, AlertTriangle, BarChart3, CheckCircle2, ChevronDown, ChevronLeft, ChevronUp, Clock, Download, Eye, EyeOff, FileQuestion, History, MonitorOff, Radio, RotateCcw, Search, ShieldAlert, Trash2, Users } from 'lucide-react';
 import { Fragment, useId, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { useAuth } from '../../auth/AuthContext.jsx';
@@ -86,6 +86,7 @@ export default function QuizResults() {
             <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2">
               <Link to={`${base}/quizzes/${quiz.id}`} className="inline-flex items-center gap-1 text-sm font-medium text-soft hover:text-brand"><ChevronLeft className="size-4" aria-hidden="true" />Quiz</Link>
               <h2 className="min-w-0 flex-1 basis-60 truncate text-lg font-semibold text-ink">{quiz.title} — results</h2>
+              <Button variant="secondary" size="sm" icon={Radio} to={`${base}/quizzes/${quiz.id}/live`}>Live monitor</Button>
               {can('grades.export') && (
                 <Menu trigger={({ toggle, props }) => <Button variant="secondary" size="sm" icon={Download} onClick={toggle} {...props}>Export</Button>}>
                   <MenuItem onClick={() => exportAs('xlsx')}>Excel (.xlsx)</MenuItem>
