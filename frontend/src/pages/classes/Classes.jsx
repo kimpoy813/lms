@@ -1,7 +1,7 @@
 // "My classes": what a student is enrolled in, what a teacher teaches, or everything (admin).
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Archive, BookOpen, CalendarDays, Check, Clock, Copy, KeyRound, MapPin, Plus, Users, X } from 'lucide-react';
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useAuth } from '../../auth/AuthContext.jsx';
 import { Alert, Avatar, Badge, Button, Card, Checkbox, cn, EmptyState, Field, Input, Modal, PageHeader, QueryState, SearchInput, Segmented, Select, Skeleton, Switch, Textarea, useDebounced, useForm } from '../../components/ui.jsx';
@@ -9,7 +9,7 @@ import { SortableCardList, SortHint } from '../../components/SortableGrid.jsx';
 import { api } from '../../lib/api.js';
 import { formatClock, plural, relativeTime } from '../../lib/format.js';
 import { useAction } from '../../lib/query.js';
-import { applyClassOrder, moveItem, useClassOrder } from './classOrder.js';
+import { applyClassOrder, moveItem, readLegacyClassOrder, savedClassOrder, useClassOrder } from './classOrder.js';
 import { CLASS_COLORS, classColor } from './classColors.js';
 import { classLabel, DAYS, DAYS_SHORT } from './useClass.js';
 
@@ -24,7 +24,8 @@ export const scheduleSummary = (schedules = []) => {
 };
 
 export default function Classes() {
-  const { user, isStudent, isTeacher, isAdmin, can, setSession } = useAuth();
+  const { user, isStudent, isTeacher, isAdmin, can, setSession, refresh } = useAuth();
+  const queryClient = useQueryClient();
   const [status, setStatus] = useState('ACTIVE');
   const [search, setSearch] = useState('');
   const [joining, setJoining] = useState(false);
@@ -54,10 +55,24 @@ export default function Classes() {
   // A campus or department narrowing the list beyond its default: arranging is for the whole list.
   const filtered = Boolean(departmentId) || (campusChoice !== undefined && campusChoice !== ownCampusId);
   const canArrange = !isStudent && !isAdmin && status === 'ACTIVE' && !term && !filtered;
-  const [order, saveOrder] = useClassOrder(user, setSession);
+  const showOrder = !isStudent && !isAdmin && status === 'ACTIVE' && !term && !departmentId;
+  const onOrderSaved = useCallback(() => {
+    queryClient.invalidateQueries({ queryKey: ['classes'] });
+    queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+  }, [queryClient]);
+  const [order, saveOrder] = useClassOrder(user, setSession, { onSaved: onOrderSaved });
+  const refreshedOnMount = useRef(false);
+  useEffect(() => {
+    // Pull the latest saved class order when a teacher visits Classes (legacy migration already
+    // fetches /auth/session itself before writing).
+    if (refreshedOnMount.current || !isTeacher) return;
+    refreshedOnMount.current = true;
+    const hasLegacy = savedClassOrder(user).length === 0 && readLegacyClassOrder(user?.id).length > 0;
+    if (!hasLegacy) refresh?.({ maxAgeMs: 5_000 });
+  }, [isTeacher, refresh, user]);
   const onMove = (from, to) => {
     // The ids as the list is *displayed*, so the saved arrangement matches what is on screen.
-    const rendered = canArrange ? applyClassOrder(classes.data ?? [], order) : (classes.data ?? []);
+    const rendered = showOrder ? applyClassOrder(classes.data ?? [], order) : (classes.data ?? []);
     saveOrder(moveItem(rendered.map((c) => c.id), from, to));
   };
   const mine = useQuery({ queryKey: ['enrollments', 'mine'], queryFn: () => api.get('/enrollments/mine'), enabled: isStudent });
@@ -135,7 +150,7 @@ export default function Classes() {
           </Card>
         ) : (
           <ClassGrid
-            classes={applyClassOrder(list, canArrange ? order : [])}
+            classes={applyClassOrder(list, showOrder ? order : [])}
             canArrange={canArrange}
             onMove={onMove}
             render={(c, opts) => <ClassCard cls={c} showTeacher={c.teacher.id !== user.id} onCopy={canCreate ? () => setCopying(c) : null} {...opts} />}

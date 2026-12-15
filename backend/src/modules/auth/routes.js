@@ -579,7 +579,7 @@ authRouter.patch('/profile', requireAuth, validate({ body: profileSchema }), asy
     const t = body.teacherProfile;
     const profile = {};
     // An arrangement is written whole, as it is on screen: there is nothing to merge.
-    if (t.classOrder !== undefined) profile.classOrder = t.classOrder;
+    if (t.classOrder !== undefined) profile.classOrder = [...new Set(t.classOrder)];
     if (t.departmentId !== undefined) {
       if (t.departmentId) {
         const department = await prisma.department.findFirst({ where: { id: t.departmentId, isActive: true }, select: { id: true } });

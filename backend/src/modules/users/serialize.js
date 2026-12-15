@@ -1,3 +1,4 @@
+import { savedClassOrder } from '../../lib/classOrder.js';
 import { fullName } from '../../lib/http.js';
 
 /** The signed-in user's own account, as returned by /api/auth/session. */
@@ -35,7 +36,7 @@ export function serializeSelf(user) {
           departmentId: user.teacherProfile.departmentId,
           campusId: user.teacherProfile.campusId,
           // Their own arrangement of the class cards, and the same on every device they sign in to.
-          classOrder: Array.isArray(user.teacherProfile.classOrder) ? user.teacherProfile.classOrder.filter((id) => typeof id === 'string') : [],
+          classOrder: savedClassOrder(user),
           campus: user.teacherProfile.campus
             ? { id: user.teacherProfile.campus.id, code: user.teacherProfile.campus.code, name: user.teacherProfile.campus.name }
             : null,

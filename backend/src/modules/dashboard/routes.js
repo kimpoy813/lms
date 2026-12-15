@@ -2,6 +2,7 @@
 import { Router } from 'express';
 import { env } from '../../config/env.js';
 import { prisma } from '../../db/prisma.js';
+import { applyClassOrder, savedClassOrder } from '../../lib/classOrder.js';
 import { fullName, ok, round } from '../../lib/http.js';
 import { excerpt } from '../../lib/sanitize.js';
 import { addDays, atTime, dateKey, dbToDateKey, startOfDay, weekdayOf } from '../../lib/time.js';
@@ -205,7 +206,8 @@ async function studentDashboard(user) {
 async function teacherDashboard(user) {
   const now = new Date();
   const tz = await getTimeZone();
-  const classes = await prisma.class.findMany({ where: { teacherId: user.id, status: 'ACTIVE' }, include: { ...classInclude, _count: { select: { enrollments: { where: { status: 'ENROLLED' } } } } }, orderBy: { createdAt: 'asc' } });
+  const rawClasses = await prisma.class.findMany({ where: { teacherId: user.id, status: 'ACTIVE' }, include: { ...classInclude, _count: { select: { enrollments: { where: { status: 'ENROLLED' } } } } }, orderBy: { createdAt: 'asc' } });
+  const classes = applyClassOrder(rawClasses, savedClassOrder(user));
   const classIds = classes.map((c) => c.id);
   const labelOf = new Map(classes.map((c) => [c.id, classLabel(c)]));
   const soon = new Date(now.getTime() + WEEK_MS);

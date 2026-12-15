@@ -2,6 +2,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../../db/prisma.js';
+import { applyClassOrder, savedClassOrder } from '../../lib/classOrder.js';
 import { conflict, fieldErrors, forbidden, notFound } from '../../lib/errors.js';
 import {
   created, fullName, idParams, noContent, ok, pageMeta, pageQuery, paging, userSelect, zHtml, zId, zTime,
@@ -190,15 +191,28 @@ classesRouter.get(
       if (q.teacherId) filters.teacherId = q.teacherId;
     }
 
-    const [total, classes] = await Promise.all([
+    const order = req.user.role === 'TEACHER' && q.status === 'ACTIVE' && !q.search && !q.departmentId
+      ? savedClassOrder(req.user)
+      : [];
+    const orderBy = [{ status: 'asc' }, { semester: { startDate: 'desc' } }, { course: { code: 'asc' } }];
+    const [total, rawClasses] = await Promise.all([
       prisma.class.count({ where: filters }),
       prisma.class.findMany({
         where: filters,
         include: listInclude,
-        orderBy: [{ status: 'asc' }, { semester: { startDate: 'desc' } }, { course: { code: 'asc' } }],
-        ...paging(q),
+        orderBy,
+        ...(order.length > 0 ? { take: 500 } : paging(q)),
       }),
     ]);
+    let classes = rawClasses;
+    if (order.length > 0) {
+      if (total <= 500) {
+        const { skip, take } = paging(q);
+        classes = applyClassOrder(rawClasses, order).slice(skip, skip + take);
+      } else {
+        classes = await prisma.class.findMany({ where: filters, include: listInclude, orderBy, ...paging(q) });
+      }
+    }
     const ids = classes.map((c) => c.id);
     const grouped = ids.length
       ? await prisma.enrollment.groupBy({ by: ['classId', 'status'], where: { classId: { in: ids } }, _count: { _all: true } })

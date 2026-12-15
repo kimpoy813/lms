@@ -140,6 +140,20 @@ describe('teacher dashboard', () => {
     expect(d.atRisk.every((r) => r.classId === cls.id)).toBe(true);
     expect(JSON.stringify(d)).not.toContain(other.cls.id);
   });
+
+  it('orders the teacher\'s active classes by their saved classOrder', async () => {
+    const { teacher, cls: c1 } = await classroom(0);
+    const course2 = await prisma.course.create({ data: { schoolId: c1.schoolId, code: `ORD2-${Date.now()}`, title: 'Order Two' } });
+    const course3 = await prisma.course.create({ data: { schoolId: c1.schoolId, code: `ORD3-${Date.now()}`, title: 'Order Three' } });
+    const c2 = await prisma.class.create({ data: { schoolId: c1.schoolId, courseId: course2.id, semesterId: c1.semesterId, teacherId: teacher.user.id, status: 'ACTIVE', enrollmentCode: `O2${Date.now().toString(36).slice(-5).toUpperCase()}` } });
+    const c3 = await prisma.class.create({ data: { schoolId: c1.schoolId, courseId: course3.id, semesterId: c1.semesterId, teacherId: teacher.user.id, status: 'ACTIVE', enrollmentCode: `O3${Date.now().toString(36).slice(-5).toUpperCase()}` } });
+
+    const saved = await teacher.patch('/api/auth/profile', { teacherProfile: { classOrder: [c3.id, c1.id] } });
+    expect(saved.status).toBe(200);
+
+    const d = (await teacher.get('/api/dashboard')).body.data;
+    expect(d.classes.map((c) => c.id)).toEqual([c3.id, c1.id, c2.id]);
+  });
 });
 
 describe('administrator dashboard', () => {
