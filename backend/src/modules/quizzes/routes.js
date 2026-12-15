@@ -1159,15 +1159,27 @@ quizzesRouter.post('/:quizId/attempts', requireRole('STUDENT'), validate({ param
   if (!isPublished(quiz)) throw notFound('Quiz');
   assertClassWritable(access.cls);
 
-  // The password first: a student who does not know it is told so before an attempt is touched.
+  // An earlier attempt that is still running is checked before the password: a student resuming
+  // (or continuing after a teacher reopened it) already proved they were let in when they started.
+  const existing = await prisma.quizAttempt.findFirst({
+    where: { quizId: quiz.id, studentId: req.user.id, status: 'IN_PROGRESS' },
+    select: { id: true, deadlineAt: true },
+  });
+  const checkAt = new Date();
+  const resuming = Boolean(existing && !isOverdue(existing, checkAt));
+
+  // Starting a new attempt (or touching an expired/finished one) checks the password first.
   const password = req.valid.body.password ?? null;
-  if (quiz.accessCodeHash && !(password && (await verifyPassword(password, quiz.accessCodeHash)))) {
-    throw new AppError(403, 'QUIZ_PASSWORD_REQUIRED', 'This quiz needs the password your teacher gave you.');
+  let passwordVerified = false;
+  if (!resuming && quiz.accessCodeHash) {
+    if (!(password && (await verifyPassword(password, quiz.accessCodeHash)))) {
+      throw new AppError(403, 'QUIZ_PASSWORD_REQUIRED', 'This quiz needs the password your teacher gave you.');
+    }
+    passwordVerified = true;
   }
 
   // An earlier attempt whose time ran out is closed inside the transaction below; its programs are checked first.
-  const stale = await prisma.quizAttempt.findFirst({ where: { quizId: quiz.id, studentId: req.user.id, status: 'IN_PROGRESS' }, select: { id: true, deadlineAt: true } });
-  if (stale && isOverdue(stale, new Date())) await checkUncheckedPrograms(stale.id);
+  if (existing && isOverdue(existing, checkAt)) await checkUncheckedPrograms(existing.id);
 
   const result = await prisma.$transaction(async (tx) => {
     // One attempt at a time per student: a double click cannot start two.
@@ -1187,8 +1199,15 @@ quizzesRouter.post('/:quizId/attempts', requireRole('STUDENT'), validate({ param
         }
         return { attempt: running, resumed: true };
       }
+      // The running attempt expired after the check above: require the password before finalizing or starting anew.
+      if (quiz.accessCodeHash && !passwordVerified) {
+        throw new AppError(403, 'QUIZ_PASSWORD_REQUIRED', 'This quiz needs the password your teacher gave you.');
+      }
       await finalizeAttempt(tx, running.id, { auto: true, now });
       attempts = await tx.quizAttempt.findMany({ where: { quizId: quiz.id, studentId: req.user.id } });
+    } else if (quiz.accessCodeHash && !passwordVerified) {
+      // Another request closed or removed the running attempt in between: require the password again.
+      throw new AppError(403, 'QUIZ_PASSWORD_REQUIRED', 'This quiz needs the password your teacher gave you.');
     }
     // The teacher may have excused this student (ill, away at a competition): then late work
     // carries no deduction, and they may start even after the closing time.

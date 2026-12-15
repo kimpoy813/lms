@@ -31,12 +31,22 @@ const mockQuiz = vi.hoisted(() => ({
   start: { ok: true, resume: false },
 }));
 
-const { startAttempt } = vi.hoisted(() => ({ startAttempt: vi.fn() }));
+const { startAttempt, apiGet, toastError } = vi.hoisted(() => ({ startAttempt: vi.fn(), apiGet: vi.fn(), toastError: vi.fn() }));
 
 vi.mock('../../lib/api.js', () => ({
   api: {
-    get: vi.fn(() => Promise.resolve(mockQuiz)),
+    get: (...args) => apiGet(...args),
     post: vi.fn((path, body) => startAttempt(path, body)),
+  },
+  ApiError: class ApiError extends Error {},
+  errorMessage: (err) => err?.message ?? 'Error',
+}));
+
+vi.mock('../../components/toast.jsx', () => ({
+  toast: {
+    error: (...args) => toastError(...args),
+    success: vi.fn(),
+    info: vi.fn(),
   },
 }));
 
@@ -51,6 +61,7 @@ async function flush() {
 }
 
 function renderQuiz() {
+  apiGet.mockImplementation(() => Promise.resolve(mockQuiz));
   const container = document.createElement('div');
   document.body.appendChild(container);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -61,6 +72,7 @@ function renderQuiz() {
         <MemoryRouter initialEntries={['/classes/class-1/quizzes/quiz-1']}>
           <Routes>
             <Route path="/classes/:classId/quizzes/:quizId" element={<QuizDetail />} />
+            <Route path="/classes/:classId/quizzes/:quizId/attempt/:attemptId" element={<div data-testid="attempt-page">Attempt opened</div>} />
           </Routes>
         </MemoryRouter>
       </QueryClientProvider>,
@@ -79,6 +91,8 @@ function renderQuiz() {
 afterEach(() => {
   document.body.innerHTML = '';
   startAttempt.mockReset();
+  apiGet.mockReset();
+  toastError.mockReset();
 });
 
 describe('starting a quiz that needs a password', () => {
@@ -134,5 +148,79 @@ describe('starting a quiz that needs a password', () => {
     expect(container.textContent).toContain('no points are taken off');
     cleanup();
     mockQuiz.excused = false;
+  });
+
+  it('resumes an in-progress password-protected quiz immediately without prompting again', async () => {
+    const before = { myStatus: mockQuiz.myStatus, start: mockQuiz.start, attemptsUsed: mockQuiz.attemptsUsed };
+    mockQuiz.myStatus = 'IN_PROGRESS';
+    mockQuiz.attemptsUsed = 1;
+    mockQuiz.start = { ok: true, resume: true };
+    startAttempt.mockResolvedValue({ attemptId: 'attempt-1', resumed: true });
+
+    const { container, cleanup } = renderQuiz();
+    await flush();
+
+    const resumeButton = [...container.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Resume');
+    expect(resumeButton).toBeTruthy();
+    await act(async () => { resumeButton.click(); });
+    await flush();
+
+    expect(startAttempt).toHaveBeenCalledWith('/quizzes/quiz-1/attempts', { acceptRules: true });
+    expect(container.querySelector('[data-testid="attempt-page"]')?.textContent).toContain('Attempt opened');
+
+    cleanup();
+    Object.assign(mockQuiz, before);
+  });
+
+  it('does not swallow QUIZ_PASSWORD_REQUIRED when clicking Resume directly', async () => {
+    const before = { myStatus: mockQuiz.myStatus, start: mockQuiz.start, attemptsUsed: mockQuiz.attemptsUsed };
+    mockQuiz.myStatus = 'IN_PROGRESS';
+    mockQuiz.attemptsUsed = 1;
+    mockQuiz.start = { ok: true, resume: true };
+    startAttempt.mockRejectedValue(Object.assign(new Error('This quiz needs the password your teacher gave you.'), { code: 'QUIZ_PASSWORD_REQUIRED' }));
+
+    const { container, cleanup } = renderQuiz();
+    await flush();
+    const initialGets = apiGet.mock.calls.length;
+
+    const resumeButton = [...container.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Resume');
+    await act(async () => { resumeButton.click(); });
+    await flush();
+
+    expect(toastError).toHaveBeenCalledWith('This quiz needs the password your teacher gave you.');
+    expect(apiGet.mock.calls.length).toBeGreaterThan(initialGets);
+
+    cleanup();
+    Object.assign(mockQuiz, before);
+  });
+
+  it('continues a teacher-reopened password-protected quiz without asking for the password again', async () => {
+    const before = { myStatus: mockQuiz.myStatus, start: mockQuiz.start, attemptsUsed: mockQuiz.attemptsUsed, reopened: mockQuiz.reopened, strictMode: mockQuiz.strictMode };
+    mockQuiz.myStatus = 'IN_PROGRESS';
+    mockQuiz.attemptsUsed = 1;
+    mockQuiz.start = { ok: true, resume: true };
+    mockQuiz.strictMode = true;
+    mockQuiz.reopened = { at: '2026-12-15T00:00:00.000Z', seconds: 600, deadlineAt: null };
+    startAttempt.mockResolvedValue({ attemptId: 'attempt-1', resumed: true });
+
+    const { container, cleanup } = renderQuiz();
+    await flush();
+
+    const continueButton = [...container.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Continue');
+    expect(continueButton).toBeTruthy();
+    await act(async () => { continueButton.click(); });
+    await flush();
+
+    expect(document.querySelector('input[placeholder="The password from your teacher"]')).toBeNull();
+    const confirmButton = [...document.querySelectorAll('button')].find((button) => button.textContent.trim() === 'I understand, continue');
+    expect(confirmButton.disabled).toBe(false);
+    await act(async () => { confirmButton.click(); });
+    await flush();
+
+    expect(startAttempt).toHaveBeenCalledWith('/quizzes/quiz-1/attempts', { acceptRules: true });
+    expect(container.querySelector('[data-testid="attempt-page"]')?.textContent).toContain('Attempt opened');
+
+    cleanup();
+    Object.assign(mockQuiz, before);
   });
 });

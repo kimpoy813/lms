@@ -128,6 +128,35 @@ describe('the password to open a quiz', () => {
     expect(withPassword.body.error.code).toBe('NO_ATTEMPTS_LEFT');
     expect((await teacher.get(`/api/quizzes/${quiz.id}`)).status).toBe(200);
   });
+
+  it('lets a student resume an in-progress attempt or continue a reopened one without re-entering the password', async () => {
+    const room = await classroom(1);
+    const { teacher, students: [student] } = room;
+    const quiz = await quizWith(room, [MC], { accessCode: 'RESUME-OK', maxAttempts: 1, timeLimitMinutes: 20 });
+
+    const started = await student.post(`/api/quizzes/${quiz.id}/attempts`, { acceptRules: true, password: 'RESUME-OK' });
+    expect(started.status).toBe(201);
+    const attemptId = started.body.data.attemptId;
+
+    // Resuming while the attempt is still active works without the password.
+    const resumed = await student.post(`/api/quizzes/${quiz.id}/attempts`, { acceptRules: true });
+    expect(resumed.status).toBe(200);
+    expect(resumed.body.data).toEqual({ attemptId, resumed: true });
+
+    // Continuing a teacher-reopened attempt also works without the password.
+    await prisma.quizAttempt.update({ where: { id: attemptId }, data: { status: 'TERMINATED', submittedAt: new Date(), terminatedAt: new Date(), terminationKind: 'CLOSED_PAGE' } });
+    const reopened = await teacher.post(`/api/attempts/${attemptId}/reopen`, { minutes: 10 });
+    expect(reopened.status).toBe(200);
+    const continued = await student.post(`/api/quizzes/${quiz.id}/attempts`, { acceptRules: true });
+    expect(continued.status).toBe(200);
+    expect(continued.body.data).toEqual({ attemptId, resumed: true });
+
+    // Once the running attempt expires, the password is required again.
+    await prisma.quizAttempt.update({ where: { id: attemptId }, data: { deadlineAt: new Date(Date.now() - 60_000) } });
+    const expired = await student.post(`/api/quizzes/${quiz.id}/attempts`, { acceptRules: true });
+    expect(expired.status).toBe(403);
+    expect(expired.body.error.code).toBe('QUIZ_PASSWORD_REQUIRED');
+  });
 });
 
 describe('late work', () => {
