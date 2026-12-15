@@ -400,6 +400,28 @@ page) or **never** (the score only reaches the gradebook). A student whose attem
 answer waiting for the teacher sees "waiting for grading" until it is marked, whatever the
 setting.
 
+## Taking the quiz without friction
+
+The answering screen is built for a settled hour of work: every answer is saved to the server a
+moment after it changes (and retried on a bad connection, with the save state always on screen),
+the countdown is the server's clock, and one question at a time keeps the page calm. On a
+keyboard, **← →** move between questions and **1–9** answer the choices of a multiple-choice,
+true/false or multiple-response question — the numbers are printed beside the choices. The
+question palette (beside the questions on a computer, a sheet from the bottom on a phone) shows
+what is answered, what is not and what is flagged, with a *Jump to an unanswered question*
+shortcut. The submit dialog counts what is still missing and offers the same jump — or straight
+back to a flagged question — before it is too late.
+
+## When students are told
+
+A quiz reaches the class by notification as its life changes: when it is **published** (with its
+window and time limit, and "Opens …" when it opens later), when its **dates or time limit move**
+after publishing, the day **before it opens** (for quizzes scheduled ahead), and the day **before
+it closes** for those who have not started. Opening and closing reminders are sent once each;
+changing the date arms the reminder again. The same reminders cover assignments. Types:
+`quiz.published`, `quiz.updated`, `quiz.opening_soon`, `quiz.closing_soon`, `assignment.published`,
+`assignment.updated`, `assignment.opening_soon`, `assignment.due_soon` (see `docs/API.md`).
+
 ## Tests
 
 | File | Covers |
@@ -408,6 +430,8 @@ setting.
 | `backend/tests/unit/key-words.test.js` | A sentence checked by its key words: the forms of a word, what is a key word, right, half right and wrong, numbers, the five doubts and what is no doubt; the teacher's choice; a word or a phrase, and what must stay wrong for it |
 | `backend/tests/unit/quiz.test.js` | Marking of every type of question; who marks a question and whether its key words are looked for, and that the web app says the same; which blanks and pairs were counted as right |
 | `frontend/src/lib/quizMarking.test.js` | What the teacher is told of each doubt; a sentence, or the name of a thing |
+| `backend/tests/api/student-notifications.test.js` | Students are told about new lessons, moved quiz and assignment dates, and the day-before reminders (opening and closing, once each) |
+| `frontend/src/pages/classes/QuizAttempt.test.jsx` | The answering screen: keyboard movement and answering, the jump to unanswered questions, and the submit dialog's way back |
 | `backend/tests/unit/quiz-parts.test.js` | Which part a question belongs to, the order questions are given in, the parts an attempt shows |
 | `backend/tests/api/quiz-marking-parts.test.js` | Through the API: a shuffled quiz taken part by part by a whole class, random questions, moving a part; short answers marked at once, a sentence by its key words; what waits for the teacher; trying an answer; marking again |
 | `e2e/tests/quiz-parts.spec.js` | In a browser: the builder with its parts, the key words and the try-out box of a question, a student taking a shuffled examination part by part, the score that is there on handing in |

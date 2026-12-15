@@ -313,13 +313,31 @@ const fullQuiz = (id, db = prisma) => db.quiz.findUnique({ where: { id }, includ
 
 async function announce(quiz, cls) {
   const tz = await getTimeZone();
+  const opensLater = quiz.availableFrom && quiz.availableFrom > new Date();
   const parts = [classLabel(cls)];
-  if (quiz.timeLimitMin) parts.push(`${quiz.timeLimitMin} min`);
+  if (quiz.timeLimitMinutes) parts.push(`${quiz.timeLimitMinutes} min`);
   if (quiz.availableUntil) parts.push(`Closes ${formatDateTimeInZone(quiz.availableUntil, tz)}`);
+  if (opensLater) parts.push(`Opens ${formatDateTimeInZone(quiz.availableFrom, tz)}`);
   await notify(await enrolledStudentIds(cls.id), {
     type: 'quiz.published',
     title: `New ${quiz.kind.toLowerCase()} in ${classLabel(cls)}: ${quiz.title}`,
-    body: `${parts.join(' · ')}. Open Discenda to review details and start when ready.`,
+    body: `${parts.join(' · ')}. ${opensLater ? 'Open Discenda to review the details.' : 'Open Discenda to review details and start when ready.'}`,
+    link: `/classes/${cls.id}/quizzes/${quiz.id}`,
+    classId: cls.id,
+  });
+}
+
+/** The window or time limit of a quiz the class can already see changed: their plans for when to take it just moved. */
+async function announceUpdate(quiz, cls) {
+  const tz = await getTimeZone();
+  const when = [];
+  if (quiz.availableFrom) when.push(`Opens ${formatDateTimeInZone(quiz.availableFrom, tz)}`);
+  if (quiz.availableUntil) when.push(`closes ${formatDateTimeInZone(quiz.availableUntil, tz)}`);
+  if (quiz.timeLimitMinutes) when.push(`${quiz.timeLimitMinutes} min`);
+  await notify(await enrolledStudentIds(cls.id), {
+    type: 'quiz.updated',
+    title: `Updated: ${quiz.title}`,
+    body: `${classLabel(cls)} — ${when.length ? when.join(' · ') : 'the dates were changed'}.`,
     link: `/classes/${cls.id}/quizzes/${quiz.id}`,
     classId: cls.id,
   });
@@ -472,6 +490,7 @@ quizzesRouter.patch('/:quizId', validate({ params: quizParams, body: patchOf(bod
   }
   const wasVisible = isPublished(quiz);
   const closeChanged = b.availableUntil !== undefined && (b.availableUntil?.getTime() ?? null) !== (quiz.availableUntil?.getTime() ?? null);
+  const openChanged = b.availableFrom !== undefined && (b.availableFrom?.getTime() ?? null) !== (quiz.availableFrom?.getTime() ?? null);
   await prisma.$transaction(async (tx) => {
     await tx.quiz.update({
       where: { id: quiz.id },
@@ -486,6 +505,7 @@ quizzesRouter.patch('/:quizId', validate({ params: quizParams, body: patchOf(bod
         ...(b.accessCode !== undefined ? { accessCodeHash: b.accessCode === null ? null : await hashPassword(b.accessCode) } : {}),
         ...(placementChanged ? { moduleId: nextModuleId, lessonId: nextLessonId } : {}),
         ...(closeChanged ? { reminderSentAt: null } : {}),
+        ...(openChanged ? { openingReminderSentAt: null } : {}),
         ...publication,
       },
     });
@@ -506,7 +526,9 @@ quizzesRouter.patch('/:quizId', validate({ params: quizParams, body: patchOf(bod
     }
   });
   const full = await fullQuiz(quiz.id);
+  const limitChanged = b.timeLimitMinutes !== undefined && b.timeLimitMinutes !== quiz.timeLimitMinutes;
   if (!wasVisible && full.status === 'PUBLISHED') await announce(full, cls);
+  else if (wasVisible && isPublished(full) && (closeChanged || openChanged || limitChanged)) await announceUpdate(full, cls);
   ok(res, manageView(full, new Date()));
 });
 
@@ -648,6 +670,7 @@ quizzesRouter.post(
       const wasVisible = isPublished(target);
       const resultVisibility = quiz.resultVisibility === 'AFTER_CLOSE' && !quiz.availableUntil ? 'MANUAL' : quiz.resultVisibility;
       const closeChanged = (quiz.availableUntil?.getTime() ?? null) !== (target.availableUntil?.getTime() ?? null);
+      const openChanged = (quiz.availableFrom?.getTime() ?? null) !== (target.availableFrom?.getTime() ?? null);
       // Late work is only valid when the closing time it is counted from is present.
       const lateWork = {
         lateWorkEnabled: quiz.lateWorkEnabled && Boolean(quiz.availableUntil),
@@ -677,6 +700,7 @@ quizzesRouter.post(
             resultVisibility,
             answerVisibility: quiz.answerVisibility,
             ...(closeChanged ? { reminderSentAt: null } : {}),
+            ...(openChanged ? { openingReminderSentAt: null } : {}),
             ...pub,
           },
         });
@@ -696,6 +720,7 @@ quizzesRouter.post(
         return tx.quiz.findUnique({ where: { id: target.id } });
       });
       if (!wasVisible && updated.status === 'PUBLISHED') await announce(updated, access.cls);
+      else if (wasVisible && isPublished(updated, now) && (closeChanged || openChanged || quiz.timeLimitMinutes !== target.timeLimitMinutes)) await announceUpdate(updated, access.cls);
       synced.push({ id: updated.id, classId: updated.classId, classLabel: classLabel(access.cls), status: updated.status });
     }
     ok(res, { synced, skipped });

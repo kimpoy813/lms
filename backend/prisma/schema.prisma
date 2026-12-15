@@ -1424,6 +1424,8 @@ model Assignment {
   rubricId          String?
   /// Set once the "due soon" reminder has been sent, so it is never sent twice.
   reminderSentAt    DateTime?       @db.Timestamptz(3)
+  /// Set once the "opening soon" reminder has been sent, so it is never sent twice.
+  openingReminderSentAt DateTime?   @db.Timestamptz(3)
   createdById       String
   createdAt         DateTime        @default(now()) @db.Timestamptz(3)
   updatedAt         DateTime        @updatedAt @db.Timestamptz(3)
@@ -1595,6 +1597,8 @@ model Quiz {
   /// Set by the teacher's "Publish results" action (used when resultVisibility = MANUAL).
   resultsPublishedAt DateTime?        @db.Timestamptz(3)
   reminderSentAt     DateTime?        @db.Timestamptz(3)
+  /// Set once the "opening soon" reminder has been sent, so it is never sent twice.
+  openingReminderSentAt DateTime?     @db.Timestamptz(3)
   createdById        String
   createdAt          DateTime         @default(now()) @db.Timestamptz(3)
   updatedAt          DateTime         @updatedAt @db.Timestamptz(3)
