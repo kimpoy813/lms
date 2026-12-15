@@ -1,107 +1,102 @@
-// Reactions on messages — drawn here as small "soft sticker" illustrations rather than plain
-// emoji: rounded shapes, warm outlines, rosy cheeks, one consistent look across the set.
-// Every icon is inline SVG so it stays crisp on any screen and follows the app's size and color.
+// Reactions on messages — drawn here as a small set of monoline glyphs in the same design
+// language as the rest of the app: one stroke weight, round joins, currentColor, and the
+// theme's tone tokens (so they follow light and dark like every other icon). Each reaction
+// keeps its own tone — gold star, rose heart, green applause, brand laugh, blue surprise,
+// slate thought — used for the icon and, when the viewer's own reaction, the whole chip.
 import { useEffect, useRef, useState } from 'react';
 import { cn } from './ui.jsx';
 
-/** A smiling star with a sparkle — "kudos, well done". */
+const DRAW = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' };
+
+/** A star with a small sparkle — "kudos, well done". */
 function Kudos() {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M11.2 3.2a.9.9 0 0 1 1.6 0l2.2 4.5 5 .7a.9.9 0 0 1 .5 1.5l-3.6 3.5.8 5a.9.9 0 0 1-1.3 1L12 16.5l-4.4 2.4a.9.9 0 0 1-1.3-1l.8-5-3.6-3.5a.9.9 0 0 1 .5-1.5l5-.7z" fill="#FBBF24" stroke="#B45309" strokeWidth="1.3" strokeLinejoin="round" />
-      <circle cx="9.6" cy="10.6" r="0.95" fill="#713F12" />
-      <circle cx="14.4" cy="10.6" r="0.95" fill="#713F12" />
-      <path d="M10.1 13.4c1 1.1 2.8 1.1 3.8 0" stroke="#713F12" strokeWidth="1.4" fill="none" strokeLinecap="round" />
-      <circle cx="8" cy="12.6" r="1" fill="#FB7185" opacity="0.6" />
-      <circle cx="16" cy="12.6" r="1" fill="#FB7185" opacity="0.6" />
-      <path d="M20 3.4l.7 1.5 1.5.7-1.5.7-.7 1.5-.7-1.5-1.5-.7 1.5-.7z" fill="#FDE68A" stroke="#B45309" strokeWidth="0.9" strokeLinejoin="round" />
+    <svg viewBox="0 0 24 24" className="size-full" aria-hidden="true" {...DRAW}>
+      <path d="M11.1 3.7a1 1 0 0 1 1.8 0l2.1 4.3 4.7.7a1 1 0 0 1 .55 1.7l-3.4 3.3.8 4.7a1 1 0 0 1-1.45 1.05L12 17.05l-4.2 2.4a1 1 0 0 1-1.45-1.05l.8-4.7-3.4-3.3a1 1 0 0 1 .55-1.7l4.7-.7z" />
+      <path d="M19.2 2.4v2.2M18.1 3.5h2.2" />
     </svg>
   );
 }
 
-/** A plump heart with a shine and a tiny smile — "love this". */
+/** A heart with a small shine — "love this". */
 function Love() {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M12 20.6c-.5 0-1-.2-1.4-.5C7 17.4 2.6 13.9 2.6 9.3 2.6 6.2 4.9 4 7.6 4c1.8 0 3.4 1 4.4 2.4C13 5 14.6 4 16.4 4c2.7 0 5 2.2 5 5.3 0 4.6-4.4 8.1-8 10.8-.4.3-.9.5-1.4.5z" fill="#FB7185" stroke="#9F1239" strokeWidth="1.3" strokeLinejoin="round" />
-      <path d="M6 7.4c-.8.5-1.2 1.4-1.1 2.3" stroke="#FFF1F2" strokeWidth="1.6" fill="none" strokeLinecap="round" />
-      <circle cx="9.6" cy="10.8" r="0.9" fill="#713F12" />
-      <circle cx="14.4" cy="10.8" r="0.9" fill="#713F12" />
-      <path d="M10.4 13.4c.9.9 2.3.9 3.2 0" stroke="#713F12" strokeWidth="1.3" fill="none" strokeLinecap="round" />
+    <svg viewBox="0 0 24 24" className="size-full" aria-hidden="true" {...DRAW}>
+      <path d="M12 20.4S3.4 15.4 3.4 9.6c0-2.9 2.3-5.2 5.1-5.2 1.6 0 2.9.8 3.5 2.1.6-1.3 1.9-2.1 3.5-2.1 2.8 0 5.1 2.3 5.1 5.2 0 5.8-8.6 10.8-8.6 10.8z" />
+      <path d="M7.2 7.8c-.55.5-.9 1.2-.95 1.95" />
     </svg>
   );
 }
 
-/** Two hands meeting with little sparks — "applause!". */
+/** Two palms meeting with little motion ticks — "applause!". */
 function Clap() {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M9.6 20.4c-2 0-3.6-1.6-3.6-3.6v-4.6c0-.7.6-1.3 1.3-1.3s1.3.6 1.3 1.3v-6c0-.7.6-1.3 1.3-1.3s1.3.6 1.3 1.3v4.2c0-.7.6-1.3 1.3-1.3s1.3.6 1.3 1.3v1l.8-1c.5-.6 1.3-.7 1.9-.2.6.5.7 1.3.2 1.9l-2 2.6v2.4c0 1.7-1.4 3.2-3.1 3.4z" fill="#FDBA74" stroke="#9A3412" strokeWidth="1.3" strokeLinejoin="round" />
-      <path d="M6.2 6.2L4.7 4.7M9.4 4.2V2.4M3.8 9.4H2.2" stroke="#F59E0B" strokeWidth="1.5" strokeLinecap="round" />
-      <path d="M17.8 6.2l1.5-1.5M14.6 4.2V2.4M20.2 9.4h1.4" stroke="#F59E0B" strokeWidth="1.5" strokeLinecap="round" />
-      <circle cx="8.6" cy="15.6" r="0.8" fill="#713F12" />
-      <circle cx="12" cy="14.8" r="0.8" fill="#713F12" />
+    <svg viewBox="0 0 24 24" className="size-full" aria-hidden="true" {...DRAW}>
+      <g transform="rotate(-20 8.9 13.6)"><rect x="5.1" y="8.2" width="7.6" height="11" rx="3.6" /></g>
+      <g transform="rotate(20 15.1 13.6)"><rect x="11.3" y="8.2" width="7.6" height="11" rx="3.6" /></g>
+      <path d="M12 2.6v2M6 4.2l1.3 1.5M18 4.2l-1.3 1.5" />
     </svg>
   );
 }
 
-/** A laughing face, eyes squeezed shut, with a happy tear — "haha!". */
+/** A laughing face, eyes squeezed shut — "haha!". */
 function Haha() {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <circle cx="12" cy="12" r="9.2" fill="#FDBA3C" stroke="#92400E" strokeWidth="1.3" />
-      <path d="M6.8 10.6l1.7-1.7 1.7 1.7M13.8 10.6l1.7-1.7 1.7 1.7" stroke="#713F12" strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M7.4 13h9.2c-.5 3.4-8.7 3.4-9.2 0z" fill="#713F12" />
-      <path d="M8.2 13c.6 1.3 2.2 2 3.8 2s3.2-.7 3.8-2" stroke="#FDE68A" strokeWidth="1.2" fill="none" />
-      <path d="M4.6 11.6c-.9 1.4-1.1 2.4-.6 2.8.5.4 1.4 0 2-1z" fill="#7DD3FC" stroke="#0369A1" strokeWidth="1" strokeLinejoin="round" />
-      <circle cx="7.2" cy="13.8" r="1" fill="#FB7185" opacity="0.55" />
-      <circle cx="16.8" cy="13.8" r="1" fill="#FB7185" opacity="0.55" />
+    <svg viewBox="0 0 24 24" className="size-full" aria-hidden="true" {...DRAW}>
+      <circle cx="12" cy="12" r="8.6" />
+      <path d="M7.7 10.9c.3-.85 1.4-.85 1.7 0M14.6 10.9c.3-.85 1.4-.85 1.7 0" />
+      <path d="M7.9 13.5c1.05 2.3 2.4 3.4 4.1 3.4s3.05-1.1 4.1-3.4" />
     </svg>
   );
 }
 
-/** A startled face inside a burst of rays — "wow!". */
+/** A startled face with three rays — "wow!". */
 function Wow() {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M12 1.8l1.1 2.4 2.5-1.2-.6 2.7 2.7.2-2 1.9 2 1.9-2.7.2.6 2.7-2.5-1.2L12 14l-1.1-2.4-2.5 1.2.6-2.7-2.7-.2 2-1.9-2-1.9 2.7-.2-.6-2.7 2.5 1.2z" fill="#C4B5FD" stroke="#5B21B6" strokeWidth="1.1" strokeLinejoin="round" opacity="0.85" transform="translate(0 2.4)" />
-      <circle cx="12" cy="12.8" r="7.6" fill="#A78BFA" stroke="#5B21B6" strokeWidth="1.3" />
-      <circle cx="9.3" cy="11.6" r="1.7" fill="#FFF" stroke="#4C1D95" strokeWidth="1.1" />
-      <circle cx="14.7" cy="11.6" r="1.7" fill="#FFF" stroke="#4C1D95" strokeWidth="1.1" />
-      <circle cx="9.3" cy="11.8" r="0.75" fill="#3B0764" />
-      <circle cx="14.7" cy="11.8" r="0.75" fill="#3B0764" />
-      <ellipse cx="12" cy="16" rx="1.5" ry="1.9" fill="#3B0764" />
-      <circle cx="7.2" cy="14.6" r="1" fill="#FB7185" opacity="0.55" />
-      <circle cx="16.8" cy="14.6" r="1" fill="#FB7185" opacity="0.55" />
+    <svg viewBox="0 0 24 24" className="size-full" aria-hidden="true" {...DRAW}>
+      <circle cx="12" cy="12.6" r="8.2" />
+      <circle cx="9.2" cy="11.3" r="1" />
+      <circle cx="14.8" cy="11.3" r="1" />
+      <ellipse cx="12" cy="15.7" rx="1.6" ry="2.1" />
+      <path d="M12 1.7v1.7M5 3.6l1.2 1.4M19 3.6l-1.2 1.4" />
     </svg>
   );
 }
 
-/** A thinking face with a question mark and a hand at the chin — "hmm…". */
+/** A thought bubble with an ellipsis — "hmm…". */
 function Think() {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <circle cx="12" cy="13" r="8.4" fill="#94A3B8" stroke="#334155" strokeWidth="1.3" />
-      <path d="M8.2 10.8c.4-.7 1.6-.9 2.3-.4M13.9 10.2c.5-.6 1.6-.6 2.1.1" stroke="#1F2937" strokeWidth="1.4" fill="none" strokeLinecap="round" />
-      <circle cx="9.6" cy="12.8" r="0.9" fill="#1F2937" />
-      <circle cx="15" cy="12.6" r="0.9" fill="#1F2937" />
-      <path d="M10.2 16.6c1.1-.7 2.6-.6 3.6.2" stroke="#1F2937" strokeWidth="1.4" fill="none" strokeLinecap="round" />
-      <path d="M14.6 18.6c1.4-.5 2.4-1.3 2.8-2.4.4-1-.1-1.7-.8-1.7-.4 0-.7.2-.9.5-.2.5-.7.7-1.1.5l-1.6-.7c-.6-.3-1.2 0-1.4.6-.2.5 0 1 .4 1.3z" fill="#CBD5E1" stroke="#334155" strokeWidth="1.2" strokeLinejoin="round" />
-      <path d="M19.6 4.4c-.9-.4-1.8.1-1.9 1s.6 1.4 1.2 1.5v.8" stroke="#475569" strokeWidth="1.5" fill="none" strokeLinecap="round" />
-      <circle cx="19.5" cy="9.8" r="0.9" fill="#475569" />
+    <svg viewBox="0 0 24 24" className="size-full" aria-hidden="true" {...DRAW}>
+      <rect x="3.4" y="4.4" width="17.2" height="11.4" rx="4.2" />
+      <path d="M8.7 10.1h.01M12 10.1h.01M15.3 10.1h.01" strokeWidth="2.2" />
+      <circle cx="7.2" cy="18.5" r="1.15" />
+      <circle cx="4.8" cy="20.9" r=".75" />
     </svg>
   );
 }
 
-/** The set, in picker order. `soft` is the chip's tinted background, `color` its border. */
+/**
+ * The set, in picker order. `tone` is one of the app's badge tones; the icon takes its color
+ * and the viewer's own chip takes its soft background, exactly like the rest of the UI.
+ */
 export const REACTIONS = [
-  { kind: 'KUDOS', label: 'Kudos', soft: '#FEF3C7', color: '#F59E0B', Art: Kudos },
-  { kind: 'LOVE', label: 'Love', soft: '#FFE4E6', color: '#FB7185', Art: Love },
-  { kind: 'CLAP', label: 'Applause', soft: '#FFEDD5', color: '#F97316', Art: Clap },
-  { kind: 'HAHA', label: 'Haha', soft: '#FEF9C3', color: '#EAB308', Art: Haha },
-  { kind: 'WOW', label: 'Wow', soft: '#EDE9FE', color: '#8B5CF6', Art: Wow },
-  { kind: 'THINK', label: 'Hmm', soft: '#E2E8F0', color: '#64748B', Art: Think },
+  { kind: 'KUDOS', label: 'Kudos', tone: 'warn', Art: Kudos },
+  { kind: 'LOVE', label: 'Love', tone: 'bad', Art: Love },
+  { kind: 'CLAP', label: 'Applause', tone: 'ok', Art: Clap },
+  { kind: 'HAHA', label: 'Haha', tone: 'brand', Art: Haha },
+  { kind: 'WOW', label: 'Wow', tone: 'info', Art: Wow },
+  { kind: 'THINK', label: 'Hmm', tone: 'neutral', Art: Think },
 ];
+
+// Static classes per tone (kept out of template strings so the styles are part of the build).
+const TONE_STYLE = {
+  warn: { icon: 'text-warn', mine: 'border-warn/60 bg-warn-soft text-warn ring-2 ring-warn/30', hover: 'hover:bg-warn-soft hover:text-warn' },
+  bad: { icon: 'text-bad', mine: 'border-bad/60 bg-bad-soft text-bad ring-2 ring-bad/30', hover: 'hover:bg-bad-soft hover:text-bad' },
+  ok: { icon: 'text-ok', mine: 'border-ok/60 bg-ok-soft text-ok ring-2 ring-ok/30', hover: 'hover:bg-ok-soft hover:text-ok' },
+  brand: { icon: 'text-brand', mine: 'border-brand/60 bg-brand-soft text-brand ring-2 ring-brand/30', hover: 'hover:bg-brand-soft hover:text-brand' },
+  info: { icon: 'text-info', mine: 'border-info/60 bg-info-soft text-info ring-2 ring-info/30', hover: 'hover:bg-info-soft hover:text-info' },
+  neutral: { icon: 'text-soft', mine: 'border-line-strong bg-raised text-ink ring-2 ring-soft/30', hover: 'hover:bg-raised hover:text-ink' },
+};
 
 const byKind = Object.fromEntries(REACTIONS.map((r) => [r.kind, r]));
 
@@ -110,16 +105,17 @@ export function ReactionIcon({ kind, size = 18, className }) {
   if (!art) return null;
   const { Art } = art;
   return (
-    <span className={cn('inline-block shrink-0', className)} style={{ width: size, height: size }} role="img" aria-label={art.label}>
+    <span className={cn('inline-block shrink-0', TONE_STYLE[art.tone].icon, className)} style={{ width: size, height: size }} role="img" aria-label={art.label}>
       <Art />
     </span>
   );
 }
 
-/** One reaction pill under a message: art + count. `mine` highlights the viewer's own. */
+/** One reaction pill under a message: glyph + count. `mine` highlights the viewer's own. */
 export function ReactionChip({ kind, count, mine, onClick, title }) {
   const art = byKind[kind];
   if (!art) return null;
+  const tone = TONE_STYLE[art.tone];
   return (
     <button
       type="button"
@@ -127,13 +123,12 @@ export function ReactionChip({ kind, count, mine, onClick, title }) {
       title={title ?? (mine ? `${art.label} — take yours back` : art.label)}
       aria-label={`${art.label}, ${count}${mine ? ' (yours)' : ''}`}
       className={cn(
-        'inline-flex items-center gap-1 rounded-full border py-0.5 pl-0.5 pr-2 text-xs font-semibold transition-transform hover:scale-105 active:scale-95',
-        mine ? 'ring-2 ring-brand/50' : 'opacity-90 hover:opacity-100',
+        'inline-flex items-center gap-1 rounded-full border py-0.5 pl-0.5 pr-2 text-xs font-semibold tabular-nums transition-colors',
+        mine ? tone.mine : 'border-line bg-surface text-soft hover:bg-raised hover:text-ink',
       )}
-      style={{ background: art.soft, borderColor: mine ? art.color : `${art.color}66`, color: '#5C4413' }}
     >
       <ReactionIcon kind={kind} size={18} />
-      <span className="tabular-nums">{count}</span>
+      <span>{count}</span>
     </button>
   );
 }
@@ -150,7 +145,7 @@ export function ReactionPicker({ onPick, onDismiss, align = 'left' }) {
   }, [onDismiss]);
   return (
     <div ref={ref} role="menu" aria-label="Add a reaction" className={cn('animate-pop absolute bottom-full z-20 mb-1.5 flex gap-0.5 rounded-2xl border border-line bg-surface p-1.5 shadow-card', align === 'right' ? 'right-0' : 'left-0')}>
-      {REACTIONS.map(({ kind, label, soft, Art }) => (
+      {REACTIONS.map(({ kind, label, tone }) => (
         <button
           key={kind}
           type="button"
@@ -158,10 +153,9 @@ export function ReactionPicker({ onPick, onDismiss, align = 'left' }) {
           title={label}
           aria-label={label}
           onClick={() => onPick(kind)}
-          className="grid size-9 place-items-center rounded-xl transition-transform hover:scale-125 active:scale-95"
-          style={{ background: soft }}
+          className={cn('grid size-9 place-items-center rounded-xl transition-colors', TONE_STYLE[tone].hover)}
         >
-          <span className="block size-6"><Art /></span>
+          <ReactionIcon kind={kind} size={21} />
         </button>
       ))}
     </div>
@@ -182,11 +176,11 @@ export function AddReactionButton({ onPick, align = 'left', className }) {
         title="React"
         className="grid size-7 place-items-center rounded-full border border-line bg-surface text-soft transition-colors hover:border-brand hover:text-brand"
       >
-        <svg viewBox="0 0 24 24" className="size-4" aria-hidden="true">
-          <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="1.8" />
-          <path d="M8.5 14.2c.9 1.6 2.3 2.4 3.5 2.4s2.6-.8 3.5-2.4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-          <circle cx="9.2" cy="9.8" r="1.1" fill="currentColor" />
-          <circle cx="14.8" cy="9.8" r="1.1" fill="currentColor" />
+        <svg viewBox="0 0 24 24" className="size-4" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="11" cy="11" r="8" />
+          <path d="M7.6 13.2c.75 1.3 1.9 2 3.4 2s2.65-.7 3.4-2" />
+          <path d="M8.9 8.6h.01M13.1 8.6h.01" strokeWidth="2.1" />
+          <path d="M19.2 4.6v3.2M17.6 6.2h3.2" />
         </svg>
       </button>
     </div>
