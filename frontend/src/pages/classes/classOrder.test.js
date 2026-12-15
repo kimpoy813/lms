@@ -18,8 +18,8 @@ describe('the class order kept with the account', () => {
     expect(savedClassOrder(null)).toEqual([]);
   });
 
-  it('only keeps ids, whatever the account holds', () => {
-    expect(savedClassOrder(teacher(['a', 2, null, 'b']))).toEqual(['a', 'b']);
+  it('only keeps unique ids, whatever the account holds', () => {
+    expect(savedClassOrder(teacher(['a', 2, null, 'b', 'a']))).toEqual(['a', 'b']);
     expect(savedClassOrder(teacher('nonsense'))).toEqual([]);
   });
 
@@ -67,8 +67,9 @@ describe('applying the saved order', () => {
     expect(applyClassOrder(list, ['c4', 'c2']).map((c) => c.id)).toEqual(['c4', 'c2', 'c1', 'c3']);
   });
 
-  it('drops ids that are no longer in the list, and does nothing without a saved order', () => {
+  it('drops ids that are no longer in the list, keeps the first position for duplicates, and does nothing without a saved order', () => {
     expect(applyClassOrder(classes('c1', 'c2'), ['gone', 'c2']).map((c) => c.id)).toEqual(['c2', 'c1']);
+    expect(applyClassOrder(classes('c1', 'c2', 'c3'), ['c3', 'c1', 'c3']).map((c) => c.id)).toEqual(['c3', 'c1', 'c2']);
     expect(applyClassOrder(classes('c1', 'c2'), []).map((c) => c.id)).toEqual(['c1', 'c2']);
   });
 

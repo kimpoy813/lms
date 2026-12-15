@@ -624,4 +624,39 @@ describe('campus and department on a class', () => {
     expect(res.status).toBe(200);
     expect(res.body.data).toMatchObject({ campusId: far.id, section: { id: moved.id } });
   });
+
+  it('orders a teacher\'s active classes by their saved classOrder across devices and pages', async () => {
+    const teacher = await actor('TEACHER');
+    const semester = await createSemester();
+    const c1 = await createClass(teacher.user, { semesterId: semester.id, courseId: (await createCourse({ code: uid('AAA').toUpperCase() })).id });
+    const c2 = await createClass(teacher.user, { semesterId: semester.id, courseId: (await createCourse({ code: uid('BBB').toUpperCase() })).id });
+    const c3 = await createClass(teacher.user, { semesterId: semester.id, courseId: (await createCourse({ code: uid('CCC').toUpperCase() })).id });
+
+    // Save with a stale id and a duplicate; the account keeps unique ids in first-seen order.
+    const saved = await teacher.patch('/api/auth/profile', { teacherProfile: { classOrder: ['gone-id', c3.id, c1.id, c3.id] } });
+    expect(saved.status).toBe(200);
+    expect(saved.body.data.teacherProfile.classOrder).toEqual(['gone-id', c3.id, c1.id]);
+
+    // Default active list uses saved order, with unarranged classes keeping course-code order after.
+    const listed = await teacher.get('/api/classes?status=ACTIVE');
+    expect(listed.status).toBe(200);
+    expect(listed.body.data.map((c) => c.id)).toEqual([c3.id, c1.id, c2.id]);
+
+    // Pagination slices after applying the teacher's saved order.
+    const page1 = await teacher.get('/api/classes?status=ACTIVE&page=1&pageSize=2');
+    const page2 = await teacher.get('/api/classes?status=ACTIVE&page=2&pageSize=2');
+    expect(page1.body.data.map((c) => c.id)).toEqual([c3.id, c1.id]);
+    expect(page2.body.data.map((c) => c.id)).toEqual([c2.id]);
+
+    // Search keeps the server's usual order instead of applying the saved arrangement.
+    const prefix = uid('SRCH').toUpperCase();
+    const s1 = await createClass(teacher.user, { semesterId: semester.id, courseId: (await createCourse({ code: `${prefix}-A` })).id });
+    const s2 = await createClass(teacher.user, { semesterId: semester.id, courseId: (await createCourse({ code: `${prefix}-B` })).id });
+    await teacher.patch('/api/auth/profile', { teacherProfile: { classOrder: ['gone-id', c3.id, c1.id, s2.id, s1.id] } });
+    const searched = await teacher.get(`/api/classes?status=ACTIVE&search=${encodeURIComponent(prefix)}`);
+    expect(searched.body.data.map((c) => c.id)).toEqual([s1.id, s2.id]);
+    // Unsearched list still applies the saved arrangement.
+    const afterSearch = await teacher.get('/api/classes?status=ACTIVE');
+    expect(afterSearch.body.data.map((c) => c.id)).toEqual([c3.id, c1.id, s2.id, s1.id, c2.id]);
+  });
 });

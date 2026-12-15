@@ -34,6 +34,14 @@ let signedIn = { ...TEACHER };
 // has saved since (setSession mirrors the API's answer the way the real context does).
 let session = signedIn;
 const ADMIN = { ...TEACHER, role: 'ADMIN' };
+let catalog = { campuses: [], departments: [], courses: [], semesters: [], sections: [] };
+let sessionAnswer = null;
+let patchError = null;
+const mockRefresh = vi.fn(() => Promise.resolve(sessionAnswer));
+const mockToastError = vi.hoisted(() => vi.fn());
+vi.mock('../../components/toast.jsx', () => ({
+  toast: { error: mockToastError, success: vi.fn(), info: vi.fn() },
+}));
 vi.mock('../../auth/AuthContext.jsx', () => ({
   // The role flags the page reads, derived from who is looking.
   useAuth: () => ({
@@ -44,27 +52,28 @@ vi.mock('../../auth/AuthContext.jsx', () => ({
     ...viewer,
     can: () => mayCreate,
     setSession: (updated) => { session = updated; },
+    refresh: mockRefresh,
   }),
 }));
-// The catalogue lookups the campus and department filters (and the New class dialog) need; a test
-// sets `catalog` to add them.
-let catalog = { campuses: [], departments: [], courses: [], semesters: [], sections: [] };
 vi.mock('../../lib/api.js', () => ({
   api: {
     get: vi.fn((path) => (
-      path === '/catalog/campuses' ? Promise.resolve(catalog.campuses)
-        : path === '/catalog/departments' ? Promise.resolve(catalog.departments)
-          : path === '/catalog/courses' ? Promise.resolve(catalog.courses)
-            : path === '/catalog/semesters' ? Promise.resolve(catalog.semesters)
-              : path === '/catalog/sections' ? Promise.resolve(catalog.sections)
-                : Promise.resolve(classes)
+      path === '/auth/session' ? Promise.resolve(sessionAnswer)
+        : path === '/catalog/campuses' ? Promise.resolve(catalog.campuses)
+          : path === '/catalog/departments' ? Promise.resolve(catalog.departments)
+            : path === '/catalog/courses' ? Promise.resolve(catalog.courses)
+              : path === '/catalog/semesters' ? Promise.resolve(catalog.semesters)
+                : path === '/catalog/sections' ? Promise.resolve(catalog.sections)
+                  : Promise.resolve(classes)
     )),
     post: vi.fn(), delete: vi.fn(),
     // Saving the arrangement saves the teacher's profile, and the answer is the whole account.
-    patch: vi.fn((path, body) => Promise.resolve({
-      ...session,
-      teacherProfile: { ...session.teacherProfile, ...body?.teacherProfile },
-    })),
+    patch: vi.fn((path, body) => (
+      patchError ? Promise.reject(patchError) : Promise.resolve({
+        ...session,
+        teacherProfile: { ...(session.teacherProfile ?? {}), ...body?.teacherProfile },
+      })
+    )),
   },
 }));
 
@@ -80,6 +89,10 @@ beforeEach(() => {
   session = signedIn;
   classes = [cls('c1', 'IT 101'), cls('c2', 'CS 201'), cls('c3', 'GE 105')];
   catalog = { campuses: [], departments: [], courses: [], semesters: [], sections: [] };
+  sessionAnswer = null;
+  patchError = null;
+  mockRefresh.mockClear();
+  mockToastError.mockClear();
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   container = document.createElement('div');
   document.body.appendChild(container);
@@ -320,6 +333,69 @@ describe('arranging my classes', () => {
     // … and the first drag saves it to the account and lets the browser's copy go.
     expect(session.teacherProfile.classOrder).toEqual(['c3', 'c2', 'c1']);
     expect(readLegacyClassOrder('teacher-1')).toEqual([]);
+  });
+
+  it('automatically saves a legacy browser arrangement to the account once the fresh session confirms it is empty', async () => {
+    sessionAnswer = { user: { ...TEACHER, teacherProfile: { ...TEACHER.teacherProfile, classOrder: [] } } };
+    window.localStorage.setItem(classOrderKey('teacher-1'), JSON.stringify(['c3', 'c1']));
+    await render();
+    await settle(60);
+    expect(shownOrder()).toEqual(['GE 105', 'IT 101', 'CS 201']);
+    expect(session.teacherProfile.classOrder).toEqual(['c3', 'c1']);
+    expect(readLegacyClassOrder('teacher-1')).toEqual([]);
+  });
+
+  it('discards a stale legacy browser arrangement when the fresh session already has one from another device', async () => {
+    sessionAnswer = { user: { ...TEACHER, teacherProfile: { ...TEACHER.teacherProfile, classOrder: ['c2', 'c3', 'c1'] } } };
+    window.localStorage.setItem(classOrderKey('teacher-1'), JSON.stringify(['c3', 'c2', 'c1']));
+    await render();
+    await settle(60);
+    expect(shownOrder()).toEqual(['CS 201', 'GE 105', 'IT 101']);
+    expect(session.teacherProfile.classOrder).toEqual(['c2', 'c3', 'c1']);
+    expect(readLegacyClassOrder('teacher-1')).toEqual([]);
+  });
+
+  it('updates the displayed order when the account session refreshes with a newer order', async () => {
+    signedIn = { ...TEACHER, teacherProfile: { ...TEACHER.teacherProfile, classOrder: ['c1', 'c2', 'c3'] } };
+    session = signedIn;
+    await render();
+    expect(shownOrder()).toEqual(['IT 101', 'CS 201', 'GE 105']);
+    expect(mockRefresh).toHaveBeenCalledWith({ maxAgeMs: 5_000 });
+
+    session = { ...TEACHER, teacherProfile: { ...TEACHER.teacherProfile, classOrder: ['c3', 'c2', 'c1'] } };
+    await render();
+    expect(shownOrder()).toEqual(['GE 105', 'CS 201', 'IT 101']);
+  });
+
+  it('saves a teacher\'s arrangement even if teacherProfile was missing, and reports save failures', async () => {
+    signedIn = { ...TEACHER, teacherProfile: null };
+    session = signedIn;
+    await render();
+    await dragCard(0, 1);
+    expect(session.teacherProfile.classOrder).toEqual(['c2', 'c1', 'c3']);
+
+    patchError = new Error('Offline');
+    await dragCard(0, 2);
+    expect(mockToastError).toHaveBeenCalledWith(expect.stringContaining('Could not save your class order'));
+  });
+
+  it('keeps the saved order when switching to all campuses', async () => {
+    catalog = {
+      ...catalog,
+      campuses: [{ id: 'campus-main', name: 'Main' }, { id: 'campus-north', name: 'North' }],
+    };
+    signedIn = { ...TEACHER, teacherProfile: { ...TEACHER.teacherProfile, classOrder: ['c3', 'c1', 'c2'] } };
+    session = signedIn;
+    await render();
+    const select = [...container.querySelectorAll('select')].find((el) => [...el.options].some((o) => o.textContent.includes('All my campuses')));
+    expect(select).toBeTruthy();
+    await act(async () => {
+      select.value = '';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await settle();
+    expect(shownOrder()).toEqual(['GE 105', 'IT 101', 'CS 201']);
+    expect(container.querySelector('[data-slot]')).toBeNull();
   });
 });
 
