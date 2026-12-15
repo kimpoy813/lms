@@ -382,14 +382,21 @@ afterwards, and it is the deducted score that reaches the gradebook. See
 ## Watching a quiz live
 
 **Results → Live monitor** (or *Live* on a quiz whose students are writing now) shows the class
-as the quiz happens, in the spirit of a supervised examination: one row per enrolled student with
-their progress (answered of total), their own clock counting down, presence ("on the page now",
-"last seen 2 minutes ago"), rule violations and ended attempts, a class summary on top and an
-activity feed beside it (starts, submissions, violations, reopenings). The screen moves on its
-own — the server nudges it over a socket when anything happens on an attempt, and it polls when
-push is off — so it can stay open on a projector at the back of the room. Only the class teacher
-and administrators may watch. The snapshot comes from `GET /api/quizzes/:id/live` and the roster
-model is `backend/src/modules/quizzes/live.js`.
+as the quiz happens, in the spirit of a supervised examination — built to be read at a glance
+from the front of a room. The summary on top counts those enrolled, writing (and how far along
+they are on average), not started, handed in and ended for rule violations. Below it the roster
+lines up every student's **clock in one column**, with a presence dot on each avatar (green while
+their page is speaking to the server), a short status pill, their progress and their flags; the
+rows that need attention come first, and the list can be sorted by name, least time left or
+least progress. Clicking a row opens what happened for that student — and the decisions a
+teacher makes during an exam are right there on the row: **reopen** an ended attempt (with the
+time it had left), **count its answers**, or **remove** it so the student can start again.
+Beside the roster, the activity feed records starts, submissions and integrity events as they
+happen, and can be cleared when it is read. The screen moves on its own — the server nudges it
+over a socket when anything happens on an attempt, and it polls when push is off — so it can
+stay open on a projector. Only the class teacher and administrators may watch. The snapshot
+comes from `GET /api/quizzes/:id/live` and the roster model is
+`backend/src/modules/quizzes/live.js`.
 
 ## When students see their score
 
