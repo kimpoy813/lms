@@ -144,7 +144,7 @@ describe('the password to open a quiz', () => {
     expect(resumed.body.data).toEqual({ attemptId, resumed: true });
 
     // Continuing a teacher-reopened attempt also works without the password.
-    await prisma.quizAttempt.update({ where: { id: attemptId }, data: { status: 'TERMINATED', submittedAt: new Date(), terminatedAt: new Date(), terminationKind: 'CLOSED_PAGE' } });
+    await prisma.quizAttempt.update({ where: { id: attemptId }, data: { status: 'AUTO_SUBMITTED', submittedAt: new Date(), terminatedAt: new Date(), terminationKind: 'CLOSED_PAGE' } });
     const reopened = await teacher.post(`/api/attempts/${attemptId}/reopen`, { minutes: 10 });
     expect(reopened.status).toBe(200);
     const continued = await student.post(`/api/quizzes/${quiz.id}/attempts`, { acceptRules: true });
