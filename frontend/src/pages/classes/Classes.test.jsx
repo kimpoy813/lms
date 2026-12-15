@@ -461,10 +461,16 @@ describe('creating a class', () => {
     expect(offered).toEqual(expect.arrayContaining(['course-1', 'course-2', 'course-3', 'course-4']));
     expect(offered).not.toContain('course-5');
     expect(offered).not.toContain('course-6');
-    const groups = [...listbox.querySelectorAll('[role="group"]')].map((group) => document.getElementById(group.getAttribute('aria-labelledby')).textContent);
+    const groupNodes = [...listbox.querySelectorAll('[role="group"]')];
+    const groups = groupNodes.map((group) => document.getElementById(group.getAttribute('aria-labelledby')).textContent);
     expect(groups[0]).toBe('College of Computer Studies');
     expect(groups).toContain('College of Teacher Education');
     expect(groups).toContain('No department');
+    expect(groupNodes[1].className).toContain('border-t');
+    expect(groupNodes[1].querySelector('p').className).toContain('font-semibold');
+    const courseTitle = listbox.querySelector('[data-course-option="course-1"] > span > span:first-child');
+    expect(courseTitle.className).toContain('text-ink');
+    expect(courseTitle.className).toContain('font-semibold');
     expect(listbox.textContent).not.toMatch(/assigned department/i);
     // The custom popover replaces the browser's native option menu and still lets teachers choose
     // an offering outside their own department on this campus.
