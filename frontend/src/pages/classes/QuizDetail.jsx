@@ -38,23 +38,12 @@ export default function QuizDetail() {
 // ── Student ──────────────────────────────────────────────────────────────────
 function StudentView({ quiz }) {
   const { cls, base } = useClass();
+  const client = useQueryClient();
   const navigate = useNavigate();
   const [confirm, setConfirm] = useState(false);
   // A quiz with a password asks for it in the same dialog, just before the start.
   const [password, setPassword] = useState('');
   const [wrongPassword, setWrongPassword] = useState(false);
-  // Starting says that the rules were read; the server refuses a strict quiz without it.
-  const start = useAction((typed) => api.post(`/quizzes/${quiz.id}/attempts`, { acceptRules: true, ...(quiz.passwordRequired && typed ? { password: typed } : {}) }), {
-    invalidate: [['class', cls.id, 'quizzes'], ['class', cls.id, 'quiz', quiz.id], ['dashboard']],
-    onSuccess: (r) => navigate(`${base}/quizzes/${quiz.id}/attempt/${r.attemptId}`),
-    onError: (err) => {
-      // The password is wrong: keep the dialog open so it can be tried again.
-      if (err?.code === 'QUIZ_PASSWORD_REQUIRED') { setWrongPassword(true); return true; }
-      setConfirm(false);
-      return false;
-    },
-  });
-  const begin = () => start.mutate(password);
   const attemptsLeft = quiz.maxAttempts - quiz.attemptsUsed;
   const resume = quiz.start.ok && quiz.start.resume;
   const strict = quiz.strictMode;
@@ -66,7 +55,22 @@ function StudentView({ quiz }) {
   const ended = quiz.myStatus === 'TERMINATED' ? quiz.terminated : null;
   // Resuming costs time, so it is not held up by a question. Everything else is asked first.
   const ask = waiting || (!resume && (strict || quiz.timeLimitMinutes || quiz.passwordRequired));
+  const askPassword = Boolean(quiz.passwordRequired && !waiting && !resume);
   const label = waiting ? 'Continue' : resume ? 'Resume' : quiz.attemptsUsed > 0 ? 'Try again' : 'Start';
+  // Starting says that the rules were read; the server refuses a strict quiz without it.
+  const start = useAction((typed) => api.post(`/quizzes/${quiz.id}/attempts`, { acceptRules: true, ...(askPassword && typed ? { password: typed } : {}) }), {
+    invalidate: [['class', cls.id, 'quizzes'], ['class', cls.id, 'quiz', quiz.id], ['dashboard']],
+    onSuccess: (r) => navigate(`${base}/quizzes/${quiz.id}/attempt/${r.attemptId}`),
+    onError: (err) => {
+      // Only keep the dialog open for a wrong password when the password field is actually shown.
+      // Never swallow the error on a direct Resume click (e.g. if the running attempt expired meanwhile).
+      if (err?.code === 'QUIZ_PASSWORD_REQUIRED' && confirm && askPassword) { setWrongPassword(true); return true; }
+      setConfirm(false);
+      if (err?.code === 'QUIZ_PASSWORD_REQUIRED') client.invalidateQueries({ queryKey: ['class', cls.id, 'quiz', quiz.id] });
+      return false;
+    },
+  });
+  const begin = () => start.mutate(password);
 
   return (
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
@@ -206,11 +210,11 @@ function StudentView({ quiz }) {
 
       {strict ? (
         <Modal open={confirm} onClose={start.isPending ? undefined : () => setConfirm(false)} size="lg" title={waiting ? `Continue the ${noun}` : `Before you start the ${noun}`}
-          footer={<><Button variant="secondary" onClick={() => setConfirm(false)} disabled={start.isPending}>Not now</Button><Button icon={PlayCircle} loading={start.isPending} disabled={quiz.passwordRequired && !password.trim()} onClick={begin}>{waiting ? 'I understand, continue' : 'I understand, start'}</Button></>}>
+          footer={<><Button variant="secondary" onClick={() => setConfirm(false)} disabled={start.isPending}>Not now</Button><Button icon={PlayCircle} loading={start.isPending} disabled={askPassword && !password.trim()} onClick={begin}>{waiting ? 'I understand, continue' : 'I understand, start'}</Button></>}>
           {waiting
             ? <p className="mb-4 text-sm text-soft">You will have <strong className="text-ink">{formatSpan(waiting.seconds)}</strong> from the moment you continue. The timer cannot be paused, and the same rules apply as before.</p>
             : quiz.timeLimitMinutes ? <p className="mb-4 text-sm text-soft">You will have <strong className="text-ink">{quiz.timeLimitMinutes} minutes</strong>. The timer cannot be paused, and the {noun} is submitted automatically when time is up.</p> : null}
-          {quiz.passwordRequired && (
+          {askPassword && (
             <div className="mb-4">
               <Field label="Password" error={wrongPassword ? 'That is not the password. Ask your teacher for it.' : undefined} hint="Your teacher shows it in class.">
                 <Input value={password} onChange={(e) => { setPassword(e.target.value); setWrongPassword(false); }} type="text" autoComplete="off" autoFocus maxLength={40} placeholder="The password from your teacher" />
@@ -220,10 +224,12 @@ function StudentView({ quiz }) {
           <RulesForStudents warnings={quiz.violationWarnings} noun={noun} />
         </Modal>
       ) : (
-        <ConfirmDialog open={confirm} onClose={() => setConfirm(false)} onConfirm={begin} loading={start.isPending} tone="primary" title="Start the quiz now?" confirmLabel="Start"
-          disabled={quiz.passwordRequired && !password.trim()}>
-          You will have <strong className="text-ink">{quiz.timeLimitMinutes} minutes</strong>. The timer keeps running even if you close the page, and the quiz is submitted automatically when time is up.
-          {quiz.passwordRequired && (
+        <ConfirmDialog open={confirm} onClose={() => setConfirm(false)} onConfirm={begin} loading={start.isPending} tone="primary" title={waiting ? `Continue the ${noun}?` : 'Start the quiz now?'} confirmLabel={waiting ? 'Continue' : 'Start'}
+          disabled={askPassword && !password.trim()}>
+          {waiting
+            ? <>You will have <strong className="text-ink">{formatSpan(waiting.seconds)}</strong> from the moment you continue. The timer cannot be paused.</>
+            : <>You will have <strong className="text-ink">{quiz.timeLimitMinutes} minutes</strong>. The timer keeps running even if you close the page, and the quiz is submitted automatically when time is up.</>}
+          {askPassword && (
             <div className="mt-3">
               <Field label="Password" error={wrongPassword ? 'That is not the password. Ask your teacher for it.' : undefined}>
                 <Input value={password} onChange={(e) => { setPassword(e.target.value); setWrongPassword(false); }} type="text" autoComplete="off" maxLength={40} placeholder="The password from your teacher" />
