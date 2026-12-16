@@ -46,6 +46,11 @@ async function aModule(teacher) {
   return { cls, module: cls.modules.find((m) => m.lessonCount > 0) };
 }
 
+async function chooseModule(page, title) {
+  await page.getByRole('button', { name: 'Choose modules' }).click();
+  await page.getByRole('checkbox', { name: title, exact: false }).check();
+}
+
 test('a teacher drafts an examination from a module and gets a draft quiz of the questions', async ({ page, baseURL }) => {
   const teacher = await apiAs('teacher', baseURL);
   const banksBefore = new Set((await teacher.get('/question-banks')).map((bank) => bank.id));
@@ -61,7 +66,7 @@ test('a teacher drafts an examination from a module and gets a draft quiz of the
     await page.goto('/ai');
     await page.getByRole('tab', { name: 'Quiz or exam' }).click();
     // The teacher's own modules, class by class.
-    await page.getByLabel('Based on').selectOption(module.id);
+    await chooseModule(page, module.title);
     await page.getByLabel('For').selectOption('EXAM');
     await expect(page.getByLabel('Source text')).toHaveCount(0);
     await page.getByRole('button', { name: 'Draft questions' }).click();
@@ -71,7 +76,7 @@ test('a teacher drafts an examination from a module and gets a draft quiz of the
     const note = page.getByText(`Drafted from “${module.title}”`);
     await expect(note).toContainText('1 lesson without text could not be used.');
     await expect(note).toContainText('its lessons were shortened to fit');
-    await expect(note).toContainText('Some questions from the AI were left out: 1 incomplete.');
+    await expect(note).toContainText('Some questions were left out: 1 incomplete.');
     expect(asked.questions[0]).toMatchObject({ moduleId: module.id, purpose: 'EXAM', avoid: [], types: ['MULTIPLE_CHOICE', 'TRUE_FALSE'] });
     expect(asked.questions[0].sourceText).toBeUndefined();
 
@@ -119,7 +124,8 @@ test('a teacher drafts an assignment from a module and saves it into that module
     await page.goto('/ai?tool=assignment');
     const draftButton = page.getByRole('button', { name: 'Draft assignment' });
     await expect(draftButton).toBeDisabled(); // neither a module nor a topic yet
-    await page.getByLabel('Based on').selectOption(module.id);
+    await chooseModule(page, module.title);
+    await page.getByText('More options', { exact: true }).click();
     await page.getByLabel('Points').fill('40');
     await page.getByLabel('Also draft a rubric').uncheck();
     await draftButton.click();
@@ -145,8 +151,8 @@ test('without an AI service the page says so and drafts nothing', async ({ page 
   await signIn(page, 'teacher');
   await page.goto('/ai?tool=questions');
   await expect(page.getByText('AI assistance is not set up on this server')).toBeVisible();
-  // The teacher's modules can be looked at all the same; the button stays off.
-  await expect(page.getByLabel('Based on')).toBeEnabled();
+  // Course material can still be browsed all the same; built-in generation stays off.
+  await expect(page.getByRole('button', { name: 'Choose modules' })).toBeEnabled();
   await expect(page.getByRole('button', { name: 'Draft questions' })).toBeDisabled();
 });
 
@@ -174,14 +180,14 @@ test('a teacher is told what to do when the AI service refuses, and nothing is l
 
     await signIn(page, 'teacher');
     await page.goto('/ai?tool=questions');
-    await page.getByLabel('Based on').selectOption(module.id);
+    await chooseModule(page, module.title);
     const draft = page.getByRole('button', { name: 'Draft questions' });
 
     await draft.click();
     await expect(page.getByText('The AI service did not accept the request, and trying again will not help. An administrator can see the reason under Administration → Settings.')).toBeVisible();
     // The page does not ask again by itself, and what the teacher chose is still there.
     await expect(draft).toBeEnabled();
-    await expect(page.getByLabel('Based on')).toHaveValue(module.id);
+    await expect(page.getByRole('checkbox', { name: module.title, exact: false })).toBeChecked();
     expect(asked).toBe(1);
 
     await draft.click();
