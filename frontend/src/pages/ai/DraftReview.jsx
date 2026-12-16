@@ -1,7 +1,7 @@
 // Review of an AI-generated module draft. The teacher reads and edits every lesson, then
 // approves it into a class as an ordinary unpublished module — or discards it.
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, ClipboardList, Image as ImageIcon, Plus, Save, Sparkles, Trash2, Wand2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, ClipboardList, Ellipsis, Image as ImageIcon, Plus, Save, Sparkles, Trash2, Wand2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { AlsoPostToClasses } from '../../components/ClassTargets.jsx';
@@ -11,7 +11,7 @@ import ModuleExportMenu, { downloadModuleDocument } from '../../components/Modul
 import { getVisualValidationError } from '../../components/ModuleVisuals.jsx';
 import RichText from '../../components/RichText.jsx';
 import { toast } from '../../components/toast.jsx';
-import { Alert, Badge, Button, Card, CardHeader, Checkbox, cn, ConfirmDialog, Field, IconButton, Input, Modal, PageHeader, PageLoader, Select, Textarea } from '../../components/ui.jsx';
+import { Alert, Badge, Button, Card, CardHeader, Checkbox, cn, ConfirmDialog, Field, IconButton, Input, Menu, MenuItem, Modal, PageHeader, PageLoader, Select, Textarea } from '../../components/ui.jsx';
 import { api } from '../../lib/api.js';
 import { plural, relativeTime } from '../../lib/format.js';
 import { useAction } from '../../lib/query.js';
@@ -119,7 +119,7 @@ function Review({ draft, onBack, configured }) {
 
   return (
     <>
-      <PageHeader eyebrow="AI draft — review before use" title={c.title || 'Untitled module'} description={`${draft.request.topic}${draft.request.classLabel ? ` · ${draft.request.classLabel}` : ''} · updated ${relativeTime(draft.updatedAt)}${draft.model ? ` · ${draft.model}` : ''}`}
+      <PageHeader eyebrow="Draft review" title={c.title || 'Untitled module'} description={`${draft.request.classLabel ? `${draft.request.classLabel} · ` : ''}Updated ${relativeTime(draft.updatedAt)}`}
         actions={<>
           <Button variant="ghost" icon={ChevronLeft} onClick={requestBack}>AI studio</Button>
           <ModuleExportMenu
@@ -133,11 +133,19 @@ function Review({ draft, onBack, configured }) {
         </>} />
 
       {locked ? (
-        <Alert tone="ok" className="mb-5" title="This draft was approved" action={draft.moduleId && draft.request.classId ? <Button size="sm" variant="secondary" to={`/classes/${draft.request.classId}/modules/${draft.moduleId}`}>Open the module</Button> : null}>It is now an ordinary module. Edit and publish it from the class.</Alert>
+        <Alert tone="ok" className="mb-5" title="Module created" action={draft.moduleId && draft.request.classId ? <Button size="sm" variant="secondary" to={`/classes/${draft.request.classId}/modules/${draft.moduleId}`}>Open module</Button> : null}>Edit and publish it from the class when ready.</Alert>
       ) : (
-        <Alert tone="warn" className="mb-5" title="Written by AI — you are the author of record">Read every lesson. Check facts, examples, computations and references, and adapt the wording to your class. Students see nothing until you approve this draft <em>and</em> publish the module. Exported Word and PDF copies contain only your module content, with no AI labels, badges, or notes.</Alert>
+        <Alert tone="warn" className="mb-5" title="Review before creating">Check facts, examples and references. The module stays unpublished until you publish it.</Alert>
       )}
-      {(draft.content.notes ?? []).map((n) => <Alert key={n} tone="info" className="mb-5">{n}</Alert>)}
+      {(draft.content.notes ?? []).length > 0 && (
+        <details className="group mb-5 rounded-xl border border-info/25 bg-info-soft px-3.5 py-3 text-sm">
+          <summary className="flex cursor-pointer list-none items-center gap-2 font-medium text-info">
+            Draft notes <Badge tone="info">{draft.content.notes.length}</Badge>
+            <ChevronDown className="ml-auto size-4 transition-transform group-open:rotate-180" aria-hidden="true" />
+          </summary>
+          <ul className="mt-2 list-disc space-y-1 pl-5 text-soft">{draft.content.notes.map((note) => <li key={note}>{note}</li>)}</ul>
+        </details>
+      )}
       {assignmentNotice && (
         <Alert
           tone="ok"
@@ -145,9 +153,7 @@ function Review({ draft, onBack, configured }) {
           title="Draft assignment created"
           action={<Button size="sm" variant="secondary" to={`/classes/${assignmentNotice.classId}/assignments/${assignmentNotice.id}`}>Review draft</Button>}
         >
-          “{assignmentNotice.title}” was saved as a draft{assignmentNotice.withRubric ? ' with an editable rubric' : ''}. {assignmentNotice.countedInGradebook
-            ? 'It will count toward its selected gradebook category when graded.'
-            : 'It is not counted in the gradebook, but the teacher can still score it.'} Students will not see it until you publish it.
+          “{assignmentNotice.title}” is ready to review. Students will see it only after you publish it.
         </Alert>
       )}
 
@@ -192,11 +198,13 @@ function Review({ draft, onBack, configured }) {
                       </Badge>
                     )}
                   </button>
-                  {!locked && <>
-                    <IconButton size="sm" icon={ArrowUp} label="Move up" disabled={i === 0} onClick={() => move(i, -1)} />
-                    <IconButton size="sm" icon={ArrowDown} label="Move down" disabled={i === c.lessons.length - 1} onClick={() => move(i, 1)} />
-                    <IconButton size="sm" icon={Trash2} variant="dangerGhost" label="Remove lesson" disabled={c.lessons.length <= 1} onClick={() => { change({ lessons: c.lessons.filter((_, n) => n !== i) }); setOpen((cur) => (cur === i ? -1 : cur > i ? cur - 1 : cur)); }} />
-                  </>}
+                  {!locked && (
+                    <Menu trigger={({ toggle, props }) => <IconButton size="sm" icon={Ellipsis} label="Lesson actions" onClick={toggle} {...props} />}>
+                      <MenuItem icon={ArrowUp} disabled={i === 0} onClick={() => move(i, -1)}>Move up</MenuItem>
+                      <MenuItem icon={ArrowDown} disabled={i === c.lessons.length - 1} onClick={() => move(i, 1)}>Move down</MenuItem>
+                      <MenuItem icon={Trash2} tone="danger" disabled={c.lessons.length <= 1} onClick={() => { change({ lessons: c.lessons.filter((_, n) => n !== i) }); setOpen((cur) => (cur === i ? -1 : cur > i ? cur - 1 : cur)); }}>Remove lesson</MenuItem>
+                    </Menu>
+                  )}
                 </div>
                 {open === i && (
                   <div className="space-y-4 border-t border-line p-4">
@@ -223,7 +231,7 @@ function Review({ draft, onBack, configured }) {
                           <Textarea rows={Math.max(2, (l.objectives ?? []).length)} value={(l.objectives ?? []).join('\n')} onChange={(e) => setLesson(i, { objectives: e.target.value.split('\n') })} placeholder="e.g. Distinguish between stack and queue operations" />
                         </Field>
                         <LazyEditor key={`${l._key}-${l.rewriteKey ?? 0}`} value={l.contentHtml} onChange={(html) => setLesson(i, { contentHtml: html })} minHeight={260} ariaLabel={`Content of lesson ${i + 1}`} />
-                        <p className="-mt-2 text-xs text-faint">Tip: Drag and drop or paste screenshots and diagrams directly into the text editor above, or attach a dedicated textbook visual guide below.</p>
+                        <p className="-mt-2 text-xs text-faint">Drop or paste images into the editor, or add a visual guide below.</p>
                         <LearningFeaturesEditor
                           key={`lf-${l._key}`}
                           visual={l.visual}
@@ -251,7 +259,7 @@ function Review({ draft, onBack, configured }) {
           <Card>
             <CardHeader
               title="Practice activities"
-              description="These appear together as a “Practice activities” lesson. Create a separate unpublished assignment draft from any activity when students should submit it, then choose whether it counts toward the gradebook. Teachers can still score it when it is not counted."
+              description="Create an assignment draft from any activity."
               action={!locked && <Button size="sm" variant="secondary" icon={Plus} disabled={c.activities.length >= 10} onClick={() => change({ activities: [...c.activities, { _key: nextKey('a'), title: '', instructions: '' }] })}>Add</Button>}
             />
             <ul className="space-y-3">
@@ -282,7 +290,7 @@ function Review({ draft, onBack, configured }) {
 
         {questions.length > 0 && (
           <Card>
-            <CardHeader title="Assessment questions" description="Select the questions you want, then create a draft quiz or examination right away or save them to a question bank." />
+            <CardHeader title="Assessment questions" description="Edit, remove or save the questions you want." />
             <QuestionDrafts
               drafts={questions}
               setDrafts={(next) => { setQuestions((current) => typeof next === 'function' ? next(current) : next); setDirty(true); }}
@@ -300,14 +308,13 @@ function Review({ draft, onBack, configured }) {
         )}
 
         <Card>
-          <CardHeader title="References" description="AI can invent sources that do not exist. Keep only those you have checked." />
+          <CardHeader title="References" description="Verify each source before keeping it." />
           <Textarea rows={Math.max(2, c.references.length)} value={c.references.join('\n')} disabled={locked} onChange={(e) => change({ references: e.target.value.split('\n') })} aria-label="References, one per line" />
         </Card>
 
         {!locked && (
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <Button variant="dangerGhost" icon={Trash2} onClick={() => setDialog('discard')}>Discard this draft</Button>
-            <div className="flex gap-2"><Button variant="secondary" icon={Save} loading={save.isPending} disabled={!dirty} onClick={handleSave}>Save changes</Button><Button icon={Check} onClick={() => setDialog('approve')}>Approve…</Button></div>
+          <div className="flex justify-end">
+            <Button variant="dangerGhost" icon={Trash2} onClick={() => setDialog('discard')}>Discard draft</Button>
           </div>
         )}
       </div>
@@ -374,11 +381,11 @@ function RewriteDialog({ draftId, index, lesson, dirty, saveDraft, onClose, onAc
   const [suggestion, setSuggestion] = useState(null);
   const [error, setError] = useState(null);
   const quickPresets = [
-    'Expand into a deep, textbook-style chapter with detailed explanation, worked example, pitfalls, and self-check questions.',
-    'Add a concrete worked example and step-by-step walkthrough.',
-    'Add a clear comparison table highlighting key concepts and contrasts.',
-    'Add 3 self-check reflection questions at the end.',
-    'Make bilingual (English with key terms and study guide in Filipino).',
+    { label: 'Expand', prompt: 'Expand this into a detailed, textbook-style chapter with a worked example, common pitfalls, and self-check questions.' },
+    { label: 'Worked example', prompt: 'Add a concrete worked example and step-by-step walkthrough.' },
+    { label: 'Comparison', prompt: 'Add a clear comparison table highlighting key concepts and contrasts.' },
+    { label: 'Self-check', prompt: 'Add three self-check reflection questions at the end.' },
+    { label: 'English + Filipino', prompt: 'Make this bilingual, with key terms and a study guide in Filipino.' },
   ];
   const rewrite = useAction(async () => {
     // The server rewrites the lesson as it was last saved, so save pending edits first.
@@ -386,7 +393,7 @@ function RewriteDialog({ draftId, index, lesson, dirty, saveDraft, onClose, onAc
     return api.post(`/ai/generated/${draftId}/lessons/${index}/rewrite`, { instruction: instruction.trim() });
   }, { onSuccess: (r) => setSuggestion(r.lesson), onError: (err) => { setError(err.code === 'AI_UNAVAILABLE' ? 'AI assistance is not set up on this server.' : err.message); return true; } });
   return (
-    <Modal open onClose={onClose} size="lg" title={`Rewrite “${lesson.title}”`} description="You see the suggestion first. The lesson changes only if you accept it."
+    <Modal open onClose={onClose} size="lg" title={`Rewrite “${lesson.title}”`} description="Preview first; the lesson changes only when you accept."
       footer={suggestion ? <><Button variant="secondary" onClick={() => setSuggestion(null)}>Try again</Button><Button icon={Check} onClick={() => onAccept(suggestion)}>Use this version</Button></> : <><Button variant="secondary" onClick={onClose}>Cancel</Button><Button icon={Sparkles} loading={rewrite.isPending} disabled={instruction.trim().length < 3} onClick={() => { setError(null); rewrite.mutate(); }}>Rewrite</Button></>}>
       {error && <Alert tone="bad" className="mb-4">{error}</Alert>}
       {suggestion ? (
@@ -416,12 +423,12 @@ function RewriteDialog({ draftId, index, lesson, dirty, saveDraft, onClose, onAc
           <div className="flex flex-wrap gap-1.5">
             {quickPresets.map((preset) => (
               <button
-                key={preset}
+                key={preset.label}
                 type="button"
-                onClick={() => setInstruction(preset)}
+                onClick={() => setInstruction(preset.prompt)}
                 className="rounded-lg border border-line bg-raised/60 px-2.5 py-1 text-left text-xs font-medium text-soft hover:border-brand hover:text-ink"
               >
-                {preset.split('.')[0]}
+                {preset.label}
               </button>
             ))}
           </div>

@@ -57,6 +57,16 @@ beforeEach(() => {
   apiDelete.mockReset();
 });
 
+describe('minimal AI Studio layout', () => {
+  it('keeps optional module settings, privacy notes and external AI details collapsed by default', async () => {
+    await renderPage('/ai?tool=module');
+    expect(button('Use external AI')?.getAttribute('aria-expanded')).toBe('false');
+    expect(container.querySelector('textarea[placeholder="Paste the AI response here…"]')).toBeNull();
+    expect([...container.querySelectorAll('details')].every((item) => !item.open)).toBe(true);
+    expect(button('Generate draft')).toBeTruthy();
+  });
+});
+
 describe('choosing what a quiz is made from', () => {
   const MATERIAL = [{
     id: 'cls-1', label: 'IT 101 · BSIT 1A', courseTitle: 'Intro to Computing',
@@ -84,12 +94,13 @@ describe('choosing what a quiz is made from', () => {
 
   it('drafts from two modules at once', async () => {
     await renderPage('/ai?tool=questions');
+    await act(async () => { button('Choose modules').click(); });
     await act(async () => { checkbox('Unit 1: Matter').click(); });
     await act(async () => { checkbox('Unit 2: Energy').click(); });
     await flush();
-    expect(container.textContent).toContain('Drafting from 2 modules together');
+    expect(container.textContent).toContain('Using 2 modules.');
 
-    await act(async () => { button('Draft with built-in AI').click(); });
+    await act(async () => { button('Draft questions').click(); });
     await flush();
     expect(apiPost).toHaveBeenCalledWith('/ai/questions', expect.objectContaining({ moduleIds: ['m1', 'm2'] }));
     // Nothing was ticked lesson by lesson, so no lesson list is sent.
@@ -98,15 +109,16 @@ describe('choosing what a quiz is made from', () => {
 
   it('drafts from only the lessons that were ticked', async () => {
     await renderPage('/ai?tool=questions');
+    await act(async () => { button('Choose modules').click(); });
     await act(async () => { checkbox('Unit 1: Matter').click(); });
     await flush();
     // With one module chosen, the teacher may narrow it to some of its lessons.
-    await act(async () => { button('Only some lessons').click(); });
+    await act(async () => { button('Choose lessons').click(); });
     await flush();
     await act(async () => { checkbox('States of matter').click(); });
     await flush();
 
-    await act(async () => { button('Draft with built-in AI').click(); });
+    await act(async () => { button('Draft questions').click(); });
     await flush();
     const body = apiPost.mock.calls.at(-1)[1];
     expect(body.moduleIds).toEqual(['m1']);
@@ -115,27 +127,29 @@ describe('choosing what a quiz is made from', () => {
 
   it('will not draft from "only some lessons" until a lesson is ticked', async () => {
     await renderPage('/ai?tool=questions');
+    await act(async () => { button('Choose modules').click(); });
     await act(async () => { checkbox('Unit 1: Matter').click(); });
     await flush();
-    expect(button('Draft with built-in AI').disabled).toBe(false);
-    await act(async () => { button('Only some lessons').click(); });
+    expect(button('Draft questions').disabled).toBe(false);
+    await act(async () => { button('Choose lessons').click(); });
     await flush();
     // Unticked lessons would quietly mean the whole module, so nothing is drafted yet.
-    expect(button('Draft with built-in AI').disabled).toBe(true);
+    expect(button('Draft questions').disabled).toBe(true);
     await act(async () => { checkbox('Changes of state').click(); });
     await flush();
-    expect(button('Draft with built-in AI').disabled).toBe(false);
+    expect(button('Draft questions').disabled).toBe(false);
   });
 
   it('offers no lesson choice until exactly one module is chosen', async () => {
     await renderPage('/ai?tool=questions');
-    expect(button('Only some lessons')).toBeUndefined();
+    expect(button('Choose lessons')).toBeUndefined();
+    await act(async () => { button('Choose modules').click(); });
     await act(async () => { checkbox('Unit 1: Matter').click(); });
-    expect(button('Only some lessons')).toBeTruthy();
+    expect(button('Choose lessons')).toBeTruthy();
     await act(async () => { checkbox('Unit 2: Energy').click(); });
     await flush();
     // Two modules have no lessons to pick between, so the choice goes away.
-    expect(button('Only some lessons')).toBeUndefined();
+    expect(button('Choose lessons')).toBeUndefined();
   });
 });
 
@@ -151,16 +165,19 @@ describe('AI Studio external authoring', () => {
     });
 
     await renderPage('/ai?tool=questions');
-    const topic = container.querySelector('input[placeholder="e.g. Parts of the CPU and the fetch–execute cycle"]');
+    const topic = container.querySelector('input[placeholder="e.g. Parts of the CPU"]');
     await act(async () => { setValue(topic, 'Computer memory'); });
-    expect(button('Draft with built-in AI').disabled).toBe(true);
+    expect(button('Draft questions').disabled).toBe(true);
 
+    await act(async () => { button('Use external AI').click(); });
     await act(async () => { button('Get prompt for external AI').click(); });
     await flush();
+    await act(async () => { button('View prompt').click(); });
     expect(container.textContent).toContain('Write these questions as JSON.');
     expect(apiPost).toHaveBeenCalledWith('/ai/questions/prompt', expect.objectContaining({ topic: 'Computer memory', purpose: 'QUIZ' }));
 
-    const response = container.querySelector('textarea[placeholder="Paste the AI\'s JSON response here..."]');
+    await act(async () => { button('I already have a response').click(); });
+    const response = container.querySelector('textarea[placeholder="Paste the AI response here…"]');
     await act(async () => { setValue(response, '{"questions":[{"type":"TRUE_FALSE"}]}'); });
     await act(async () => { button('Review questions from response').click(); });
     await flush();
@@ -178,16 +195,19 @@ describe('AI Studio external authoring', () => {
     });
 
     await renderPage('/ai?tool=assignment');
-    const topic = container.querySelector('input[placeholder="e.g. A reflection essay on technology in daily life"]');
+    const topic = container.querySelector('input[placeholder="e.g. Technology in daily life"]');
     await act(async () => { setValue(topic, 'Compare two examples'); });
-    expect(button('Draft with built-in AI').disabled).toBe(true);
+    expect(button('Draft assignment').disabled).toBe(true);
 
+    await act(async () => { button('Use external AI').click(); });
     await act(async () => { button('Get prompt for external AI').click(); });
     await flush();
+    await act(async () => { button('View prompt').click(); });
     expect(container.textContent).toContain('Write an assignment as JSON.');
     expect(apiPost).toHaveBeenCalledWith('/ai/assignment/prompt', expect.objectContaining({ topic: 'Compare two examples', points: 100, withRubric: true }));
 
-    const response = container.querySelector('textarea[placeholder="Paste the AI\'s JSON response here..."]');
+    await act(async () => { button('I already have a response').click(); });
+    const response = container.querySelector('textarea[placeholder="Paste the AI response here…"]');
     await act(async () => { setValue(response, '{"title":"External assignment","instructionsHtml":"<p>Compare two examples.</p>"}'); });
     await act(async () => { button('Review assignment draft').click(); });
     await flush();
@@ -206,9 +226,10 @@ describe('AI Studio external authoring', () => {
 
     await renderPage('/ai?tool=module');
     // Paste directly without generating a prompt or entering a topic.
+    await act(async () => { button('Use external AI').click(); });
     await act(async () => { button('I already have a response').click(); });
     await flush();
-    const response = container.querySelector('textarea[placeholder="Paste the AI\'s JSON response here..."]');
+    const response = container.querySelector('textarea[placeholder="Paste the AI response here…"]');
     const sampleJson = '{"title":"Direct Paste Module","lessons":[{"title":"Ch 1","contentHtml":"<p>Hi</p>"}]}';
     await act(async () => { setValue(response, sampleJson); });
     expect(container.textContent).toContain('Ready: “Direct Paste Module”');
@@ -220,11 +241,12 @@ describe('AI Studio external authoring', () => {
     await act(async () => { setValue(topic, 'First Topic'); });
     await act(async () => { button('Get prompt for external AI').click(); });
     await flush();
+    await act(async () => { button('View prompt').click(); });
     expect(container.textContent).toContain('Prompt for First Topic');
-    expect(container.querySelector('textarea[placeholder="Paste the AI\'s JSON response here..."]').value).toBe(sampleJson);
+    expect(container.querySelector('textarea[placeholder="Paste the AI response here…"]').value).toBe(sampleJson);
 
     await act(async () => { setValue(topic, 'Updated Topic'); });
-    expect(container.textContent).toContain('settings above changed');
+    expect(container.textContent).toContain('Form settings changed');
     expect(button('Refresh prompt')).toBeTruthy();
 
     // Importing sends the snapshotted prompt payload ("First Topic"), not the edited unsynced topic.
