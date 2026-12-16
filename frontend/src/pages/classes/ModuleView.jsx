@@ -9,6 +9,7 @@ import { AlsoPostToClasses, PostToClassesModal } from '../../components/ClassTar
 import HighlightLayer from '../../components/HighlightLayer.jsx';
 import LazyEditor from '../../components/LazyEditor.jsx';
 import { LearningFeaturesEditor, LearningVisual, QuickCheck } from '../../components/LearningFeatures.jsx';
+import ModuleExportMenu, { downloadModuleDocument } from '../../components/ModuleExportMenu.jsx';
 import { StatusBadge } from '../../components/Publish.jsx';
 import RichText from '../../components/RichText.jsx';
 import { toast } from '../../components/toast.jsx';
@@ -1050,6 +1051,13 @@ export default function ModuleView() {
                 <span className="shrink-0 text-line-strong" aria-hidden="true">/</span>
                 <h2 className="line-clamp-2 min-w-0 flex-1 break-words text-sm font-semibold leading-snug text-ink sm:truncate sm:text-lg">{mod.title}</h2>
                 {canManage && <span className="shrink-0"><StatusBadge status={mod.status} publishAt={mod.publishAt} /></span>}
+                {canManage && !creating && (
+                  <ModuleExportMenu
+                    className="shrink-0"
+                    onExport={(format) => downloadModuleDocument({ path: `/modules/${mod.id}/export`, format, title: mod.title })}
+                    title="Download this module as PDF or Word"
+                  />
+                )}
               </div>
               {!creating && mod.lessons.length > 0 && (canManage || !mod.locked) && (
                 <div className="grid gap-2.5 border-b border-line pb-3 sm:flex sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
@@ -1774,9 +1782,19 @@ function BookReader({ modSummary, prefs, immersive = false, canShowSpread: sprea
                       <span>· {plural(chapters.length, 'chapter')}</span>
                       {totalReadTime && <span>· {totalReadTime}</span>}
                     </p>
-                    <Button variant="ghost" size="sm" icon={Printer} className="no-print" onClick={() => window.print()}>
-                      Print module
-                    </Button>
+                    <div className="no-print flex flex-wrap items-center gap-1.5">
+                      {canManage && (
+                        <ModuleExportMenu
+                          variant="ghost"
+                          size="sm"
+                          onExport={(format) => downloadModuleDocument({ path: `/modules/${book.id}/export`, format, title: book.title })}
+                          title="Download this module as PDF or Word"
+                        />
+                      )}
+                      <Button variant="ghost" size="sm" icon={Printer} onClick={() => window.print()}>
+                        Print module
+                      </Button>
+                    </div>
                   </div>
                   <h1 className="mt-3 text-2xl font-bold tracking-tight text-ink sm:text-3xl text-balance">{book.title}</h1>
                   {book.description && (
@@ -2440,11 +2458,36 @@ function LessonEditor({ mod, lesson, onDone }) {
     onError: (err) => { if (err.fields) { setErrors(err.fields); return true; } return false; },
   });
 
+  const exportModule = (format) => {
+    const includeUnsaved = dirty || !lesson;
+    const body = includeUnsaved ? {
+      draftLesson: {
+        id: lesson?.id ?? null,
+        title: values.title.trim() || 'Untitled lesson',
+        kind: values.kind,
+        status: values.status,
+        estimatedMinutes: values.estimatedMinutes === '' ? null : Number(values.estimatedMinutes),
+        objectives: values.objectives.split('\n').map((o) => o.trim()).filter(Boolean),
+        contentHtml: values.contentHtml,
+        visual: values.visual,
+        selfCheck: values.selfCheck,
+      },
+    } : undefined;
+    return downloadModuleDocument({ path: `/modules/${mod.id}/export`, body, format, title: mod.title });
+  };
+
   return (
     <Card>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-lg font-semibold">{lesson ? 'Edit lesson' : 'New lesson'}</h1>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <ModuleExportMenu
+            label="Download module"
+            size="md"
+            variant="ghost"
+            onExport={exportModule}
+            title="Download the whole module including your current edits"
+          />
           <Button variant="secondary" onClick={() => onDone(null)}>Cancel</Button>
           <Button icon={Save} loading={save.isPending} disabled={!values.title.trim()} onClick={() => save.mutate()}>Save lesson</Button>
         </div>
@@ -2469,7 +2512,12 @@ function LessonEditor({ mod, lesson, onDone }) {
         <Field label="Content" error={errors.contentHtml}>
           <LazyEditor value={values.contentHtml} onChange={(html) => set('contentHtml', html)} placeholder="Write the lesson. Use headings to organise it, and add pictures, videos or tables from the toolbar." minHeight={360} ariaLabel="Lesson content" />
         </Field>
-        <LearningFeaturesEditor visual={values.visual} selfCheck={values.selfCheck} onChange={setLearningFeatures} />
+        <LearningFeaturesEditor
+          visual={values.visual}
+          selfCheck={values.selfCheck}
+          onChange={setLearningFeatures}
+          lessonContext={{ title: values.title, contentHtml: values.contentHtml, moduleTitle: mod.title }}
+        />
         <Field label="Learning objectives" optional hint="One per line." error={errors.objectives}><Textarea rows={3} value={values.objectives} onChange={(e) => set('objectives', e.target.value)} /></Field>
         <Field label="Visibility">
           <Segmented label="Lesson visibility" value={values.status} onChange={(s) => set('status', s)} options={[{ value: 'DRAFT', label: 'Draft' }, { value: 'PUBLISHED', label: 'Published' }]} />

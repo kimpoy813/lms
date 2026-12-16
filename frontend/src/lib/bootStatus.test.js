@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
+import { dismissBootStatus } from './bootStatus.js';
 
 // These files ship as-is in the built app, so the test reads the real ones. Resolve them from this
 // file rather than from process.cwd(): the suite also runs from the repository root (CI does
@@ -61,5 +62,27 @@ describe('plain browser boot helpers', () => {
     expect(window.location.reload).toHaveBeenCalledOnce();
     handlers.unhandledrejection();
     expect(title.textContent).toMatch(/startup error/);
+  });
+
+  it('dismisses and removes #boot-status even when boot-status.js never loaded', () => {
+    delete window.discendaAppStarted;
+    const node = document.createElement('div');
+    node.id = 'boot-status';
+    document.body.appendChild(node);
+
+    dismissBootStatus();
+    expect(node.hidden).toBe(true);
+    expect(node.style.display).toBe('none');
+    expect(document.getElementById('boot-status')).toBeNull();
+
+    const started = vi.fn();
+    window.discendaAppStarted = started;
+    const again = document.createElement('div');
+    again.id = 'boot-status';
+    document.body.appendChild(again);
+    dismissBootStatus();
+    expect(started).toHaveBeenCalledOnce();
+    expect(document.getElementById('boot-status')).toBeNull();
+    delete window.discendaAppStarted;
   });
 });

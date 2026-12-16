@@ -1,7 +1,7 @@
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { LearningVisual, QuickCheck } from './LearningFeatures.jsx';
+import { LearningFeaturesEditor, LearningVisual, QuickCheck } from './LearningFeatures.jsx';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -62,5 +62,45 @@ describe('interactive module learning features', () => {
     act(() => retry.click());
     expect(view.querySelector('[role="status"]')).toBeNull();
     expect(view.querySelector('input[type="radio"]:checked')).toBeNull();
+  });
+
+  it('renders varied textbook graphics, uploaded images, and sandboxed SVG illustrations', () => {
+    const view = render(
+      <div>
+        <LearningVisual visual={{ type: 'comparison', title: 'TCP vs UDP', columns: [{ heading: 'TCP', points: ['Ordered'] }, { heading: 'UDP', points: ['Fast'] }] }} />
+        <LearningVisual visual={{ type: 'cycle', title: 'Water cycle', center: 'H2O', items: [{ label: 'Evaporation' }, { label: 'Condensation' }, { label: 'Rain' }] }} />
+        <LearningVisual visual={{ type: 'hierarchy', title: 'Types', root: { label: 'Numbers' }, branches: [{ label: 'int', children: ['42'] }, { label: 'float' }] }} />
+        <LearningVisual visual={{ type: 'layers', title: 'Stack', style: 'pyramid', layers: [{ label: 'Top' }, { label: 'Mid' }, { label: 'Base' }] }} />
+        <LearningVisual visual={{ type: 'concept_map', title: 'Cell map', center: { label: 'Cell' }, nodes: [{ label: 'Nucleus', relation: 'controls' }, { label: 'Membrane' }, { label: 'ATP' }] }} />
+        <LearningVisual visual={{ type: 'timeline', title: 'History', events: [{ label: '1991', title: 'Web' }, { label: '1995', title: 'JS' }] }} />
+        <LearningVisual visual={{ type: 'chart', title: 'Energy', unit: 'ATP', bars: [{ label: 'Glycolysis', value: 2 }, { label: 'ETC', value: 28 }] }} />
+        <LearningVisual visual={{ type: 'image', title: 'Cell photo', fileId: 'cfile_img_999', alt: 'Plant cell', caption: 'Cross section' }} />
+        <LearningVisual visual={{ type: 'illustration', title: 'Safe box', svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 60"><rect width="40" height="40" fill="#4f46e5"/><circle cx="70" cy="30" r="15" fill="#059669"/></svg>', alt: 'Box and circle' }} />
+        <LearningVisual visual={{ type: 'illustration', title: 'Blocked svg', svg: '<svg viewBox="0 0 100 60"><script>alert(1)</script><rect width="10" height="10"/><circle cx="20" cy="20" r="5"/></svg>' }} />
+      </div>,
+    );
+
+    expect(view.textContent).toContain('TCP vs UDP');
+    expect(view.textContent).toContain('Water cycle');
+    expect(view.textContent).toContain('28 ATP');
+    expect(view.querySelector('img[alt="Plant cell"]')?.getAttribute('src')).toBe('/api/files/cfile_img_999/view');
+    expect(view.querySelector('img[alt="Box and circle"]')?.getAttribute('src')).toMatch(/^data:image\/svg\+xml;charset=utf-8,/);
+    expect(view.textContent).not.toContain('Blocked svg');
+  });
+
+  it('lets teachers choose a graphic layout from the empty state and switch styles', () => {
+    function Harness() {
+      const [visual, setVisual] = useState(null);
+      return <LearningFeaturesEditor visual={visual} selfCheck={null} onChange={(patch) => { if ('visual' in patch) setVisual(patch.visual); }} />;
+    }
+    const view = render(<Harness />);
+    expect(view.textContent).toContain('Upload image or diagram');
+    const compBtn = [...view.querySelectorAll('button')].find((b) => b.textContent.includes('Comparison'));
+    act(() => compBtn.click());
+    expect(view.textContent).toContain('Comparing two approaches');
+
+    const removeBtn = [...view.querySelectorAll('button')].find((b) => b.textContent.includes('Remove'));
+    act(() => removeBtn.click());
+    expect(view.textContent).toContain('Upload image or diagram');
   });
 });

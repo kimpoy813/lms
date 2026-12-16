@@ -3,8 +3,11 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../../db/prisma.js';
 import { conflict, fieldErrors, forbidden, notFound } from '../../lib/errors.js';
+import { safeFilename, sendBuffer } from '../../lib/exporter.js';
 import { created, fullName, idParams, noContent, ok, patchOf, round, zHtml, zId, zOptionalDateTime, zTitle } from '../../lib/http.js';
+import { buildModuleExport, moduleFromLearningModule } from '../../lib/moduleDocument.js';
 import { excerpt, plainText, sanitizeRichText } from '../../lib/sanitize.js';
+import { visualSchema } from '../../lib/visuals.js';
 import { isPublished, publishedWhere, resolvePublication } from '../../lib/visibility.js';
 import { requireAuth, requireRole } from '../../middleware/auth.js';
 import { aiLimiter } from '../../middleware/rateLimit.js';
@@ -12,7 +15,8 @@ import { validate } from '../../middleware/validate.js';
 import { audit } from '../../services/audit.js';
 import { builtinCompletion } from '../../services/aiBuiltin.js';
 import { enrolledStudentIds, notify } from '../../services/notifications.js';
-import { fileSummary } from '../../services/storage.js';
+import { fileSummary, readStoredFile } from '../../services/storage.js';
+import { canAccessFile } from '../files/routes.js';
 import { assertClassWritable, classIdsFor, classLabel, loadClassAccess, requireClassManager, requireWritableClassManager } from '../classes/access.js';
 import { matchingModuleId, resolveOrCreateModule, resolveTargetClasses } from '../classes/distribute.js';
 
@@ -200,6 +204,146 @@ const createModuleBody = moduleBody.extend({
   targetClassIds: z.array(zId).max(50).default([]),
 });
 
+const moduleExportFormat = z.enum(['pdf', 'docx']).default('pdf');
+const exportLessonDraft = z.object({
+  id: zId.nullable().optional(),
+  title: z.string().max(400).optional(),
+  kind: z.string().max(40).optional(),
+  estimatedMinutes: z.coerce.number().min(1).max(600).nullable().optional().catch(null),
+  status: z.enum(['DRAFT', 'PUBLISHED']).optional(),
+  objectives: z.array(z.string().max(300)).max(20).optional(),
+  contentHtml: z.string().max(200_000).optional(),
+  visual: z.any().nullable().optional(),
+  selfCheck: z.any().nullable().optional(),
+});
+const exportModuleOverrideBody = z.object({
+  format: moduleExportFormat,
+  title: z.string().max(400).optional(),
+  description: z.string().max(4000).nullable().optional(),
+  objectives: z.array(z.string().max(300)).max(20).optional(),
+  status: statusEnum.optional(),
+  draftLesson: exportLessonDraft.nullable().optional(),
+});
+const exportNewModuleBody = z.object({
+  format: moduleExportFormat,
+  title: z.string().max(400).optional(),
+  description: z.string().max(4000).nullable().optional(),
+  objectives: z.array(z.string().max(300)).max(20).optional(),
+  status: statusEnum.optional(),
+  lessons: z.array(exportLessonDraft).max(20).optional(),
+});
+
+/** Ensures a teacher cannot link someone else's private image file into a lesson visual guide. */
+export async function assertVisualImageAccess(user, visual) {
+  if (!visual || visual.type !== 'image' || !visual.fileId) return;
+  const file = await prisma.file.findUnique({ where: { id: visual.fileId } });
+  if (!file || !file.mimeType?.startsWith('image/') || !(await canAccessFile(user, file))) {
+    throw fieldErrors({ visual: 'Choose an image file that you uploaded or can access.' });
+  }
+}
+
+/** Loads an uploaded PNG/JPEG embedded via /api/files/:id/view only when the caller may access it. */
+export function makeModuleImageLoader(user) {
+  return async (fileId) => {
+    const file = await prisma.file.findUnique({ where: { id: fileId } });
+    if (!file || !['image/png', 'image/jpeg'].includes(file.mimeType)) return null;
+    if (!(await canAccessFile(user, file))) return null;
+    return readStoredFile(file);
+  };
+}
+
+async function loadClassExportMeta(cls, fallbackUser) {
+  const details = await prisma.class.findUnique({
+    where: { id: cls.id },
+    select: {
+      school: { select: { name: true } },
+      teacher: { select: { firstName: true, lastName: true } },
+    },
+  });
+  return {
+    schoolName: details?.school?.name ?? '',
+    instructorName: fullName(details?.teacher) || fullName(fallbackUser),
+  };
+}
+
+async function exportSavedModule(req, res, format, overrides = {}) {
+  const { mod, cls } = await loadManagedModule(req, { writable: false });
+  const [lessons, resources, meta] = await Promise.all([
+    prisma.lesson.findMany({ where: { moduleId: mod.id, deletedAt: null }, orderBy: [{ position: 'asc' }, { createdAt: 'asc' }] }),
+    prisma.learningResource.findMany({ where: { moduleId: mod.id }, include: { file: true }, orderBy: [{ position: 'asc' }, { createdAt: 'asc' }] }),
+    loadClassExportMeta(cls, req.user),
+  ]);
+  const moduleResources = resources.filter((r) => !r.lessonId).map((r) => resourceView(r, { manage: true }));
+  const byLesson = new Map();
+  for (const r of resources) {
+    if (!r.lessonId) continue;
+    const list = byLesson.get(r.lessonId) ?? [];
+    list.push(resourceView(r, { manage: true }));
+    byLesson.set(r.lessonId, list);
+  }
+  const assembled = lessons.map((l) => ({ ...l, resources: byLesson.get(l.id) ?? [] }));
+  if (overrides.draftLesson) {
+    const d = overrides.draftLesson;
+    const patch = {
+      ...(d.title !== undefined ? { title: plainText(d.title, 200) || 'Untitled lesson' } : {}),
+      ...(d.kind !== undefined ? { kind: LESSON_KINDS.includes(String(d.kind).toUpperCase()) ? String(d.kind).toUpperCase() : 'LESSON' } : {}),
+      ...(d.estimatedMinutes !== undefined ? { estimatedMinutes: d.estimatedMinutes } : {}),
+      ...(d.status !== undefined ? { status: d.status } : {}),
+      ...(d.objectives !== undefined ? { objectives: cleanList(d.objectives) } : {}),
+      ...(d.contentHtml !== undefined ? { contentHtml: sanitizeRichText(d.contentHtml) } : {}),
+      ...(d.visual !== undefined ? { visual: d.visual } : {}),
+      ...(d.selfCheck !== undefined ? { selfCheck: d.selfCheck } : {}),
+    };
+    const existingIdx = d.id ? assembled.findIndex((l) => l.id === d.id) : -1;
+    if (existingIdx >= 0) assembled[existingIdx] = { ...assembled[existingIdx], ...patch };
+    else assembled.push({ title: 'Untitled lesson', kind: 'LESSON', estimatedMinutes: null, status: 'DRAFT', objectives: [], contentHtml: '', visual: null, selfCheck: null, resources: [], ...patch });
+  }
+  const mergedMod = {
+    ...mod,
+    ...(overrides.title !== undefined && plainText(overrides.title, 200) ? { title: plainText(overrides.title, 200) } : {}),
+    ...(overrides.description !== undefined ? { description: overrides.description ? plainText(overrides.description, 2000) : '' } : {}),
+    ...(overrides.objectives !== undefined ? { objectives: cleanList(overrides.objectives) } : {}),
+    ...(overrides.status !== undefined ? { status: overrides.status } : {}),
+  };
+  const doc = moduleFromLearningModule({ mod: mergedMod, cls, schoolName: meta.schoolName, instructorName: meta.instructorName, lessons: assembled, resources: moduleResources });
+  const { buffer, mime, ext, title } = await buildModuleExport(doc, format, { loadImage: makeModuleImageLoader(req.user) });
+  sendBuffer(res, buffer, `${safeFilename(title)}.${ext}`, mime);
+}
+
+/** Download a styled PDF or Word copy of a brand-new module draft before saving it. */
+classContentRouter.post('/modules/export', validate({ params: classParams, body: exportNewModuleBody }), async (req, res) => {
+  const { cls } = await requireClassManager(req.user, req.valid.params.classId);
+  const b = req.valid.body;
+  const meta = await loadClassExportMeta(cls, req.user);
+  const lessons = (b.lessons ?? []).map((l) => ({
+    title: plainText(l.title ?? '', 200) || 'Untitled lesson',
+    kind: LESSON_KINDS.includes(String(l.kind ?? '').toUpperCase()) ? String(l.kind).toUpperCase() : 'LESSON',
+    estimatedMinutes: l.estimatedMinutes ?? null,
+    status: l.status ?? 'DRAFT',
+    objectives: cleanList(l.objectives),
+    contentHtml: sanitizeRichText(l.contentHtml ?? ''),
+    visual: l.visual ?? null,
+    selfCheck: l.selfCheck ?? null,
+    resources: [],
+  }));
+  const doc = moduleFromLearningModule({
+    mod: {
+      title: plainText(b.title ?? '', 200) || 'Untitled module',
+      description: b.description ? plainText(b.description, 2000) : '',
+      objectives: cleanList(b.objectives),
+      status: b.status ?? 'DRAFT',
+      source: 'MANUAL',
+    },
+    cls,
+    schoolName: meta.schoolName,
+    instructorName: meta.instructorName,
+    lessons,
+    resources: [],
+  });
+  const { buffer, mime, ext, title } = await buildModuleExport(doc, b.format, { loadImage: makeModuleImageLoader(req.user) });
+  sendBuffer(res, buffer, `${safeFilename(title)}.${ext}`, mime);
+});
+
 classContentRouter.post('/modules', validate({ params: classParams, body: createModuleBody }), async (req, res) => {
   const { cls } = await requireWritableClassManager(req.user, req.valid.params.classId);
   const body = req.valid.body;
@@ -371,6 +515,17 @@ contentRouter.get('/modules/:moduleId/book', validate({ params: idParams('module
   });
 });
 
+/** Download a module (draft or published) as a styled PDF or Word document. */
+contentRouter.get('/modules/:moduleId/export', validate({ params: idParams('moduleId'), query: z.object({ format: moduleExportFormat }) }), async (req, res) => {
+  await exportSavedModule(req, res, req.valid.query.format);
+});
+
+/** Download a module merged with unsaved module or lesson edits as a styled PDF or Word document. */
+contentRouter.post('/modules/:moduleId/export', validate({ params: idParams('moduleId'), body: exportModuleOverrideBody }), async (req, res) => {
+  const { format, ...overrides } = req.valid.body;
+  await exportSavedModule(req, res, format, overrides);
+});
+
 contentRouter.patch('/modules/:moduleId', validate({ params: idParams('moduleId'), body: patchOf(moduleBody) }), async (req, res) => {
   const { mod, cls } = await loadManagedModule(req);
   const body = req.valid.body;
@@ -519,11 +674,7 @@ contentRouter.post('/modules/:moduleId/copy', validate({ params: idParams('modul
 
 // ── Lessons ──────────────────────────────────────────────────────────────────
 const featureText = (limit) => z.string().trim().min(1).max(limit * 4).transform((value) => plainText(value, limit)).pipe(z.string().min(1).max(limit));
-const lessonVisualBody = z.object({
-  title: featureText(120),
-  description: featureText(300),
-  steps: z.array(featureText(180)).min(2).max(5),
-}).nullable().optional();
+const lessonVisualBody = visualSchema;
 const lessonSelfCheckBody = z.object({
   prompt: featureText(500),
   options: z.array(featureText(240)).min(2).max(5),
@@ -586,6 +737,7 @@ contentRouter.post('/modules/:moduleId/lessons', validate({ params: idParams('mo
   const { mod, cls } = await loadManagedModule(req);
   const body = req.valid.body;
   await assertLessonPrerequisite(mod.id, body.prerequisiteLessonId, null);
+  await assertVisualImageAccess(req.user, body.visual);
   const targets = await resolveLessonTargets(req.user, mod.classId, body);
   const title = plainText(body.title, 200);
   const contentHtml = sanitizeRichText(body.contentHtml);
@@ -898,6 +1050,7 @@ contentRouter.patch('/lessons/:lessonId', validate({ params: idParams('lessonId'
   const { lesson, cls } = await loadManagedLesson(req);
   const body = req.valid.body;
   if (body.prerequisiteLessonId !== undefined) await assertLessonPrerequisite(lesson.moduleId, body.prerequisiteLessonId, lesson.id);
+  if (body.visual !== undefined) await assertVisualImageAccess(req.user, body.visual);
   const updated = await prisma.lesson.update({
     where: { id: lesson.id },
     data: {

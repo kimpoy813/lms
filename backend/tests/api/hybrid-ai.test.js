@@ -115,21 +115,57 @@ describe('hybrid AI assistant (built-in zero-key + encrypted DB config)', () => 
     });
     expect(genRes.status).toBe(201);
     const genId = genRes.body.data.generated.id;
-    expect(genRes.body.data.generated.content.lessons.length).toBeGreaterThanOrEqual(3);
+    const lessons = genRes.body.data.generated.content.lessons;
+    expect(lessons.length).toBeGreaterThanOrEqual(3);
     expect(genRes.body.data.generated.content.assessment.length).toBeGreaterThanOrEqual(4);
-    for (const lesson of genRes.body.data.generated.content.lessons) {
-      expect(lesson.visual.steps.length).toBeGreaterThanOrEqual(2);
-      expect(lesson.visual.steps.length).toBeLessThanOrEqual(5);
+    const visualTypes = [];
+    let prevType = null;
+    for (const lesson of lessons) {
+      if (lesson.visual) {
+        const type = lesson.visual.type || 'process';
+        expect(type).not.toBe('image');
+        expect(type).not.toBe(prevType);
+        visualTypes.push(type);
+        prevType = type;
+      } else {
+        prevType = null;
+      }
       expect(lesson.selfCheck.options.length).toBeGreaterThanOrEqual(2);
       expect(lesson.selfCheck.correctIndex).toBeGreaterThanOrEqual(0);
       expect(lesson.selfCheck.correctIndex).toBeLessThan(lesson.selfCheck.options.length);
     }
+    expect(new Set(visualTypes).size).toBeGreaterThanOrEqual(2);
+    expect(lessons.some((l) => l.kind === 'SUMMARY' && l.visual === null)).toBe(true);
 
     const rewritten = await teacher.post(`/api/ai/generated/${genId}/lessons/0/rewrite`, { instruction: 'Make it shorter with bullet takeaways' });
     expect(rewritten.status).toBe(200);
     expect(rewritten.body.data.lesson.contentHtml).toContain('<li>');
-    expect(rewritten.body.data.lesson.visual.steps.length).toBeGreaterThanOrEqual(2);
     expect(rewritten.body.data.lesson.selfCheck.options.length).toBeGreaterThanOrEqual(2);
+
+    // On-demand graphic suggestion endpoint + teacher draft edit validation
+    const suggested = await teacher.post('/api/ai/visual', {
+      lessonTitle: 'TCP vs UDP',
+      contentHtml: '<table><thead><tr><th>TCP</th><th>UDP</th></tr></thead><tbody><tr><td>Ordered delivery</td><td>Fast and lightweight</td></tr><tr><td>Three-way handshake</td><td>Connectionless</td></tr></tbody></table>',
+      preferredType: 'comparison',
+    });
+    expect(suggested.status).toBe(200);
+    expect(suggested.body.data.visual?.type).toBe('comparison');
+
+    const svgHint = await teacher.post('/api/ai/visual', {
+      lessonTitle: 'Right triangles',
+      preferredType: 'illustration',
+    });
+    expect(svgHint.status).toBe(200);
+    expect(svgHint.body.data.visual).toBeNull();
+    expect(svgHint.body.data.reason).toMatch(/external AI provider/i);
+
+    const badDraftEdit = await teacher.put(`/api/ai/generated/${genId}`, {
+      content: {
+        ...genRes.body.data.generated.content,
+        lessons: lessons.map((l, idx) => (idx === 0 ? { ...l, visual: { type: 'image', title: 'Foreign', fileId: 'cfile_does_not_exist' } } : l)),
+      },
+    });
+    expect(badDraftEdit.status).toBe(422);
 
     const approved = await teacher.post(`/api/ai/generated/${genId}/approve`, { classId: cls.id, confirmReviewed: true });
     expect(approved.status).toBe(201);

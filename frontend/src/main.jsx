@@ -9,6 +9,7 @@ import { AuthProvider } from './auth/AuthContext.jsx';
 import { ErrorBoundary } from './components/ErrorBoundary.jsx';
 import { toast, Toaster } from './components/toast.jsx';
 import { onPhotosReduced } from './lib/api.js';
+import { dismissBootStatus } from './lib/bootStatus.js';
 import { describeReduction } from './lib/photos.js';
 import { queryClient } from './lib/query.js';
 import { initPwaListeners, registerServiceWorker } from './lib/pwa.js';
@@ -17,6 +18,7 @@ import { initPwaListeners, registerServiceWorker } from './lib/pwa.js';
 onPhotosReduced((reduced) => toast.info(describeReduction(reduced), { duration: 7000 }));
 initPwaListeners();
 
+dismissBootStatus();
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <ErrorBoundary>

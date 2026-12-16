@@ -6,6 +6,7 @@ import { useAuth } from './auth/AuthContext.jsx';
 import { ErrorBoundary } from './components/ErrorBoundary.jsx';
 import { Button, EmptyState, PageLoader } from './components/ui.jsx';
 import AppShell from './layout/AppShell.jsx';
+import { dismissBootStatus } from './lib/bootStatus.js';
 import { armedGuard, attemptsWithPendingReports, disarmGuard, forgetOpening, recordReport, sendPendingReports, sendReport } from './lib/quizGuard.js';
 
 const page = (loader) => lazy(loader);
@@ -92,8 +93,17 @@ function Protected() {
   if (status === 'loading') return <div className="grid min-h-dvh place-items-center"><PageLoader /></div>;
   if (status === 'error') {
     return (
-      <div className="grid min-h-dvh place-items-center">
-        <EmptyState title="Could not reach Discenda" description={error?.message ?? 'Check your connection and try again.'} action={<Button onClick={refresh}>Try again</Button>} />
+      <div className="grid min-h-dvh place-items-center p-4">
+        <EmptyState
+          title="Could not reach Discenda"
+          description={error?.message ?? 'Check your connection and try again.'}
+          action={
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <Button onClick={() => refresh()}>Try again</Button>
+              <Button variant="secondary" onClick={() => window.location.reload()}>Reload page</Button>
+            </div>
+          }
+        />
       </div>
     );
   }
@@ -177,7 +187,7 @@ function QuizGuardRelay() {
 
 export default function App() {
   useEffect(() => {
-    window.discendaAppStarted?.();
+    dismissBootStatus();
   }, []);
 
   return (

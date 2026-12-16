@@ -94,7 +94,7 @@ beforeEach(async () => {
 
 describe('the service worker', () => {
   it('keeps the app’s shell and offline fallback for when the network is away', async () => {
-    expect([...stored.keys()]).toEqual(['/', '/offline.html', '/theme-init.js', '/manifest.webmanifest', '/icons/icon-192-de601604.png', '/icons/icon-512-b7d5dbc8.png', '/icons/badge-96-3d0b4bc5.png', '/branding/discenda-logo-light.png', '/branding/discenda-logo-dark.png']);
+    expect([...stored.keys()]).toEqual(['/', '/offline.html', '/compat.js', '/theme-init.js', '/boot-status.js', '/manifest.webmanifest', '/icons/icon-192-de601604.png', '/icons/icon-512-b7d5dbc8.png', '/icons/badge-96-3d0b4bc5.png', '/branding/discenda-logo-light.png', '/branding/discenda-logo-dark.png']);
     const online = await request('/classes/abc/grades', { mode: 'navigate' });
     expect(online.response.body).toBe('the app');
     expect(stored.get('/')).toBe('the app');
@@ -146,9 +146,15 @@ describe('the service worker', () => {
 
     // Shell files stay network-first online and fall back to cache offline
     network['/theme-init.js'] = page('fresh-theme');
+    network['/boot-status.js'] = page('fresh-boot');
+    network['/compat.js'] = page('fresh-compat');
     expect((await request('/theme-init.js')).response.body).toBe('fresh-theme');
+    expect((await request('/boot-status.js')).response.body).toBe('fresh-boot');
+    expect((await request('/compat.js')).response.body).toBe('fresh-compat');
     network = { '*': 'down' };
     expect((await request('/theme-init.js')).response).toMatchObject({ body: 'fresh-theme', fromCache: true });
+    expect((await request('/boot-status.js')).response).toMatchObject({ body: 'fresh-boot', fromCache: true });
+    expect((await request('/compat.js')).response).toMatchObject({ body: 'fresh-compat', fromCache: true });
 
     // Non-shell arbitrary root files stay unhandled
     expect(await request('/robots.txt')).toEqual({ handled: false });
