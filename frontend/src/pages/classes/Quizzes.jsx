@@ -131,10 +131,19 @@ function TeacherRow({ q, readOnly }) {
         </dl>
       )}
       <div className="flex shrink-0 items-center gap-1.5">
-        {q.status === 'PUBLISHED' ? <Button size="sm" variant={s.toGrade > 0 || s.violations > 0 ? 'primary' : 'secondary'} to={`${base}/quizzes/${q.id}/results`}>{s.violations > 0 ? 'Decide' : s.toGrade > 0 ? 'Grade' : 'Results'}</Button> : <Button size="sm" variant="soft" to={`${base}/quizzes/${q.id}`}>Edit questions</Button>}
-        {q.status === 'PUBLISHED' && s.inProgress > 0 && <Button size="sm" variant="secondary" icon={Radio} to={`${base}/quizzes/${q.id}/live`}>Live</Button>}
+        {q.status === 'PUBLISHED' ? (
+          <Button
+            size="sm"
+            variant={s.toGrade > 0 || s.violations > 0 ? 'primary' : 'secondary'}
+            icon={s.inProgress > 0 && s.toGrade === 0 && s.violations === 0 ? Radio : undefined}
+            to={`${base}/quizzes/${q.id}/results`}
+          >
+            {s.violations > 0 ? 'Decide' : s.toGrade > 0 ? 'Grade' : 'Results'}
+          </Button>
+        ) : (
+          <Button size="sm" variant="soft" to={`${base}/quizzes/${q.id}`}>Edit questions</Button>
+        )}
         <Menu trigger={({ toggle, props }) => <IconButton icon={MoreHorizontal} size="sm" label={`Actions for ${q.title}`} onClick={toggle} {...props} />}>
-          {q.status === 'PUBLISHED' && <MenuItem icon={Radio} to={`${base}/quizzes/${q.id}/live`}>Live monitor</MenuItem>}
           {!readOnly && <MenuItem icon={Settings2} onClick={() => setSettings(true)}>Settings</MenuItem>}
           <MenuItem icon={Copy} onClick={() => copy.mutate()}>Duplicate as draft</MenuItem>
           <MenuItem icon={Share2} onClick={() => setPosting(true)}>Post to other classes…</MenuItem>

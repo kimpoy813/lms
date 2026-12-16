@@ -8,13 +8,12 @@ import { prisma } from '../../db/prisma.js';
 import { fullName, round } from '../../lib/http.js';
 import { isAnswered } from '../../lib/quizScoring.js';
 import { emitToRoom } from '../../services/realtime.js';
-import { violationText } from './rules.js';
+import { violationText, secondsLeftWhenEnded } from './rules.js';
 
-/** A student counts as "writing now" while a sign of life is younger than this. */
-export const ONLINE_WINDOW_MS = 30_000;
+/** A student counts as "active on the page" while a sign of life is younger than this (pairs with the 25 s heartbeat). */
+export const ONLINE_WINDOW_MS = 60_000;
 
-/** The window the activity feed covers and the most entries it carries. */
-const FEED_WINDOW_MS = 45 * 60_000;
+/** The most recent activity entries carried on a quiz snapshot. */
 const FEED_LIMIT = 60;
 
 const FINISHED = ['SUBMITTED', 'AUTO_SUBMITTED', 'GRADED'];
@@ -23,6 +22,8 @@ const EVENT_TEXT = {
   STARTED: 'started the quiz',
   RESUMED: 'resumed the quiz',
   CONTINUED: 'continued after the teacher reopened the attempt',
+  SUBMITTED: 'handed in the quiz',
+  AUTO_SUBMITTED: 'was handed in automatically (time ran out)',
   PAGE_REOPENED: 'came back to the quiz page',
   REOPENED: 'the teacher reopened this attempt',
   COUNTED: 'the teacher counted the answers of this ended attempt',
@@ -51,22 +52,91 @@ function eventText(event) {
   return EVENT_TEXT[event.type] ?? event.type.toLowerCase().replaceAll('_', ' ');
 }
 
-/** Seconds left on the student's own clock; null when there is no clock to watch. */
-function secondsLeft(attempt, now) {
-  if (!attempt || !attempt.deadlineAt || attempt.status !== 'IN_PROGRESS') return null;
+/** Seconds left on the student's own running clock; null when untimed, ended, or reopened and waiting to continue. */
+export function secondsLeft(attempt, now = new Date()) {
+  if (!attempt || !attempt.deadlineAt || attempt.status !== 'IN_PROGRESS' || attempt.resumeSeconds !== null) return null;
   return Math.max(0, Math.round((attempt.deadlineAt.getTime() - now.getTime()) / 1000));
 }
 
-/** The most recent sign of life of an attempt: the page opening, the last save, the start. */
-function lastSeenAt(attempt) {
-  const times = [attempt.startedAt, attempt.lastSavedAt, attempt.pageOpenedAt].filter(Boolean);
-  return new Date(Math.max(...times.map((t) => t.getTime())));
+/** The most recent sign of life of an attempt: start, save, page open, or active heartbeat. */
+export function lastSeenAt(attempt) {
+  // Ignore updatedAt while away, waiting after a reopen, or from the reopen write itself.
+  const updatedActive = !attempt.awaySince
+    && attempt.resumeSeconds === null
+    && Boolean(attempt.updatedAt)
+    && (!attempt.reopenedAt || new Date(attempt.updatedAt).getTime() > new Date(attempt.reopenedAt).getTime());
+  const times = [
+    attempt.startedAt,
+    attempt.lastSavedAt,
+    attempt.pageOpenedAt,
+    updatedActive ? attempt.updatedAt : null,
+  ].filter(Boolean);
+  return new Date(Math.max(...times.map((t) => new Date(t).getTime())));
+}
+
+/** Live clock and presence fields shared by the results table and the live snapshot endpoint. */
+export function attemptPresence(attempt, now = new Date()) {
+  const seen = lastSeenAt(attempt);
+  const waiting = attempt.status === 'IN_PROGRESS' && attempt.resumeSeconds !== null;
+  const away = Boolean(attempt.awaySince);
+  const online = attempt.status === 'IN_PROGRESS' && !waiting && !away && now.getTime() - seen.getTime() < ONLINE_WINDOW_MS;
+  return {
+    secondsLeft: secondsLeft(attempt, now),
+    lastSeenAt: seen,
+    lastSeenAgo: Math.max(0, Math.round((now.getTime() - seen.getTime()) / 1000)),
+    online,
+    away,
+  };
+}
+
+/** Recent activity across the given quiz attempts, newest first, without duplicating submissions. */
+export async function buildActivityFeed(attempts, nameOf, { limit = FEED_LIMIT } = {}) {
+  if (attempts.length === 0) return [];
+  const attemptById = new Map(attempts.map((a) => [a.id, a]));
+  const events = await prisma.quizAttemptEvent.findMany({
+    where: { attemptId: { in: attempts.map((a) => a.id) } },
+    orderBy: { createdAt: 'desc' },
+    take: limit,
+    select: { attemptId: true, type: true, meta: true, createdAt: true },
+  });
+  const submittedLogged = new Set();
+  const feed = [];
+  for (const e of events) {
+    const attempt = attemptById.get(e.attemptId);
+    if (!attempt) continue;
+    if (e.type === 'SUBMITTED' || e.type === 'AUTO_SUBMITTED') submittedLogged.add(e.attemptId);
+    feed.push({
+      at: e.createdAt,
+      type: e.type,
+      text: eventText(e),
+      attemptId: e.attemptId,
+      studentId: attempt.studentId,
+      name: nameOf.get(attempt.studentId) ?? 'Unknown student',
+    });
+  }
+  // Fallback only for older attempts submitted without a matching SUBMITTED/AUTO_SUBMITTED event;
+  // attempts ended for a rule violation already have a VIOLATION (attempt ended) event.
+  const oldest = events.length >= limit ? events.at(-1).createdAt : null;
+  for (const a of attempts) {
+    if (!a.submittedAt || a.terminatedAt || submittedLogged.has(a.id)) continue;
+    if (oldest && a.submittedAt < oldest) continue;
+    const type = a.status === 'AUTO_SUBMITTED' ? 'AUTO_SUBMITTED' : 'SUBMITTED';
+    feed.push({
+      at: a.submittedAt,
+      type,
+      text: EVENT_TEXT[type],
+      attemptId: a.id,
+      studentId: a.studentId,
+      name: nameOf.get(a.studentId) ?? 'Unknown student',
+    });
+  }
+  feed.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
+  return feed.slice(0, limit);
 }
 
 function attemptView(attempt, now) {
   const answered = attempt.answers.filter((a) => isAnswered(a.response)).length;
   const total = attempt.answers.length;
-  const seen = lastSeenAt(attempt);
   return {
     id: attempt.id,
     attemptNumber: attempt.attemptNumber,
@@ -74,19 +144,17 @@ function attemptView(attempt, now) {
     startedAt: attempt.startedAt,
     submittedAt: attempt.submittedAt,
     deadlineAt: attempt.deadlineAt,
-    secondsLeft: secondsLeft(attempt, now),
     answered,
     total,
     progress: total > 0 ? answered / total : 0,
-    lastSeenAt: seen,
-    lastSeenAgo: Math.max(0, Math.round((now.getTime() - seen.getTime()) / 1000)),
-    online: attempt.status === 'IN_PROGRESS' && now.getTime() - seen.getTime() < ONLINE_WINDOW_MS,
-    away: Boolean(attempt.awaySince),
+    ...attemptPresence(attempt, now),
     violationCount: attempt.violationCount,
     terminated: attempt.terminatedAt
-      ? { at: attempt.terminatedAt, kind: attempt.terminationKind, text: violationText(attempt.terminationKind) }
+      ? { at: attempt.terminatedAt, kind: attempt.terminationKind, text: violationText(attempt.terminationKind), secondsLeft: secondsLeftWhenEnded(attempt) }
       : null,
-    reopened: attempt.reopenedAt ? { at: attempt.reopenedAt, waiting: attempt.status === 'IN_PROGRESS' && attempt.resumeSeconds !== null } : null,
+    reopened: attempt.reopenedAt
+      ? { at: attempt.reopenedAt, waiting: attempt.status === 'IN_PROGRESS' && attempt.resumeSeconds !== null, resumeSeconds: attempt.resumeSeconds }
+      : null,
     needsManualGrading: attempt.needsManualGrading,
     totalScore: attempt.totalScore,
     maxScore: attempt.maxScore,
@@ -117,6 +185,7 @@ function studentRow({ student, enrollmentStatus, excusal, attempts }, now) {
       name: fullName(student),
       firstName: student.firstName,
       lastName: student.lastName,
+      avatarFileId: student.avatarFileId ?? null,
       studentNumber: student.studentProfile?.studentNumber ?? null,
     },
     enrollmentStatus,
@@ -139,7 +208,7 @@ export async function liveSnapshot(quiz) {
         status: true,
         student: {
           select: {
-            id: true, firstName: true, lastName: true,
+            id: true, firstName: true, lastName: true, avatarFileId: true,
             studentProfile: { select: { studentNumber: true } },
           },
         },
@@ -163,44 +232,15 @@ export async function liveSnapshot(quiz) {
   }
   const rows = enrollments.map((e) => studentRow({ student: e.student, enrollmentStatus: e.status, excusal: excusedBy.get(e.student.id) ?? null, attempts: byStudent.get(e.student.id) ?? [] }, now));
 
-  // Activity feed: the attempts' event trail plus the moments of handing in, newest first.
-  const attemptById = new Map(attempts.map((a) => [a.id, a]));
   const nameOf = new Map(enrollments.map((e) => [e.student.id, fullName(e.student)]));
-  const events = await prisma.quizAttemptEvent.findMany({
-    where: { attemptId: { in: attempts.map((a) => a.id) }, createdAt: { gte: new Date(now.getTime() - FEED_WINDOW_MS) } },
-    orderBy: { createdAt: 'desc' },
-    take: FEED_LIMIT,
-    select: { attemptId: true, type: true, meta: true, createdAt: true },
-  });
-  const feed = events
-    .filter((e) => attemptById.has(e.attemptId))
-    .map((e) => ({
-      at: e.createdAt,
-      type: e.type,
-      text: eventText(e),
-      attemptId: e.attemptId,
-      studentId: attemptById.get(e.attemptId).studentId,
-      name: nameOf.get(attemptById.get(e.attemptId).studentId) ?? 'Unknown student',
-    }));
-  for (const a of attempts) {
-    if (!a.submittedAt || a.submittedAt < new Date(now.getTime() - FEED_WINDOW_MS)) continue;
-    feed.push({
-      at: a.submittedAt,
-      type: a.status === 'AUTO_SUBMITTED' ? 'AUTO_SUBMITTED' : 'SUBMITTED',
-      text: a.status === 'AUTO_SUBMITTED' ? 'was handed in automatically (time ran out)' : 'handed in the quiz',
-      attemptId: a.id,
-      studentId: a.studentId,
-      name: nameOf.get(a.studentId) ?? 'Unknown student',
-    });
-  }
-  feed.sort((a, b) => b.at - a.at);
+  const feed = await buildActivityFeed(attempts, nameOf);
 
   const active = rows.filter((r) => r.status === 'IN_PROGRESS');
   const summary = {
     enrolled: rows.length,
     inProgress: active.length,
     online: active.filter((r) => r.attempt?.online).length,
-    submitted: rows.filter((r) => r.attempt && FINISHED.includes(r.attempt.status)).length,
+    submitted: rows.filter((r) => (byStudent.get(r.student.id) ?? []).some((a) => FINISHED.includes(a.status))).length,
     needsGrading: rows.filter((r) => r.attempt?.needsManualGrading || r.status === 'NEEDS_GRADING').length,
     terminated: rows.filter((r) => r.status === 'TERMINATED').length,
     excused: rows.filter((r) => r.status === 'EXCUSED' || (r.excused && r.status === 'NOT_STARTED')).length,
@@ -223,7 +263,7 @@ export async function liveSnapshot(quiz) {
     },
     summary,
     students: rows,
-    feed: feed.slice(0, FEED_LIMIT),
+    feed,
   };
 }
 
