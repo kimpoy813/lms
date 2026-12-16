@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import {
   aiVisualSchema,
   extractSvgLabels,
@@ -40,6 +41,10 @@ describe('visual guide schemas & SVG sanitisation', () => {
     }
     expect(aiVisualSchema.parse({ type: 'image', title: 'Img', fileId: 'cfile_valid_1234' })).toBeNull();
     expect(aiVisualSchema.parse({ type: 'unknown', title: 'X' })).toBeNull();
+    expect(z.object({ visual: aiVisualSchema }).parse({})).toEqual({ visual: null });
+    expect(z.object({ visual: aiVisualSchema }).parse({ visual: null })).toEqual({ visual: null });
+    expect(z.object({ visual: visualSchema }).parse({})).toEqual({});
+    expect(z.object({ visual: visualSchema }).parse({ visual: null })).toEqual({ visual: null });
     expect(visualSchema.safeParse({ type: 'chart', title: 'Zero', bars: [{ label: 'A', value: 0 }, { label: 'B', value: 0 }] }).success).toBe(false);
     expect(visualSchema.safeParse({ type: 'image', title: 'Bad id', fileId: '../etc/passwd' }).success).toBe(false);
   });

@@ -484,7 +484,7 @@ export const visualSchema = z.any().transform((raw, ctx) => {
  * Tolerant validator for AI-generated visuals: drops a single malformed visual as `null` instead
  * of failing an entire multi-lesson module generation, while still validating & sanitising cleanly.
  */
-export const aiVisualSchema = z.any().transform((raw) => {
+export const aiVisualSchema = z.any().optional().transform((raw) => {
   if (raw === null || raw === undefined || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const declared = typeof raw.type === 'string' ? raw.type.trim().toLowerCase() : 'process';
   const schema = SCHEMA_BY_TYPE[declared];
@@ -494,7 +494,7 @@ export const aiVisualSchema = z.any().transform((raw) => {
   const candidate = typeof raw.type === 'string' ? { ...raw, type: declared } : raw;
   const parsed = schema.safeParse(candidate);
   return parsed.success ? stripUndefined(parsed.data) : null;
-});
+}).default(null);
 
 /** Normalise any stored visual for export (PDF/DOCX) without throwing. */
 export function normalizeVisual(raw) {
