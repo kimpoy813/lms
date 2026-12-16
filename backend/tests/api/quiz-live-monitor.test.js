@@ -2,6 +2,7 @@
 // clock, presence, rule violations, activity feed), modelled on the live exam roster of
 // kimpoy813/rvamidexam.
 import { beforeAll, describe, expect, it } from 'vitest';
+import { prisma } from '../../src/db/prisma.js';
 import { classroom, prepare } from '../helpers/index.js';
 
 beforeAll(async () => {
@@ -110,5 +111,106 @@ describe('the live monitor of a quiz', () => {
     // Only the class teacher (or an administrator) may watch.
     expect((await students[0].get(`/api/quizzes/${quiz.id}/live`)).status).toBe(403);
     expect((await teacher.get(`/api/quizzes/does-not-exist/live`)).status).toBe(404);
+  });
+
+  it('serves live presence, progress, feed, and terminated remaining time on the unified /results endpoint', async () => {
+    const room = await classroom(3);
+    const { teacher, students } = room;
+    const quiz = await quizWith(room, [MC, TF], { timeLimitMinutes: 20 });
+
+    const a0 = await start(students[0], quiz.id);
+    const choice = a0.questions[0].question.choices.find((c) => c.text === 'four').id;
+    expect((await students[0].put(`/api/attempts/${a0.id}/answers/0`, { response: { choiceId: choice } })).status).toBe(200);
+
+    const a1 = await start(students[1], quiz.id);
+    expect((await students[1].post(`/api/attempts/${a1.id}/violations`, { kind: 'COPY' })).status).toBe(200);
+
+    const res = await teacher.get(`/api/quizzes/${quiz.id}/results`);
+    expect(res.status).toBe(200);
+    const { at, stats, students: rows, feed } = res.body.data;
+    expect(new Date(at).toString()).not.toBe('Invalid Date');
+    expect(stats).toMatchObject({ enrolled: 3, inProgress: 1, online: 1, notStarted: 1, missing: 0, violations: 1, submitted: 1 });
+    expect(stats.averageProgress).toBeCloseTo(0.5, 2);
+
+    const writer = rows.find((r) => r.student.id === students[0].user.id);
+    expect(writer.student).toHaveProperty('avatarFileId');
+    expect(writer.attempts[0]).toMatchObject({ online: true, away: false, progress: { answered: 1, total: 2 } });
+    expect(writer.attempts[0].secondsLeft).toBeGreaterThan(19 * 60);
+
+    const ended = rows.find((r) => r.student.id === students[1].user.id);
+    expect(ended.attempts[0].terminated.secondsLeft).toBeGreaterThan(19 * 60);
+
+    // Terminated attempts are not duplicated as SUBMITTED in the activity feed.
+    expect(feed.filter((f) => f.attemptId === a1.id && f.type === 'SUBMITTED')).toHaveLength(0);
+    expect(feed.some((f) => f.attemptId === a1.id && f.type === 'VIOLATION' && f.text.includes('attempt ended'))).toBe(true);
+  });
+
+  it('updates presence via heartbeat without altering lastSavedAt, lets away override online, and protects strict awaySince', async () => {
+    const room = await classroom(2);
+    const { teacher, students } = room;
+    const relaxedQuiz = await quizWith(room, [MC], { strictMode: false });
+    const attempt = await start(students[0], relaxedQuiz.id);
+
+    // Another student cannot heartbeat this attempt.
+    expect((await students[1].post(`/api/attempts/${attempt.id}/heartbeat`)).status).toBe(404);
+
+    // Age timestamps past the 60 s online window.
+    const rowOf = (res, user = students[0].user) => res.body.data.students.find((r) => r.student.id === user.id);
+    const stale = new Date(Date.now() - 3 * 60_000);
+    await prisma.quizAttempt.update({ where: { id: attempt.id }, data: { startedAt: stale, pageOpenedAt: stale, updatedAt: stale } });
+    let results = await teacher.get(`/api/quizzes/${relaxedQuiz.id}/results`);
+    expect(rowOf(results).attempts[0]).toMatchObject({ online: false, lastSavedAt: null });
+
+    // Heartbeat restores online without faking an answer save.
+    expect((await students[0].post(`/api/attempts/${attempt.id}/heartbeat`)).body.data.status).toBe('IN_PROGRESS');
+    results = await teacher.get(`/api/quizzes/${relaxedQuiz.id}/results`);
+    expect(rowOf(results).attempts[0]).toMatchObject({ online: true, away: false, lastSavedAt: null });
+
+    // Relaxed TAB_HIDDEN marks away=true and online=false even with a fresh updatedAt.
+    expect((await students[0].post(`/api/attempts/${attempt.id}/events`, { type: 'TAB_HIDDEN' })).status).toBe(204);
+    results = await teacher.get(`/api/quizzes/${relaxedQuiz.id}/results`);
+    expect(rowOf(results).attempts[0]).toMatchObject({ online: false, away: true });
+
+    // Heartbeat on a relaxed attempt restores active presence; after submit it reports SUBMITTED.
+    expect((await students[0].post(`/api/attempts/${attempt.id}/heartbeat`)).status).toBe(200);
+    results = await teacher.get(`/api/quizzes/${relaxedQuiz.id}/results`);
+    expect(rowOf(results).attempts[0]).toMatchObject({ online: true, away: false });
+    expect((await students[0].post(`/api/attempts/${attempt.id}/submit`)).status).toBe(200);
+    expect((await students[0].post(`/api/attempts/${attempt.id}/heartbeat`)).body.data.status).toBe('SUBMITTED');
+
+    // Submitting produces only a single SUBMITTED feed entry.
+    results = await teacher.get(`/api/quizzes/${relaxedQuiz.id}/results`);
+    expect(results.body.data.feed.filter((f) => f.attemptId === attempt.id && f.type === 'SUBMITTED')).toHaveLength(1);
+
+    // Under strict rules, heartbeat must NOT clear awaySince.
+    const strictQuiz = await quizWith(room, [MC], { strictMode: true, violationWarnings: 2 });
+    const strictAttempt = await start(students[0], strictQuiz.id);
+    await prisma.quizAttempt.update({ where: { id: strictAttempt.id }, data: { awaySince: new Date() } });
+    expect((await students[0].post(`/api/attempts/${strictAttempt.id}/heartbeat`)).status).toBe(200);
+    const strictResults = await teacher.get(`/api/quizzes/${strictQuiz.id}/results`);
+    expect(rowOf(strictResults).attempts[0]).toMatchObject({ away: true, online: false });
+  });
+
+  it('reports null secondsLeft while a reopened attempt waits to continue, and labels EXCUSED in CSV export', async () => {
+    const room = await classroom(2);
+    const { teacher, students } = room;
+    const quiz = await quizWith(room, [MC], { timeLimitMinutes: 15 });
+    const attempt = await start(students[0], quiz.id);
+
+    expect((await students[0].post(`/api/attempts/${attempt.id}/violations`, { kind: 'COPY' })).status).toBe(200);
+    expect((await teacher.post(`/api/attempts/${attempt.id}/reopen`, { minutes: 10 })).status).toBe(200);
+    expect((await teacher.post(`/api/quizzes/${quiz.id}/excusals`, { studentId: students[1].user.id, reason: 'Medical' })).status).toBe(201);
+
+    const results = await teacher.get(`/api/quizzes/${quiz.id}/results`);
+    const reopenedRow = results.body.data.students.find((r) => r.student.id === students[0].user.id);
+    expect(reopenedRow.attempts[0]).toMatchObject({
+      secondsLeft: null,
+      online: false,
+      reopened: { waiting: true, resumeSeconds: 600 },
+    });
+
+    const csv = await teacher.get(`/api/quizzes/${quiz.id}/export?format=csv`);
+    expect(csv.status).toBe(200);
+    expect(csv.text).toContain('Excused');
   });
 });

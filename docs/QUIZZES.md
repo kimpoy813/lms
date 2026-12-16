@@ -381,27 +381,9 @@ afterwards, and it is the deducted score that reaches the gradebook. See
 
 ## Watching a quiz live
 
-**Results → Live monitor** (or *Live* on a quiz whose students are writing now) shows the class
-as the quiz happens, in the spirit of a supervised examination — built to be read at a glance
-from the front of a room. The summary on top counts those enrolled, writing (and how far along
-they are on average), not started, handed in and ended for rule violations. Below it the roster
-lines up every student's **clock in one column**, with a presence dot on each avatar (green while
-their page is speaking to the server), a short status pill, their progress and their flags; the
-rows that need attention come first, and the list can be sorted by name, least time left or
-least progress. Clicking a row opens what happened for that student — and the decisions a
-teacher makes during an exam are right there on the row: **reopen** an ended attempt (with the
-time it had left), **count its answers**, or **remove** it so the student can start again.
-Beside the roster, the activity feed records starts, submissions and integrity events as they
-happen, and can be cleared when it is read. The screen moves on its own — the server nudges it
-over a socket when anything happens on an attempt, and it polls when push is off — so it can
-stay open on a projector. Only the class teacher and administrators may watch. The snapshot
-comes from `GET /api/quizzes/:id/live` and the roster model is
-`backend/src/modules/quizzes/live.js`.
+Live monitoring and results share a single **Results** page (`/classes/:classId/quizzes/:quizId/results`; older `/live` links redirect there). The four summary cards on top count who is taking the quiz now (including how many are active on the page and their average progress), who has submitted, what needs grading or review for rule violations, and the class average. Below them, the **Students** table lines up every enrolled student's avatar with a presence dot (green while active on the page, updated by saves and a periodic heartbeat), status and flags, answered-question progress bar, live countdown or submission time, score, and actions; the rows that need attention come first, and the list can be searched, filtered by status, or sorted by name, score, least time left or least progress.
 
-The monitor and the results page have different jobs. The **monitor is the proctoring screen**:
-what is happening right now — it opens on those still in the exam (writing, not started, ended)
-and never speaks of scores. **Results is the record**: scores, grading, question analysis and
-releasing them; while students are writing it points to the monitor instead of repeating it.
+Expanding a row shows that student's recent activity and lets the teacher **reopen** an ended attempt (with the time it had left, and a deadline when the quiz has closed), **count its answers**, **remove** it so the student can start again, or open the full attempt dialog to grade answers. The **Activity** tab keeps the class-wide stream of starts, submissions and integrity events newest first (with filters and a clear button), and **Question analysis** breaks down accuracy by question. The page stays current on its own — the server nudges it over Socket.IO (`quiz:live`) when anything changes, and polls when push is off — so it works live during an exam as well as afterwards for grading, exporting and releasing scores.
 
 ## When students see their score
 

@@ -32,7 +32,6 @@ const Submissions = page(() => import('./pages/classes/Submissions.jsx'));
 const Quizzes = page(() => import('./pages/classes/Quizzes.jsx'));
 const QuizDetail = page(() => import('./pages/classes/QuizDetail.jsx'));
 const QuizResults = page(() => import('./pages/classes/QuizResults.jsx'));
-const QuizLiveMonitor = page(() => import('./pages/classes/quiz/LiveMonitor.jsx'));
 const QuizAttempt = page(() => import('./pages/classes/QuizAttempt.jsx'));
 const Attendance = page(() => import('./pages/classes/Attendance.jsx'));
 const ClassGrades = page(() => import('./pages/classes/Grades.jsx'));
@@ -215,7 +214,7 @@ export default function App() {
             <Route path="quizzes" element={<Quizzes />} />
             <Route path="quizzes/:quizId" element={<QuizDetail />} />
             <Route path="quizzes/:quizId/results" element={<QuizResults />} />
-            <Route path="quizzes/:quizId/live" element={<QuizLiveMonitor />} />
+            <Route path="quizzes/:quizId/live" element={<Navigate to="../results" relative="path" replace />} />
             <Route path="attendance" element={<Attendance />} />
             <Route path="grades" element={<ClassGrades />} />
             <Route path="gradebook" element={<Gradebook />} />

@@ -30,7 +30,7 @@ import { matchingCategoryId, matchingLessonId, matchingModuleId, resolveTargetCl
 import { recordGrade, syncLinkedItem } from '../gradebook/service.js';
 import { quizOutcome } from './attemptScore.js';
 import { defaultBankFor, questionFingerprint, questionProblems, questionTextKey, readImportRequest, saveQuestion } from './banks.js';
-import { liveSnapshot, quizLiveTouched } from './live.js';
+import { ONLINE_WINDOW_MS, attemptPresence, buildActivityFeed, liveSnapshot, quizLiveTouched } from './live.js';
 import { MAX_ACCESS_CODE_LENGTH, adjustedScore, daysLate, isLate, lateDecision, lateDeductionPercent, lateOutcome, latenessText } from './lateWork.js';
 import { LEAVING_KINDS, MAX_WARNINGS, VIOLATION_KINDS, durationText, pageOpening, reopenClock, rulesApply, secondsLeftWhenEnded, violationOutcome, violationText } from './rules.js';
 
@@ -1118,7 +1118,11 @@ export function resetJudgeBackoff() {
 /** Close an attempt from outside a transaction: check pending programs, then score and total. */
 async function closeAttempt(attemptId, options) {
   await checkUncheckedPrograms(attemptId);
-  return prisma.$transaction((tx) => finalizeAttempt(tx, attemptId, options));
+  const closed = await prisma.$transaction((tx) => finalizeAttempt(tx, attemptId, options));
+  if (closed?.quizId && closed.status !== 'IN_PROGRESS') {
+    quizLiveTouched(closed.quizId, options?.auto ? 'auto_submitted' : 'submitted');
+  }
+  return closed;
 }
 
 const isOverdue = (attempt, now) => Boolean(attempt.deadlineAt) && now.getTime() > attempt.deadlineAt.getTime() + GRACE_MS;
@@ -1215,12 +1219,15 @@ quizzesRouter.post('/:quizId/attempts', requireRole('STUDENT'), validate({ param
     const running = attempts.find((a) => a.status === 'IN_PROGRESS');
     if (running) {
       if (!isOverdue(running, now)) {
+        const relaxed = !rulesApply(quiz, running);
         if (running.resumeSeconds !== null) {
           // Reopened by the teacher: the student's time starts now, with this press of
           // "Continue" — not when the teacher reopened it, which may have been hours ago.
-          await tx.quizAttempt.update({ where: { id: running.id }, data: { deadlineAt: new Date(now.getTime() + running.resumeSeconds * 1000), resumeSeconds: null } });
+          await tx.quizAttempt.update({ where: { id: running.id }, data: { deadlineAt: new Date(now.getTime() + running.resumeSeconds * 1000), resumeSeconds: null, ...(relaxed ? { awaySince: null } : {}) } });
           await tx.quizAttemptEvent.create({ data: { attemptId: running.id, type: 'CONTINUED', meta: { seconds: running.resumeSeconds } } });
         } else {
+          // Under strict rules `awaySince` is kept until `/open` resolves the reopening.
+          if (relaxed) await tx.quizAttempt.update({ where: { id: running.id }, data: { awaySince: null, updatedAt: now } });
           await tx.quizAttemptEvent.create({ data: { attemptId: running.id, type: 'RESUMED' } });
         }
         return { attempt: running, resumed: true };
@@ -1499,14 +1506,57 @@ attemptsRouter.post(
     // After an attempt was ended for leaving, the moment the student came back is still worth
     // keeping: two seconds away and ten minutes away are different stories for the teacher.
     const back = ['TAB_VISIBLE', 'WINDOW_FOCUS'].includes(type);
+    const leftRelaxed = type === 'TAB_HIDDEN' && !rulesApply(attempt.quiz, attempt);
     const cameBack = Boolean(attempt.terminatedAt) && awayMs !== undefined && back;
     if ((attempt.status === 'IN_PROGRESS' || cameBack) && (await prisma.quizAttemptEvent.count({ where: { attemptId: attempt.id } })) < 500) {
       await prisma.quizAttemptEvent.create({ data: { attemptId: attempt.id, type, ...(awayMs !== undefined ? { meta: { awayMs } } : {}) } });
     }
-    // Seen back on the page: if it is opened anew from here on, it was closed without a word (see /open).
-    if (back && attempt.awaySince) await prisma.quizAttempt.updateMany({ where: { id: attempt.id, status: 'IN_PROGRESS' }, data: { awaySince: null } });
+    if (attempt.status === 'IN_PROGRESS') {
+      const now = new Date();
+      // Seen back on the page: if it is opened anew from here on, it was closed without a word (see /open).
+      if (back && (attempt.awaySince || attempt.resumeSeconds === null)) {
+        await prisma.quizAttempt.updateMany({ where: { id: attempt.id, status: 'IN_PROGRESS' }, data: { awaySince: null, updatedAt: now } });
+      } else if (leftRelaxed && !attempt.awaySince) {
+        // Without strict rules, track tab switches for the live roster without counting a violation.
+        await prisma.quizAttempt.updateMany({ where: { id: attempt.id, status: 'IN_PROGRESS' }, data: { awaySince: now } });
+      } else if (type === 'ONLINE' && attempt.resumeSeconds === null && !attempt.awaySince) {
+        await prisma.quizAttempt.updateMany({ where: { id: attempt.id, status: 'IN_PROGRESS' }, data: { updatedAt: now } });
+      }
+    }
     noContent(res);
     quizLiveTouched(attempt.quizId, 'signal');
+  },
+);
+
+/**
+ * Lightweight presence pulse while a student is actively viewing an in-progress attempt so the
+ * teacher's results screen knows the student is still on the page between answer saves.
+ */
+attemptsRouter.post(
+  '/:attemptId/heartbeat',
+  requireRole('STUDENT'),
+  validate({ params: attemptParams, body: z.object({}).passthrough().optional() }),
+  async (req, res) => {
+    const { attempt } = await loadAttempt(req);
+    if (attempt.studentId !== req.user.id) throw notFound('Attempt');
+    const now = new Date();
+    if (attempt.status !== 'IN_PROGRESS') return ok(res, { status: attempt.status, serverTime: now });
+    if (isOverdue(attempt, now)) {
+      await closeAttempt(attempt.id, { auto: true, now });
+      return ok(res, { status: 'CLOSED', serverTime: now });
+    }
+    if (attempt.resumeSeconds === null) {
+      const relaxed = !rulesApply(attempt.quiz, attempt);
+      const wasAway = relaxed && Boolean(attempt.awaySince);
+      const wasQuiet = now.getTime() - attemptPresence(attempt, now).lastSeenAt.getTime() >= ONLINE_WINDOW_MS;
+      // Under strict rules, `awaySince` is cleared only by `/open` or explicit return signals.
+      await prisma.quizAttempt.updateMany({
+        where: { id: attempt.id, status: 'IN_PROGRESS', resumeSeconds: null },
+        data: { updatedAt: now, ...(relaxed ? { awaySince: null } : {}) },
+      });
+      if (wasAway || wasQuiet) quizLiveTouched(attempt.quizId, 'online');
+    }
+    return ok(res, { status: 'IN_PROGRESS', serverTime: now });
   },
 );
 
@@ -1684,14 +1734,14 @@ attemptsRouter.post('/:attemptId/open', requireRole('STUDENT'), validate({ param
 });
 
 // ── Teacher: results, manual grading, release ────────────────────────────────
-async function resultRows(quiz) {
+async function loadResultData(quiz, { includeProgress = true, now = new Date() } = {}) {
   const [enrollments, attempts, excusals] = await Promise.all([
     prisma.enrollment.findMany({
       where: { classId: quiz.classId, status: { in: ['ENROLLED', 'DROPPED'] } },
       select: {
         status: true,
         droppedAt: true,
-        student: { select: { id: true, firstName: true, lastName: true, studentProfile: { select: { studentNumber: true } } } },
+        student: { select: { id: true, firstName: true, lastName: true, avatarFileId: true, studentProfile: { select: { studentNumber: true } } } },
       },
       orderBy: [{ student: { lastName: 'asc' } }, { student: { firstName: 'asc' } }],
     }),
@@ -1699,24 +1749,29 @@ async function resultRows(quiz) {
     prisma.quizExcusal.findMany({ where: { quizId: quiz.id }, include: { by: { select: { firstName: true, lastName: true } } } }),
   ]);
   const excusedBy = new Map(excusals.map((e) => [e.studentId, e]));
-  const inProgressIds = attempts.filter((attempt) => attempt.status === 'IN_PROGRESS').map((attempt) => attempt.id);
-  const liveProgress = new Map();
-  if (inProgressIds.length > 0) {
+  const progressByAttempt = new Map();
+  if (includeProgress && attempts.length > 0) {
     const answers = await prisma.studentAnswer.findMany({
-      where: { attemptId: { in: inProgressIds } },
+      where: { attemptId: { in: attempts.map((attempt) => attempt.id) } },
       select: { attemptId: true, response: true },
     });
     for (const answer of answers) {
-      const progress = liveProgress.get(answer.attemptId) ?? { answered: 0, total: 0 };
+      const progress = progressByAttempt.get(answer.attemptId) ?? { answered: 0, total: 0 };
       progress.total += 1;
       if (isAnswered(answer.response)) progress.answered += 1;
-      liveProgress.set(answer.attemptId, progress);
+      progressByAttempt.set(answer.attemptId, progress);
     }
   }
+  const byStudent = new Map();
+  for (const a of attempts) {
+    const list = byStudent.get(a.studentId) ?? [];
+    list.push(a);
+    byStudent.set(a.studentId, list);
+  }
+  const nameOf = new Map(enrollments.map((e) => [e.student.id, fullName(e.student)]));
   const total = totalPoints(quiz);
-  const now = new Date();
-  return enrollments.map(({ status: enrollmentStatus, droppedAt, student }) => {
-    const mine = attempts.filter((a) => a.studentId === student.id);
+  const rows = enrollments.map(({ status: enrollmentStatus, droppedAt, student }) => {
+    const mine = byStudent.get(student.id) ?? [];
     const excusal = excusedBy.get(student.id) ?? null;
     const outcome = quizOutcome(mine.map((a) => ({ ...a, effectiveScore: a.adjustedScore ?? a.totalScore })), quiz.attemptScoring);
     const percent = outcome && outcome.fraction !== null ? round(outcome.fraction * 100, 1) : null;
@@ -1730,6 +1785,7 @@ async function resultRows(quiz) {
         name: fullName(student),
         firstName: student.firstName,
         lastName: student.lastName,
+        avatarFileId: student.avatarFileId ?? null,
         studentNumber: student.studentProfile?.studentNumber ?? null,
         enrollmentStatus,
         droppedAt: droppedAt ?? null,
@@ -1742,14 +1798,15 @@ async function resultRows(quiz) {
         id: a.id, attemptNumber: a.attemptNumber, status: a.status, startedAt: a.startedAt, submittedAt: a.submittedAt, totalScore: a.totalScore, maxScore: a.maxScore, needsManualGrading: a.needsManualGrading,
         // What lateness cost: the mark, how late, what was taken off, and the score that counts.
         late: a.lateMark ? { mark: a.lateMark, days: a.lateDays, percent: a.lateDeductionPercent, adjustedScore: a.adjustedScore, text: latenessText(a.lateDays ?? 0), overrideAt: a.lateMarkOverrideAt, note: a.lateMarkNote } : null,
+        ...(includeProgress ? { progress: progressByAttempt.get(a.id) ?? { answered: 0, total: 0 } } : {}),
         ...(a.status === 'IN_PROGRESS' ? {
-          progress: liveProgress.get(a.id) ?? { answered: 0, total: 0 },
           lastSavedAt: a.lastSavedAt,
           deadlineAt: a.deadlineAt,
+          ...attemptPresence(a, now),
         } : {}),
-        terminated: a.terminatedAt ? { at: a.terminatedAt, kind: a.terminationKind, text: violationText(a.terminationKind) } : null,
+        terminated: a.terminatedAt ? { at: a.terminatedAt, kind: a.terminationKind, text: violationText(a.terminationKind), secondsLeft: secondsLeftWhenEnded(a) } : null,
         // Reopened by a teacher; `waiting` until the student continues.
-        reopened: a.reopenedAt ? { at: a.reopenedAt, waiting: a.status === 'IN_PROGRESS' && a.resumeSeconds !== null } : null,
+        reopened: a.reopenedAt ? { at: a.reopenedAt, waiting: a.status === 'IN_PROGRESS' && a.resumeSeconds !== null, resumeSeconds: a.resumeSeconds } : null,
         violationCount: a.violationCount,
       })),
       countedAttemptId: outcome?.attemptId ?? null,
@@ -1759,6 +1816,11 @@ async function resultRows(quiz) {
       lastSubmittedAt: finished.length > 0 ? finished[finished.length - 1].submittedAt : null,
     };
   });
+  return { rows, attempts, nameOf };
+}
+
+async function resultRows(quiz, options) {
+  return (await loadResultData(quiz, options)).rows;
 }
 
 /**
@@ -1795,24 +1857,39 @@ quizzesRouter.get('/:quizId/live', validate({ params: quizParams }), async (req,
 
 quizzesRouter.get('/:quizId/results', validate({ params: quizParams }), async (req, res) => {
   const { quiz } = await loadManaged(req, { writable: false });
-  const rows = await resultRows(quiz);
+  const now = new Date();
+  const { rows, attempts, nameOf } = await loadResultData(quiz, { includeProgress: true, now });
   const scored = rows.filter((r) => r.percent !== null);
+  const runningAttempts = rows.map((r) => r.attempts.find((a) => a.status === 'IN_PROGRESS')).filter(Boolean);
+  const runningWithTotals = runningAttempts.filter((a) => (a.progress?.total ?? 0) > 0);
   // Answers that marking again would change (POST …/results/recheck): they wait for the teacher
   // although the system can mark them, or the rules as they are today give them more than they
   // have. Only typed answers can be among the second kind.
-  const again = await prisma.studentAnswer.findMany({
-    where: {
-      manualScore: null, gradedAt: null, attempt: markableAttempts(quiz.id),
-      OR: [{ needsManual: true }, { isCorrect: false, OR: TYPED_ANSWERS.map((type) => ({ snapshot: { path: ['type'], equals: type } })) }],
-    },
-    select: { snapshot: true, response: true, points: true, autoScore: true, isCorrect: true, needsManual: true, manualScore: true, gradedAt: true },
-  });
+  const [again, feed] = await Promise.all([
+    prisma.studentAnswer.findMany({
+      where: {
+        manualScore: null, gradedAt: null, attempt: markableAttempts(quiz.id),
+        OR: [{ needsManual: true }, { isCorrect: false, OR: TYPED_ANSWERS.map((type) => ({ snapshot: { path: ['type'], equals: type } })) }],
+      },
+      select: { snapshot: true, response: true, points: true, autoScore: true, isCorrect: true, needsManual: true, manualScore: true, gradedAt: true },
+    }),
+    buildActivityFeed(attempts, nameOf),
+  ]);
   ok(res, {
+    at: now,
     quiz: { ...baseView(quiz), status: quiz.status, resultVisibility: quiz.resultVisibility, answerVisibility: quiz.answerVisibility, resultsPublishedAt: quiz.resultsPublishedAt },
     students: rows,
+    feed,
     stats: {
+      enrolled: rows.length,
       submitted: rows.filter((r) => r.attempts.some((a) => FINISHED.includes(a.status))).length,
-      inProgress: rows.filter((r) => r.status === 'IN_PROGRESS').length,
+      inProgress: runningAttempts.length,
+      online: runningAttempts.filter((a) => a.online).length,
+      averageProgress: runningWithTotals.length > 0
+        ? round(runningWithTotals.reduce((s, a) => s + a.progress.answered / a.progress.total, 0) / runningWithTotals.length, 3)
+        : 0,
+      notStarted: rows.filter((r) => r.status === 'NOT_STARTED').length,
+      missing: rows.filter((r) => r.status === 'MISSING').length,
       needsGrading: rows.filter((r) => r.status === 'NEEDS_GRADING').length,
       canBeMarked: again.filter((a) => markedAgain(a) !== null).length,
       // Students with an attempt that was ended for a rule violation and not yet decided on.
@@ -1866,6 +1943,7 @@ attemptsRouter.put(
       await syncQuizGrade(tx, attempt.quiz, attempt.studentId, req.user.id);
     });
     ok(res, await teacherAttemptView(await prisma.quizAttempt.findUnique({ where: { id: attempt.id }, include: attemptInclude })));
+    quizLiveTouched(attempt.quizId, 'graded');
   },
 );
 
@@ -1919,6 +1997,7 @@ quizzesRouter.post('/:quizId/results/recheck', validate({ params: quizParams, bo
     });
   }
   ok(res, counts);
+  if (counts.answers > 0) quizLiveTouched(quiz.id, 'rechecked');
 });
 
 const decisionNote = z.string().trim().max(500).nullable().optional();
@@ -2070,6 +2149,7 @@ quizzesRouter.post(
       body: `Your teacher excused you from this quiz${reason ? `: ${reason}` : ''}. If you take it late, no points are taken off.`,
       link: `/classes/${cls.id}/quizzes/${quiz.id}`, classId: cls.id,
     });
+    quizLiveTouched(quiz.id, 'excused');
     return created(res, { studentId, student: student ? fullName(student) : null, reason, attemptsUpdated: attempts.length });
   },
 );
@@ -2096,6 +2176,7 @@ quizzesRouter.delete('/:quizId/excusals/:studentId', validate({ params: quizPara
     }, tx);
   });
   noContent(res);
+  quizLiveTouched(quiz.id, 'unexcused');
 });
 
 /**
@@ -2155,6 +2236,7 @@ attemptsRouter.patch(
       });
     }
     ok(res, await teacherAttemptView(await prisma.quizAttempt.findUnique({ where: { id: attempt.id }, include: attemptInclude })));
+    quizLiveTouched(attempt.quizId, 'late');
   },
 );
 
@@ -2204,6 +2286,7 @@ const release = (publish) => async (req, res) => {
     });
   }
   ok(res, manageView(await fullQuiz(quiz.id), new Date()));
+  quizLiveTouched(quiz.id, publish ? 'published' : 'withheld');
 };
 
 quizzesRouter.post('/:quizId/results/publish', validate({ params: quizParams, body: z.object({ confirmPending: z.boolean().default(false) }) }), release(true));
@@ -2256,8 +2339,8 @@ quizzesRouter.get('/:quizId/export', validate({ params: quizParams, query: z.obj
   await assertPermission(req.user, 'grades.export');
   const { format } = req.valid.query;
   const tz = await getTimeZone();
-  const rows = await resultRows(quiz);
-  const label = { GRADED: 'Graded', NEEDS_GRADING: 'Needs grading', IN_PROGRESS: 'In progress', TERMINATED: 'Ended: rule violation', MISSING: 'Missing', NOT_STARTED: 'Not started' };
+  const rows = await resultRows(quiz, { includeProgress: false });
+  const label = { GRADED: 'Graded', NEEDS_GRADING: 'Needs grading', IN_PROGRESS: 'In progress', TERMINATED: 'Ended: rule violation', EXCUSED: 'Excused', MISSING: 'Missing', NOT_STARTED: 'Not started' };
   await audit(req, { action: 'quiz.export', entityType: 'Quiz', entityId: quiz.id, classId: cls.id, summary: `Exported the results of "${quiz.title}" (${format.toUpperCase()})` });
   await sendTable(res, format, {
     filename: `${cls.course.code}-${quiz.title}-results`,

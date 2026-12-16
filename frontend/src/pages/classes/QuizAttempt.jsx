@@ -210,6 +210,8 @@ function Taking({ attempt, back, onFinished, onClosedElsewhere }) {
   const lastReport = useRef(null);
   // The browser would not keep the screen on: a phone that locks itself counts as leaving.
   const [screenMayLock, setScreenMayLock] = useState(false);
+  // Timestamp of the last save or presence pulse, so active answering does not send extra pings.
+  const lastActivitySent = useRef(0);
 
   // The code editor is a download of its own. Fetched now, it is there when the student reaches
   // the programming question, whatever the connection does in between.
@@ -222,6 +224,7 @@ function Taking({ attempt, back, onFinished, onClosedElsewhere }) {
     setSaving((n) => n + 1);
     try {
       const result = await api.put(`/attempts/${attempt.id}/answers/${position}`, { response: value.response ?? null, flagged: value.flagged });
+      lastActivitySent.current = Date.now();
       // Only clear the "unsaved" mark if nothing changed while the request was on its way.
       if (latest.current[position] === value) {
         pending.current.delete(position);
@@ -416,6 +419,25 @@ function Taking({ attempt, back, onFinished, onClosedElsewhere }) {
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);
   }, [deadline, offset, submit]);
+
+  // ── Presence pulse so the teacher's live roster stays accurate while reading between saves ──
+  useEffect(() => {
+    if (ended || (strict && opening !== 'open')) return undefined;
+    const ping = () => {
+      if (closed.current || over.current) return;
+      if (document.visibilityState !== 'visible' || navigator.onLine === false) return;
+      if (Date.now() - lastActivitySent.current < 15_000) return;
+      lastActivitySent.current = Date.now();
+      api.post(`/attempts/${attempt.id}/heartbeat`, {}).then((res) => {
+        if (res?.status && res.status !== 'IN_PROGRESS' && !over.current && !closed.current) {
+          closed.current = true;
+          onClosedElsewhere();
+        }
+      }).catch(() => {});
+    };
+    const id = setInterval(ping, 25_000);
+    return () => clearInterval(id);
+  }, [attempt.id, ended, strict, opening, onClosedElsewhere]);
 
   // ── Things the teacher may want to know about, and things the student must not lose ──
   useEffect(() => {
