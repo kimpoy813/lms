@@ -41,6 +41,12 @@ describe('visual guide schemas & SVG sanitisation', () => {
     }
     expect(aiVisualSchema.parse({ type: 'image', title: 'Img', fileId: 'cfile_valid_1234' })).toBeNull();
     expect(aiVisualSchema.parse({ type: 'unknown', title: 'X' })).toBeNull();
+    // Common external-AI aliases, object-shaped steps, and single-quoted SVG attributes normalize cleanly.
+    expect(aiVisualSchema.parse({ type: 'bar_chart', title: 'Scores', bars: [{ name: 'A', value: '10' }, { name: 'B', value: 20 }] })).toMatchObject({ type: 'chart' });
+    expect(aiVisualSchema.parse({ type: 'mind_map', title: 'Topic', center: 'Core', nodes: [{ label: 'One' }, { label: 'Two' }, { label: 'Three' }] })).toMatchObject({ type: 'concept_map', center: { label: 'Core' } });
+    expect(aiVisualSchema.parse({ type: 'pyramid', title: 'Tiers', layers: [{ label: 'Top' }, { label: 'Mid' }, { label: 'Base' }] })).toMatchObject({ type: 'layers', style: 'pyramid' });
+    expect(aiVisualSchema.parse({ type: 'flowchart', title: 'Steps', steps: [{ label: 'Read', detail: 'Load data' }, { label: 'Run', detail: 'Process' }] })).toMatchObject({ type: 'process', steps: ['Read', 'Run'], details: ['Load data', 'Process'] });
+    expect(aiVisualSchema.parse({ type: 'svg', title: 'Sketch', svg: "<svg viewBox='0 0 100 60'><rect width='40' height='20'/><circle cx='70' cy='30' r='10'/></svg>" })).toMatchObject({ type: 'illustration', alt: 'Sketch' });
     expect(z.object({ visual: aiVisualSchema }).parse({})).toEqual({ visual: null });
     expect(z.object({ visual: aiVisualSchema }).parse({ visual: null })).toEqual({ visual: null });
     expect(z.object({ visual: visualSchema }).parse({})).toEqual({});

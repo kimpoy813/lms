@@ -425,6 +425,86 @@ describe('AI-assisted authoring', () => {
     expect(retried.body.data.id).toBe(imported.body.data.id);
     expect(retried.body.data.generated.id).toBe(imported.body.data.generated.id);
     expect(await prisma.aIGenerationRequest.count({ where: { teacherId: teacher.user.id, clientRequestId } })).toBe(1);
+
+    // Malformed or truncated pastes return 422 without leaving FAILED rows or locking clientRequestId.
+    const retryKey = rid();
+    const truncated = await teacher.post('/api/ai/modules/import', {
+      clientRequestId: retryKey,
+      pastedResponse: '{"title":"Cut off","lessons":[{"title":"One"',
+    });
+    expect(truncated.status).toBe(422);
+    expect(truncated.body.error.details.truncated).toBe(true);
+    expect(await prisma.aIGenerationRequest.count({ where: { teacherId: teacher.user.id, clientRequestId: retryKey } })).toBe(0);
+
+    const missingLessons = await teacher.post('/api/ai/modules/import', {
+      clientRequestId: retryKey,
+      pastedResponse: '{"title":"Only a title","lessons":[]}',
+    });
+    expect(missingLessons.status).toBe(422);
+    expect(missingLessons.body.error.details.issues.length).toBeGreaterThan(0);
+    expect(await prisma.aIGenerationRequest.count({ where: { teacherId: teacher.user.id, clientRequestId: retryKey } })).toBe(0);
+
+    // Messy real-world external paste (omitted topic, prose, fence, trailing comma, Markdown body,
+    // inline SVG promoted to illustration visual, alias visual type, and one malformed selfCheck).
+    const messy = [
+      'Sure! Here is your JSON module:',
+      '```json',
+      `{
+        "title": "Applied Optics",
+        "description": "Light reflection and refraction.",
+        "chapters": [
+          {
+            "title": "Reflection Basics",
+            "objectives": ["State the law of reflection"],
+            "content": "<h3>Law</h3><p>Angle in equals angle out.</p><figure><svg viewBox='0 0 200 100'><line x1='10' y1='80' x2='190' y2='80' stroke='#1e293b'/><rect x='80' y='40' width='40' height='40' fill='#4f46e5'/></svg><figcaption>Mirror ray sketch</figcaption></figure>",
+            "selfCheck": { "prompt": "Broken", "options": ["Only one"], "correctIndex": 0 },
+          },
+          {
+            "title": "Refraction Notes",
+            "markdown": "## Snell's Law\\n\\nLight bends when **speed** changes.",
+            "visual": { "type": "bar_chart", "title": "Refractive index", "bars": [{ "name": "Air", "value": 1 }, { "name": "Water", "value": 1.33 }] },
+          },
+        ],
+      }`,
+      '```',
+    ].join('\n');
+    const recovered = await teacher.post('/api/ai/modules/import', { clientRequestId: retryKey, pastedResponse: messy });
+    expect(recovered.status).toBe(201);
+    expect(recovered.body.data.topic).toBe('Applied Optics');
+    const recContent = recovered.body.data.generated.content;
+    expect(recContent.lessons).toHaveLength(2);
+    expect(recContent.lessons[0].objectives).toEqual(['State the law of reflection']);
+    expect(recContent.lessons[0].visual).toMatchObject({ type: 'illustration', title: 'Mirror ray sketch' });
+    expect(recContent.lessons[0].selfCheck).toBeNull();
+    expect(recContent.lessons[1].contentHtml).toContain('<h2>');
+    expect(recContent.lessons[1].contentHtml).toContain('<strong>speed</strong>');
+    expect(recContent.lessons[1].visual).toMatchObject({ type: 'chart', title: 'Refractive index' });
+    expect(recContent.notes.some((n) => /automatically repaired/i.test(n))).toBe(true);
+    expect(recContent.notes.some((n) => /quick check/i.test(n))).toBe(true);
+
+    // Module prompt reports size & reference metadata.
+    const modPrompt = await teacher.post('/api/ai/modules/prompt', { topic: 'Applied Optics' });
+    expect(modPrompt.status).toBe(200);
+    expect(modPrompt.body.data.estimatedTokens).toBeGreaterThan(50);
+    expect(modPrompt.body.data.referenceShortened).toBe(false);
+    expect(modPrompt.body.data.prompt).toContain('Strict JSON rules');
+
+    // Visual prompt & import (raw SVG and JSON) work without a server-side provider.
+    const visPrompt = await teacher.post('/api/ai/visual/prompt', { lessonTitle: 'Optics', preferredType: 'illustration' });
+    expect(visPrompt.status).toBe(200);
+    expect(visPrompt.body.data.prompt).toContain('Required visual type: "illustration"');
+    const visSvg = await teacher.post('/api/ai/visual/import', {
+      lessonTitle: 'Prism',
+      pastedResponse: "<svg viewBox='0 0 120 80'><polygon points='20,70 100,70 60,15' fill='#eef2ff' stroke='#4f46e5'/><line x1='5' y1='45' x2='40' y2='45' stroke='#059669'/></svg>",
+    });
+    expect(visSvg.status).toBe(200);
+    expect(visSvg.body.data.visual).toMatchObject({ type: 'illustration', title: 'Prism' });
+
+    // Deleting an unapproved draft removes it; another teacher gets 404.
+    const other = await actor('TEACHER');
+    expect((await other.delete(`/api/ai/requests/${recovered.body.data.id}`)).status).toBe(404);
+    expect((await teacher.delete(`/api/ai/requests/${recovered.body.data.id}`)).status).toBe(200);
+    expect((await teacher.get(`/api/ai/generated/${recovered.body.data.generated.id}`)).status).toBe(404);
   });
 
   it('builds and imports external AI drafts for assignments, quizzes and examinations without a built-in provider', async () => {

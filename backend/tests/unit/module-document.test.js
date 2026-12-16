@@ -216,7 +216,66 @@ describe('moduleDocument parser and renderers', () => {
       topic: 'Recursion',
     });
     expect(fromAi.title).toBe('Recursion');
-    expect(fromAi.status).toBe('AI_DRAFT');
+    expect(fromAi.status).toBe('NONE');
+    expect(fromAi.source).toBe('MANUAL');
+    expect(fromAi.model).toBeUndefined();
+  });
+
+  it('produces PDF and Word exports with zero AI labels, model names, or tool watermarks', async () => {
+    const aiMarker = /\b(ai|gpt|gemini|claude|llama|builtin|external-ai|ai-assisted|ai draft|authoring note|review before use|review and edit before administering|discenda|assessment \(draft\))\b/i;
+    const fromAi = moduleFromAiDraft({
+      content: {
+        title: 'Foundations of Networking',
+        overview: 'An introduction to packets, protocols, and layered network design.',
+        objectives: ['Explain packet switching'],
+        lessons: [{
+          title: 'Layered Models',
+          contentHtml: '<p>Networks separate concerns into distinct layers.</p>',
+          selfCheck: { prompt: 'Which layer routes packets?', options: ['Physical', 'Network'], correctIndex: 1, explanation: 'The network layer handles routing.' },
+        }],
+        assessment: [{ type: 'TRUE_FALSE', text: 'TCP provides reliable delivery.', points: 1, answer: true }],
+        references: ['Tanenbaum, A. Computer Networks.'],
+      },
+      reviewStatus: 'DRAFT',
+      model: 'gpt-4o-mini',
+      topic: 'Networking',
+      schoolName: 'ISPSC',
+      instructorName: 'Prof. Santos',
+    });
+    const fromApprovedClass = moduleFromLearningModule({
+      mod: { title: 'Approved Networking Unit', status: 'PUBLISHED', source: 'AI', objectives: [] },
+      cls: { course: { code: 'NET 101', title: 'Networking' }, section: { name: '2A' } },
+      schoolName: 'ISPSC',
+      instructorName: 'Prof. Santos',
+      lessons: [{ title: 'Chapter One', contentHtml: '<p>Clean lesson body.</p>' }],
+    });
+
+    for (const doc of [fromAi, fromApprovedClass]) {
+      const pdf = await buildModulePdf(doc);
+      const pdfText = (await extractText(new Uint8Array(pdf))).text.join('\n');
+      const pdfRaw = pdf.toString('latin1');
+      expect(pdfText).not.toMatch(aiMarker);
+      expect(pdfRaw).not.toMatch(/gpt-4o-mini|AI-assisted|AI draft|Authoring Note|Discenda/i);
+
+      const docx = await buildModuleDocx(doc);
+      const zip = unzipSync(new Uint8Array(docx));
+      for (const [name, bytes] of Object.entries(zip)) {
+        if (!name.endsWith('.xml')) continue;
+        const xml = strFromU8(bytes);
+        expect(xml, `${doc.title} :: ${name}`).not.toMatch(/gpt-4o-mini|AI-assisted|AI draft|Authoring Note|Review before use|Discenda|Assessment \(Draft\)/i);
+      }
+    }
+
+    // Student copy omits quick-check answer keys and instructor answer key section.
+    const studentPdf = await buildModulePdf({ ...fromAi, includeAnswers: false });
+    const studentPdfText = (await extractText(new Uint8Array(studentPdf))).text.join('\n');
+    expect(studentPdfText).not.toContain('Answer Key:');
+    expect(studentPdfText).not.toContain('INSTRUCTOR ANSWER KEY');
+    expect(studentPdfText).toContain('Assessment');
+
+    const studentDocx = await buildModuleDocx({ ...fromAi, includeAnswers: false });
+    const studentXml = strFromU8(unzipSync(new Uint8Array(studentDocx))['word/document.xml']);
+    expect(studentXml).not.toContain('INSTRUCTOR ANSWER KEY');
   });
 
   it('renders all 10 visual guide types (including embedded visual images and SVG illustrations) in PDF and Word', async () => {
@@ -259,8 +318,10 @@ describe('moduleDocument parser and renderers', () => {
     const xml = strFromU8(zip['word/document.xml']);
     expect(xml).toContain('TCP vs UDP graphic');
     expect(xml).toContain('Photosynthesis map');
-    expect(xml).toContain('Hypotenuse c');
+    expect(xml).toContain('Pythagorean reference');
     expect(xml).toContain('Plant cell cross-section');
-    expect(Object.keys(zip).some((k) => k.startsWith('word/media/'))).toBe(true);
+    expect(xml).not.toContain('open in Discenda');
+    expect(Object.keys(zip).some((k) => k.startsWith('word/media/') && k.endsWith('.svg'))).toBe(true);
+    expect(Object.keys(zip).some((k) => k.startsWith('word/media/') && k.endsWith('.png'))).toBe(true);
   });
 });

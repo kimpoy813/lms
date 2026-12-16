@@ -7,7 +7,7 @@ import { Youtube } from '@tiptap/extension-youtube';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
 import { StarterKit } from '@tiptap/starter-kit';
 import {
-  Bold, Code2, Heading2, Heading3, ImagePlus, Italic, Link2, List, ListOrdered, Minus, Quote, Redo2, Sparkles, Strikethrough, Table as TableIcon, Underline, Undo2, Unlink, Video,
+  Bold, Code2, Columns3, Heading2, Heading3, ImagePlus, Italic, Link2, List, ListOrdered, Minus, Quote, Redo2, Sparkles, Strikethrough, Table as TableIcon, Trash2, Underline, Undo2, Unlink, Video,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useOptionalAuth } from '../auth/AuthContext.jsx';
@@ -57,12 +57,33 @@ function Tool({ icon: Icon, label, active, onClick, disabled }) {
 }
 const Divider = () => <span className="mx-1 h-5 w-px shrink-0 bg-line" aria-hidden="true" />;
 
+const ALLOWED_IMAGE_MIME = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+
 export default function RichEditor({ value, onChange, placeholder = 'Write something…', minHeight = 160, allowMedia = true, allowAi, autoFocus = false, ariaLabel = 'Rich text editor' }) {
   const auth = useOptionalAuth();
   const canUseAi = allowAi ?? (Boolean(auth?.user) && !auth.isStudent && Boolean(auth.can?.('ai.use')));
-  const [dialog, setDialog] = useState(null); // 'link' | 'video' | 'image' | { ai: { context, hasSelection } }
+  const [dialog, setDialog] = useState(null); // 'link' | 'video' | { ai: { context, hasSelection } }
+  const [uploadingImage, setUploadingImage] = useState(false);
   const fileInput = useRef(null);
+  const editorRef = useRef(null);
   const lastEmitted = useRef(value ?? '');
+
+  const uploadImages = async (fileList, targetEditor = editorRef.current) => {
+    const files = [...(fileList ?? [])].filter((f) => f && ALLOWED_IMAGE_MIME.has(f.type));
+    if (!files.length || !targetEditor) return;
+    setUploadingImage(true);
+    try {
+      for (const file of files) {
+        const [saved] = await api.upload([file], '/files?kind=image');
+        const alt = (file.name || 'Figure').replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+        targetEditor.chain().focus().setImage({ src: fileUrl(saved.id), alt }).run();
+      }
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setUploadingImage(false);
+    }
+  };
 
   const editor = useEditor({
     extensions: [
@@ -72,13 +93,34 @@ export default function RichEditor({ value, onChange, placeholder = 'Write somet
     ],
     content: value ?? '',
     autofocus: autoFocus ? 'end' : false,
-    editorProps: { attributes: { class: 'rich focus:outline-none', role: 'textbox', 'aria-multiline': 'true', 'aria-label': ariaLabel } },
+    editorProps: {
+      attributes: { class: 'rich focus:outline-none', role: 'textbox', 'aria-multiline': 'true', 'aria-label': ariaLabel },
+      handleDrop: (_view, event, _slice, moved) => {
+        if (!allowMedia || moved) return false;
+        const files = [...(event.dataTransfer?.files ?? [])].filter((f) => ALLOWED_IMAGE_MIME.has(f.type));
+        if (!files.length) return false;
+        event.preventDefault();
+        uploadImages(files);
+        return true;
+      },
+      handlePaste: (_view, event) => {
+        if (!allowMedia) return false;
+        const files = [...(event.clipboardData?.files ?? [])].filter((f) => ALLOWED_IMAGE_MIME.has(f.type));
+        if (!files.length) return false;
+        event.preventDefault();
+        uploadImages(files);
+        return true;
+      },
+    },
     onUpdate: ({ editor: e }) => {
       const html = e.isEmpty ? '' : e.getHTML();
       lastEmitted.current = html;
       onChange?.(html);
     },
   });
+  useEffect(() => {
+    editorRef.current = editor;
+  }, [editor]);
 
   // Replace the content when the value changes from outside (loading another record, an AI draft).
   useEffect(() => {
@@ -100,16 +142,6 @@ export default function RichEditor({ value, onChange, placeholder = 'Write somet
   if (!editor) return <div className="rounded-lg border border-line-strong bg-surface" style={{ minHeight: minHeight + 44 }} />;
   const chain = () => editor.chain().focus();
 
-  const uploadImage = async (file) => {
-    if (!file) return;
-    try {
-      const [saved] = await api.upload([file], '/files?kind=image');
-      chain().setImage({ src: fileUrl(saved.id), alt: file.name.replace(/\.[^.]+$/, '') }).run();
-    } catch (err) {
-      toast.error(err.message);
-    }
-  };
-
   return (
     <div className="overflow-hidden rounded-lg border border-line-strong bg-surface focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/25">
       <div className="flex items-center gap-0.5 overflow-x-auto border-b border-line bg-raised/50 px-1.5 py-1" role="toolbar" aria-label="Formatting">
@@ -130,10 +162,16 @@ export default function RichEditor({ value, onChange, placeholder = 'Write somet
         {state.link && <Tool icon={Unlink} label="Remove link" onClick={() => chain().unsetLink().run()} />}
         {allowMedia && (
           <>
-            <Tool icon={ImagePlus} label="Insert picture" onClick={() => fileInput.current?.click()} />
+            <Tool icon={ImagePlus} label={uploadingImage ? 'Uploading picture…' : 'Insert picture (or drag/paste images)'} disabled={uploadingImage} onClick={() => fileInput.current?.click()} />
             <Tool icon={Video} label="Embed a YouTube video" onClick={() => setDialog('video')} />
             <Tool icon={TableIcon} label={state.table ? 'Add a table row' : 'Insert table'} active={state.table} onClick={() => (state.table ? chain().addRowAfter().run() : chain().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run())} />
-            <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden onChange={(e) => { uploadImage(e.target.files?.[0]); e.target.value = ''; }} />
+            {state.table && (
+              <>
+                <Tool icon={Columns3} label="Add a table column" onClick={() => chain().addColumnAfter().run()} />
+                <Tool icon={Trash2} label="Delete table" onClick={() => chain().deleteTable().run()} />
+              </>
+            )}
+            <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden onChange={(e) => { uploadImages(e.target.files, editor); e.target.value = ''; }} />
           </>
         )}
         {canUseAi && (

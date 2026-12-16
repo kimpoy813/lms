@@ -205,6 +205,7 @@ const createModuleBody = moduleBody.extend({
 });
 
 const moduleExportFormat = z.enum(['pdf', 'docx']).default('pdf');
+const exportIncludeAnswers = z.preprocess((v) => (v === 'false' || v === '0' ? false : v === 'true' || v === '1' ? true : v), z.boolean().optional()).default(true);
 const exportLessonDraft = z.object({
   id: zId.nullable().optional(),
   title: z.string().max(400).optional(),
@@ -218,6 +219,7 @@ const exportLessonDraft = z.object({
 });
 const exportModuleOverrideBody = z.object({
   format: moduleExportFormat,
+  includeAnswers: exportIncludeAnswers,
   title: z.string().max(400).optional(),
   description: z.string().max(4000).nullable().optional(),
   objectives: z.array(z.string().max(300)).max(20).optional(),
@@ -226,6 +228,7 @@ const exportModuleOverrideBody = z.object({
 });
 const exportNewModuleBody = z.object({
   format: moduleExportFormat,
+  includeAnswers: exportIncludeAnswers,
   title: z.string().max(400).optional(),
   description: z.string().max(4000).nullable().optional(),
   objectives: z.array(z.string().max(300)).max(20).optional(),
@@ -305,7 +308,7 @@ async function exportSavedModule(req, res, format, overrides = {}) {
     ...(overrides.objectives !== undefined ? { objectives: cleanList(overrides.objectives) } : {}),
     ...(overrides.status !== undefined ? { status: overrides.status } : {}),
   };
-  const doc = moduleFromLearningModule({ mod: mergedMod, cls, schoolName: meta.schoolName, instructorName: meta.instructorName, lessons: assembled, resources: moduleResources });
+  const doc = moduleFromLearningModule({ mod: mergedMod, cls, schoolName: meta.schoolName, instructorName: meta.instructorName, lessons: assembled, resources: moduleResources, includeAnswers: overrides.includeAnswers !== false });
   const { buffer, mime, ext, title } = await buildModuleExport(doc, format, { loadImage: makeModuleImageLoader(req.user) });
   sendBuffer(res, buffer, `${safeFilename(title)}.${ext}`, mime);
 }
@@ -339,6 +342,7 @@ classContentRouter.post('/modules/export', validate({ params: classParams, body:
     instructorName: meta.instructorName,
     lessons,
     resources: [],
+    includeAnswers: b.includeAnswers !== false,
   });
   const { buffer, mime, ext, title } = await buildModuleExport(doc, b.format, { loadImage: makeModuleImageLoader(req.user) });
   sendBuffer(res, buffer, `${safeFilename(title)}.${ext}`, mime);
@@ -516,8 +520,8 @@ contentRouter.get('/modules/:moduleId/book', validate({ params: idParams('module
 });
 
 /** Download a module (draft or published) as a styled PDF or Word document. */
-contentRouter.get('/modules/:moduleId/export', validate({ params: idParams('moduleId'), query: z.object({ format: moduleExportFormat }) }), async (req, res) => {
-  await exportSavedModule(req, res, req.valid.query.format);
+contentRouter.get('/modules/:moduleId/export', validate({ params: idParams('moduleId'), query: z.object({ format: moduleExportFormat, includeAnswers: exportIncludeAnswers }) }), async (req, res) => {
+  await exportSavedModule(req, res, req.valid.query.format, { includeAnswers: req.valid.query.includeAnswers });
 });
 
 /** Download a module merged with unsaved module or lesson edits as a styled PDF or Word document. */

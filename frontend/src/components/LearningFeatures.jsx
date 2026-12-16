@@ -1,7 +1,8 @@
-import { CheckCircle2, ImagePlus, Plus, RotateCcw, Sparkles, Trash2, Upload } from 'lucide-react';
+import { CheckCircle2, ClipboardPaste, Copy, ImagePlus, Plus, RotateCcw, Sparkles, Trash2, Upload } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useOptionalAuth } from '../auth/AuthContext.jsx';
 import { api, errorMessage } from '../lib/api.js';
+import { copyToClipboard, inspectPastedResponse, readFromClipboard } from '../lib/externalAi.js';
 import {
   RenderModuleVisual,
   VISUAL_CATALOG,
@@ -117,18 +118,35 @@ export function QuickCheck({ check }) {
   );
 }
 
-function VisualTypeFields({ visual, setVisual, disabled, onPickImage, uploading }) {
+function VisualTypeFields({ visual, setVisual, disabled, onPickImage, onDropImage, onPickSvg, uploading }) {
   const type = visual.type || 'process';
+  const [dragging, setDragging] = useState(false);
 
   if (type === 'image') {
+    const firstImage = (list) => [...(list ?? [])].find((f) => f && /^image\/(png|jpeg|webp|gif)$/.test(f.type));
     return (
       <div className="space-y-3">
-        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-dashed border-line-strong bg-raised/30 p-3">
+        <div
+          onDragOver={(e) => { if (!disabled && onDropImage) { e.preventDefault(); setDragging(true); } }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => {
+            setDragging(false);
+            if (disabled || !onDropImage) return;
+            const file = firstImage(e.dataTransfer?.files);
+            if (file) { e.preventDefault(); onDropImage(file); }
+          }}
+          onPaste={(e) => {
+            if (disabled || !onDropImage) return;
+            const file = firstImage(e.clipboardData?.files);
+            if (file) { e.preventDefault(); onDropImage(file); }
+          }}
+          className={`flex flex-wrap items-center gap-3 rounded-xl border border-dashed p-3 transition-colors ${dragging ? 'border-brand bg-brand-soft/30' : 'border-line-strong bg-raised/30'}`}
+        >
           <Button type="button" size="sm" variant="secondary" icon={Upload} loading={uploading} disabled={disabled} onClick={onPickImage}>
             {visual.fileId ? 'Replace image' : 'Upload image'}
           </Button>
           <p className="text-xs text-soft">
-            {visual.fileId ? 'Image attached and embedded in PDF & Word exports (PNG/JPEG).' : 'Choose a PNG, JPEG, WebP, or GIF diagram, chart, or photo.'}
+            {visual.fileId ? 'Image attached and embedded in PDF & Word exports (PNG/JPEG). Drag or paste a new image to replace.' : 'Choose, drag and drop, or paste a PNG, JPEG, WebP, or GIF diagram, chart, or photo.'}
           </p>
         </div>
         <Field label="Alt text" hint="Describes the graphic for screen readers and when offline.">
@@ -149,6 +167,14 @@ function VisualTypeFields({ visual, setVisual, disabled, onPickImage, uploading 
   if (type === 'illustration') {
     return (
       <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs text-soft">Paste static SVG markup below or load an <code className="font-mono">.svg</code> file (max 24 KB). Embedded directly in PDF and Word exports.</span>
+          {!disabled && onPickSvg && (
+            <Button type="button" size="sm" variant="secondary" icon={Upload} onClick={onPickSvg}>
+              Upload .svg file
+            </Button>
+          )}
+        </div>
         <Field label="SVG markup" hint="Static shapes only (<rect>, <circle>, <path>, <line>, <polygon>, <text>). Scripts, inline styles, and external URLs are stripped automatically and rendered as an isolated image.">
           <Textarea rows={6} className="font-mono text-xs" disabled={disabled} maxLength={24_000} value={visual.svg ?? ''} onChange={(e) => setVisual({ svg: e.target.value })} placeholder='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360">…</svg>' />
         </Field>
@@ -412,12 +438,20 @@ export function LearningFeaturesEditor({ visual, selfCheck, onChange, disabled =
   const auth = useOptionalAuth();
   const canUseAi = Boolean(lessonContext) && !disabled && Boolean(auth?.user) && !auth.isStudent && Boolean(auth.can?.('ai.use'));
   const fileInput = useRef(null);
+  const svgInput = useRef(null);
   const [uploading, setUploading] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [aiType, setAiType] = useState('auto');
   const [aiInstruction, setAiInstruction] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
   const [aiNote, setAiNote] = useState(null);
+  const [extOpen, setExtOpen] = useState(false);
+  const [extType, setExtType] = useState('illustration');
+  const [extInstruction, setExtInstruction] = useState('');
+  const [extPrompt, setExtPrompt] = useState('');
+  const [extPasted, setExtPasted] = useState('');
+  const [extBusy, setExtBusy] = useState(null); // 'prompt' | 'import' | null
+  const [extError, setExtError] = useState(null);
 
   const currentVisual = visual && typeof visual === 'object' ? { type: 'process', ...visual } : null;
   const currentCheck = selfCheck && typeof selfCheck === 'object' ? { ...DEFAULT_SELF_CHECK, ...selfCheck } : null;
@@ -478,6 +512,81 @@ export function LearningFeaturesEditor({ visual, selfCheck, onChange, disabled =
     }
   };
 
+  const handleSvgFile = async (file) => {
+    if (!file) return;
+    if (file.size > 24_000) {
+      toast.error('SVG files must be 24 KB or smaller. Simplify the graphic or export it as a PNG instead.');
+      return;
+    }
+    try {
+      const text = (await file.text()).trim();
+      if (!/<svg\b/i.test(text)) {
+        toast.error('That file does not contain valid SVG markup.');
+        return;
+      }
+      const fallbackTitle = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || 'Illustration';
+      onChange({
+        visual: {
+          type: 'illustration',
+          title: currentVisual?.title?.trim() || fallbackTitle.slice(0, 120),
+          ...(currentVisual?.description ? { description: currentVisual.description } : {}),
+          svg: text,
+          alt: currentVisual?.alt?.trim() || fallbackTitle.slice(0, 300),
+          caption: currentVisual?.caption ?? '',
+        },
+      });
+      setAiNote(null);
+    } catch {
+      toast.error('Could not read that SVG file.');
+    }
+  };
+
+  const buildExternalVisualPrompt = async () => {
+    if (!lessonContext || extBusy) return;
+    setExtBusy('prompt');
+    setExtError(null);
+    try {
+      const res = await api.post('/ai/visual/prompt', {
+        lessonTitle: String(lessonContext.title ?? '').trim() || 'Untitled lesson',
+        contentHtml: String(lessonContext.contentHtml ?? ''),
+        moduleTitle: lessonContext.moduleTitle ? String(lessonContext.moduleTitle).trim() : undefined,
+        preferredType: extType,
+        instruction: extInstruction.trim() || undefined,
+        excludeTypes: Array.isArray(lessonContext.otherVisualTypes) ? lessonContext.otherVisualTypes.slice(0, 6) : [],
+      });
+      setExtPrompt(res.prompt ?? '');
+      toast.success('Graphic prompt ready. Copy it into ChatGPT, Claude, or Gemini.');
+    } catch (err) {
+      setExtError(errorMessage(err));
+    } finally {
+      setExtBusy(null);
+    }
+  };
+
+  const importExternalVisual = async () => {
+    if (!lessonContext || extBusy || extPasted.trim().length < 10) return;
+    setExtBusy('import');
+    setExtError(null);
+    try {
+      const res = await api.post('/ai/visual/import', {
+        lessonTitle: String(lessonContext.title ?? '').trim() || 'Lesson graphic',
+        pastedResponse: extPasted.trim(),
+      });
+      if (res?.visual) {
+        onChange({ visual: res.visual });
+        setExtOpen(false);
+        setExtPasted('');
+        setAiNote(null);
+        toast.success(res.reason || 'Graphic added to the lesson.');
+      }
+    } catch (err) {
+      setExtError(err?.fields?.pastedResponse ?? errorMessage(err));
+    } finally {
+      setExtBusy(null);
+    }
+  };
+
+  const extCheck = extOpen ? inspectPastedResponse(extPasted, 'visual') : { tone: 'idle', label: '' };
   const validationError = currentVisual ? getVisualValidationError(currentVisual) : null;
   const diagramChoices = VISUAL_CATALOG.filter((item) => item.type !== 'image');
 
@@ -494,15 +603,30 @@ export function LearningFeaturesEditor({ visual, selfCheck, onChange, disabled =
             e.target.value = '';
           }}
         />
+        <input
+          ref={svgInput}
+          type="file"
+          accept=".svg,image/svg+xml"
+          className="hidden"
+          onChange={(e) => {
+            handleSvgFile(e.target.files?.[0]);
+            e.target.value = '';
+          }}
+        />
         <CardHeader
           title="Visual guide / graphic"
-          description="Optional. Add a graphic when it makes the lesson clearer — upload an image, choose a textbook layout, or ask AI to suggest one."
+          description="Optional. Add a graphic when it makes the lesson clearer — upload an image or SVG, choose a textbook layout, suggest with AI, or paste from an external AI. You can also drop or paste images directly inside the lesson editor above."
           action={!disabled && (
             <div className="flex flex-wrap items-center gap-1.5">
               {canUseAi && (
-                <Button type="button" size="sm" variant="secondary" icon={Sparkles} onClick={() => setAiOpen((v) => !v)}>
-                  {currentVisual ? 'Suggest another' : 'Suggest with AI'}
-                </Button>
+                <>
+                  <Button type="button" size="sm" variant="secondary" icon={Sparkles} onClick={() => { setAiOpen((v) => !v); setExtOpen(false); }}>
+                    {currentVisual ? 'Suggest another' : 'Suggest with AI'}
+                  </Button>
+                  <Button type="button" size="sm" variant="ghost" icon={Copy} onClick={() => { setExtOpen((v) => !v); setAiOpen(false); }}>
+                    External AI
+                  </Button>
+                </>
               )}
               {currentVisual && (
                 <Button type="button" size="sm" variant="ghost" icon={Trash2} onClick={() => { onChange({ visual: null }); setAiNote(null); }}>
@@ -539,6 +663,87 @@ export function LearningFeaturesEditor({ visual, selfCheck, onChange, disabled =
           </div>
         )}
 
+        {extOpen && canUseAi && (
+          <div className="mb-4 space-y-3 rounded-xl border border-line-strong bg-raised/30 p-3">
+            <p className="text-xs text-soft">Copy a graphic prompt into ChatGPT, Claude, or Gemini (ideal for custom SVG illustrations), then paste back the JSON reply or raw <code className="font-mono">&lt;svg&gt;</code> markup.</p>
+            <div className="grid gap-3 sm:grid-cols-[14rem_1fr_auto] sm:items-end">
+              <Field label="Graphic style">
+                <Select value={extType} onChange={(e) => setExtType(e.target.value)} disabled={Boolean(extBusy)}>
+                  <option value="auto">Let AI choose the best fit</option>
+                  {diagramChoices.map((item) => <option key={item.type} value={item.type}>{item.label}</option>)}
+                </Select>
+              </Field>
+              <Field label="What should it illustrate? (optional)">
+                <Input
+                  value={extInstruction}
+                  maxLength={600}
+                  disabled={Boolean(extBusy)}
+                  onChange={(e) => setExtInstruction(e.target.value)}
+                  placeholder="e.g. Draw a labeled CSS box model or water cycle"
+                />
+              </Field>
+              <Button type="button" size="sm" variant="secondary" icon={Copy} loading={extBusy === 'prompt'} disabled={Boolean(extBusy)} onClick={buildExternalVisualPrompt}>
+                Get prompt
+              </Button>
+            </div>
+            {extPrompt && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-ink">1. Copy this prompt</span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    icon={Copy}
+                    onClick={async () => {
+                      const ok = await copyToClipboard(extPrompt);
+                      if (ok) toast.success('Graphic prompt copied.');
+                      else toast.error('Could not copy automatically. Select the prompt and copy it manually.');
+                    }}
+                  >
+                    Copy prompt
+                  </Button>
+                </div>
+                <Textarea rows={5} readOnly value={extPrompt} className="font-mono text-xs" />
+              </div>
+            )}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-ink">{extPrompt ? '2. Paste the AI response (JSON or <svg>)' : 'Paste a graphic JSON or raw <svg>'}</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  icon={ClipboardPaste}
+                  onClick={async () => {
+                    const clip = await readFromClipboard();
+                    if (clip) { setExtPasted(clip); setExtError(null); }
+                    else toast.error('Could not read clipboard. Press Ctrl+V / Cmd+V in the box.');
+                  }}
+                >
+                  Paste
+                </Button>
+              </div>
+              <Textarea
+                rows={4}
+                value={extPasted}
+                onChange={(e) => { setExtPasted(e.target.value); setExtError(null); }}
+                className="font-mono text-xs"
+                maxLength={80_000}
+                placeholder='Paste {"visual": {...}} or <svg viewBox="0 0 640 360">...</svg>'
+              />
+              {extCheck.label && (
+                <p className={`text-xs ${extCheck.tone === 'ok' ? 'text-ok' : extCheck.tone === 'warn' ? 'text-warn' : 'text-soft'}`}>{extCheck.label}</p>
+              )}
+            </div>
+            {extError && <p className="text-xs text-bad">{extError}</p>}
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <Button type="button" size="sm" variant="ghost" onClick={() => setExtOpen(false)} disabled={Boolean(extBusy)}>Close</Button>
+              <Button type="button" size="sm" icon={ImagePlus} loading={extBusy === 'import'} disabled={Boolean(extBusy) || extPasted.trim().length < 10} onClick={importExternalVisual}>Apply graphic</Button>
+            </div>
+          </div>
+        )}
+
         {aiNote && <p className="mb-3 rounded-lg border border-line bg-raised/60 px-3 py-2 text-xs text-soft">{aiNote}</p>}
 
         {currentVisual ? (
@@ -567,6 +772,8 @@ export function LearningFeaturesEditor({ visual, selfCheck, onChange, disabled =
               disabled={disabled}
               uploading={uploading}
               onPickImage={() => fileInput.current?.click()}
+              onDropImage={handleImageFile}
+              onPickSvg={() => svgInput.current?.click()}
             />
             {validationError && <p className="text-xs text-warn">{validationError}</p>}
             <LearningVisual visual={currentVisual} />
@@ -576,6 +783,9 @@ export function LearningFeaturesEditor({ visual, selfCheck, onChange, disabled =
             <div className="flex flex-wrap items-center gap-2">
               <Button type="button" size="sm" variant="secondary" icon={ImagePlus} loading={uploading} onClick={() => fileInput.current?.click()}>
                 Upload image or diagram
+              </Button>
+              <Button type="button" size="sm" variant="ghost" icon={Upload} onClick={() => svgInput.current?.click()}>
+                Upload .svg
               </Button>
               <span className="text-xs text-faint">or pick a built-in textbook graphic below:</span>
             </div>
@@ -612,9 +822,10 @@ export function LearningFeaturesEditor({ visual, selfCheck, onChange, disabled =
           <div className="space-y-3">
             <Field label="Question"><Textarea rows={2} disabled={disabled} value={currentCheck.prompt ?? ''} maxLength={500} onChange={(event) => setCheck({ prompt: event.target.value })} /></Field>
             <Field label="Answer choices" hint="One choice per line; include 2–5 options.">
-              <Textarea rows={4} disabled={disabled} maxLength={1200} value={(currentCheck.options ?? []).join('\n')} onChange={(event) => {
-                const options = cleanLines(event.target.value, 5);
+              <LinesTextarea rows={4} disabled={disabled} maxLength={1200} value={(currentCheck.options ?? []).join('\n')} onCommit={(raw) => {
+                const options = cleanLines(raw, 5);
                 setCheck({ options, correctIndex: Math.min(currentCheck.correctIndex ?? 0, Math.max(options.length - 1, 0)) });
+                return options.join('\n');
               }} />
             </Field>
             <Field label="Correct answer">

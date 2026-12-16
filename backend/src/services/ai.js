@@ -7,6 +7,7 @@
 //   • Nothing generated reaches students by itself. Output is stored as a DRAFT that a teacher
 //     has to review, can edit, and must approve explicitly.
 //   • When turned off (`none`) without a stored configuration, features answer 503 AI_UNAVAILABLE.
+import { extractJsonObject } from '../lib/aiJson.js';
 import { AppError, unavailable } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
 import { platformIdentityToken } from '../lib/vercel.js';
@@ -150,17 +151,15 @@ export async function chat({ system, user, json = false, maxTokens, task = null 
   };
 }
 
-/** Chat completion whose answer must be a JSON object. Code fences around the JSON are tolerated. */
+/** Chat completion whose answer must be a JSON object. Fences, prose, and minor syntax slips are tolerated. */
 export async function chatJson(options) {
   const out = await chat({ ...options, json: true });
-  const text = out.content.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
-  try {
-    const data = JSON.parse(text);
-    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('not an object');
-    return { ...out, data };
-  } catch {
-    throw new AppError(502, 'AI_FAILED', 'The AI service returned an answer that could not be read. Please try again.');
+  const extracted = extractJsonObject(out.content);
+  if (extracted.ok) return { ...out, data: extracted.data };
+  if (extracted.truncated) {
+    throw new AppError(502, 'AI_FAILED', 'The answer was cut off because it was too long. Ask for a shorter module or fewer items.');
   }
+  throw new AppError(502, 'AI_FAILED', 'The AI service returned an answer that could not be read. Please try again.');
 }
 
 /**

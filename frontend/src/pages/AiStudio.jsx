@@ -3,7 +3,7 @@
 // Everything the AI writes is a draft. Nothing reaches students until the teacher has
 // reviewed it and published it like any other content.
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { BookOpenCheck, Bot, ClipboardList, Code2, Copy, FileQuestion, Layers, Send, Sparkles, Table2, Wand2 } from 'lucide-react';
+import { BookOpenCheck, Bot, ClipboardList, Code2, Copy, FileQuestion, Layers, RotateCcw, Send, Sparkles, Table2, Trash2, Wand2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { useAuth } from '../auth/AuthContext.jsx';
@@ -12,12 +12,14 @@ import { FileUpload } from '../components/Files.jsx';
 import ModuleExportMenu, { downloadModuleDocument } from '../components/ModuleExportMenu.jsx';
 import RichText from '../components/RichText.jsx';
 import { toast } from '../components/toast.jsx';
-import { Alert, Badge, Button, Card, CardHeader, Checkbox, EmptyState, Field, Input, PageHeader, QueryState, Segmented, Select, Switch, Tabs, Textarea } from '../components/ui.jsx';
+import { Alert, Badge, Button, Card, CardHeader, Checkbox, ConfirmDialog, EmptyState, Field, IconButton, Input, PageHeader, QueryState, Segmented, Select, Switch, Tabs, Textarea } from '../components/ui.jsx';
 import { api } from '../lib/api.js';
+import { extractErrorIssues } from '../lib/externalAi.js';
 import { formatScore, plural, relativeTime } from '../lib/format.js';
 import { newRequestId } from '../lib/requestId.js';
 import { useAction } from '../lib/query.js';
 import AiDraftReview from './ai/DraftReview.jsx';
+import ExternalAiBox from './ai/ExternalAiBox.jsx';
 import QuestionDrafts from './ai/QuestionDrafts.jsx';
 import { QUESTION_TYPES } from './classes/quiz/QuestionParts.jsx';
 import { classLabel } from './classes/useClass.js';
@@ -100,47 +102,103 @@ function useTeachingClasses() {
 function ModuleTool({ ready, onDone, onOpen }) {
   const classes = useTeachingClasses();
   const requests = useQuery({ queryKey: ['ai', 'requests'], queryFn: () => api.get('/ai/requests') });
-  const [v, setV] = useState({ topic: '', title: '', classId: '', subtopics: '', objectives: '', yearLevel: '', difficulty: 'INTERMEDIATE', durationMinutes: '', language: 'ENGLISH', contentLength: 'STANDARD', teachingApproach: '', instructions: '', includeAssessment: true, files: [] });
+  const [v, setV] = useState({ topic: '', title: '', classId: '', subtopics: '', objectives: '', outcomes: '', yearLevel: '', difficulty: 'INTERMEDIATE', durationMinutes: '', language: 'ENGLISH', contentLength: 'STANDARD', teachingApproach: '', instructions: '', includeAssessment: true, files: [] });
   const [error, setError] = useState(null);
   const [externalPrompt, setExternalPrompt] = useState('');
+  const [externalMeta, setExternalMeta] = useState(null);
+  const [externalPayload, setExternalPayload] = useState(null);
+  const [externalSig, setExternalSig] = useState('');
+  const [showPaste, setShowPaste] = useState(false);
   const [pastedResponse, setPastedResponse] = useState('');
   const [externalError, setExternalError] = useState(null);
-  // One id per filled-in form: pressing the button twice returns the same draft instead of two.
-  const [requestId, setRequestId] = useState(() => newRequestId());
+  const [externalIssues, setExternalIssues] = useState([]);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  // Separate idempotency keys so generating and importing never collide or reuse a stale attempt.
+  const [generateRequestId, setGenerateRequestId] = useState(() => newRequestId());
+  const [importRequestId, setImportRequestId] = useState(() => newRequestId());
   const set = (name) => (e) => setV((s) => ({ ...s, [name]: e.target.value }));
   const modulePayload = () => ({
     topic: v.topic.trim(), title: v.title.trim() || null, classId: v.classId || null,
-    subtopics: lines(v.subtopics).slice(0, 15), objectives: lines(v.objectives).slice(0, 12), yearLevel: v.yearLevel.trim() || null, difficulty: v.difficulty,
+    subtopics: lines(v.subtopics).slice(0, 15), objectives: lines(v.objectives).slice(0, 12), outcomes: lines(v.outcomes).slice(0, 12),
+    yearLevel: v.yearLevel.trim() || null, difficulty: v.difficulty,
     durationMinutes: v.durationMinutes ? Number(v.durationMinutes) : null, language: v.language, contentLength: v.contentLength,
     teachingApproach: v.teachingApproach.trim() || null, instructions: v.instructions.trim() || null, includeAssessment: v.includeAssessment, referenceFileIds: v.files.map((f) => f.id),
   });
-  const generate = useAction(() => api.post('/ai/modules/generate', { clientRequestId: requestId, ...modulePayload() }), {
+  const currentPayload = modulePayload();
+  const isPromptStale = Boolean(externalPrompt && externalSig && externalSig !== JSON.stringify(currentPayload));
+
+  const generate = useAction(() => api.post('/ai/modules/generate', { clientRequestId: generateRequestId, ...currentPayload }), {
     invalidate: [['ai', 'requests']],
-    onSuccess: (request) => { onDone(); setRequestId(newRequestId()); if (request.generated) { toast.success('Draft ready. Review it before using it.'); onOpen(request.generated.id); } },
-    onError: (err) => { if (err.code !== 'AI_IN_PROGRESS') setRequestId(newRequestId()); return aiError(err, setError); },
+    onSuccess: (request) => { onDone(); setGenerateRequestId(newRequestId()); if (request.generated) { toast.success('Draft ready. Review it before using it.'); onOpen(request.generated.id); } },
+    onError: (err) => { if (err.code !== 'AI_IN_PROGRESS') setGenerateRequestId(newRequestId()); return aiError(err, setError); },
   });
-  const buildPrompt = useAction(() => api.post('/ai/modules/prompt', modulePayload()), {
-    onSuccess: (res) => { setExternalPrompt(res.prompt); setExternalError(null); setPastedResponse(''); toast.success('Prompt ready. Copy it into any AI platform.'); },
-    onError: (err) => { setExternalError(err.message || 'Could not generate the prompt.'); return true; },
+  const buildPrompt = useAction((payload) => api.post('/ai/modules/prompt', payload), {
+    onSuccess: (res, payload) => {
+      setExternalPrompt(res.prompt);
+      setExternalMeta({ references: res.references ?? [], referenceShortened: Boolean(res.referenceShortened), estimatedTokens: res.estimatedTokens });
+      setExternalPayload(payload);
+      setExternalSig(JSON.stringify(payload));
+      setExternalError(null);
+      setExternalIssues([]);
+      toast.success('Prompt ready. Copy it into any AI platform.');
+    },
+    onError: (err) => { setExternalError(err.message || 'Could not generate the prompt.'); setExternalIssues([]); return true; },
   });
-  const importDraft = useAction(() => api.post('/ai/modules/import', { clientRequestId: requestId, pastedResponse: pastedResponse.trim(), ...modulePayload() }), {
+  const importDraft = useAction(() => {
+    const base = externalPayload ?? modulePayload();
+    return api.post('/ai/modules/import', { ...base, clientRequestId: importRequestId, pastedResponse: pastedResponse.trim() });
+  }, {
     invalidate: [['ai', 'requests']],
-    onSuccess: (request) => { onDone(); setRequestId(newRequestId()); setPastedResponse(''); if (request.generated) { toast.success('Draft created from the AI response. Review it before using it.'); onOpen(request.generated.id); } },
-    onError: (err) => { if (err.code !== 'AI_IN_PROGRESS') setRequestId(newRequestId()); setExternalError(err.fields?.pastedResponse ?? err.message ?? 'Could not read the pasted response.'); return true; },
+    onSuccess: (request) => {
+      onDone();
+      setImportRequestId(newRequestId());
+      setPastedResponse('');
+      setExternalError(null);
+      setExternalIssues([]);
+      if (request.generated) { toast.success('Draft created from the AI response. Review it before using it.'); onOpen(request.generated.id); }
+    },
+    onError: (err) => {
+      if (err.code !== 'AI_IN_PROGRESS') setImportRequestId(newRequestId());
+      setExternalError(err.fields?.pastedResponse ?? err.message ?? 'Could not read the pasted response.');
+      setExternalIssues(extractErrorIssues(err));
+      return true;
+    },
   });
-  const copyPrompt = async () => {
-    try {
-      await navigator.clipboard.writeText(externalPrompt);
-      toast.success('Prompt copied.');
-    } catch {
-      toast.error('Could not copy automatically. Select the prompt and copy it manually.');
-    }
+  const deleteDraft = useAction((id) => api.delete(`/ai/requests/${id}`), {
+    invalidate: [['ai', 'requests']],
+    success: 'Draft removed.',
+    onSuccess: () => setDeleteTarget(null),
+  });
+  const loadFailedSettings = (r) => {
+    const inp = r.input ?? {};
+    setV((s) => ({
+      ...s,
+      topic: inp.topic ?? r.topic ?? '',
+      title: inp.title ?? r.title ?? '',
+      classId: inp.classId ?? r.classId ?? '',
+      subtopics: Array.isArray(inp.subtopics) ? inp.subtopics.join('\n') : '',
+      objectives: Array.isArray(inp.objectives) ? inp.objectives.join('\n') : '',
+      outcomes: Array.isArray(inp.outcomes) ? inp.outcomes.join('\n') : '',
+      yearLevel: inp.yearLevel ?? '',
+      difficulty: inp.difficulty ?? 'INTERMEDIATE',
+      durationMinutes: inp.durationMinutes ? String(inp.durationMinutes) : '',
+      language: inp.language ?? 'ENGLISH',
+      contentLength: inp.contentLength ?? 'STANDARD',
+      teachingApproach: inp.teachingApproach ?? '',
+      instructions: inp.instructions ?? '',
+      includeAssessment: inp.includeAssessment !== false,
+    }));
+    setError(null);
+    setGenerateRequestId(newRequestId());
+    toast.info('Loaded settings from that draft. Re-attach any reference files if needed, then try again.');
+    window.scrollTo?.({ top: 0, behavior: 'smooth' });
   };
+  const requestPrompt = () => { setExternalError(null); setExternalIssues([]); buildPrompt.mutate(modulePayload()); };
 
   return (
     <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_22rem]">
       <Card className="min-w-0">
-        <CardHeader icon={Sparkles} title="Draft a learning module" description="Lessons with worked examples, practice activities and a short assessment." />
+        <CardHeader icon={Sparkles} title="Draft a learning module" description="Lessons with worked examples, graphics, practice activities and an assessment. Exported Word and PDF copies contain no AI labels or notes." />
         <form onSubmit={(e) => { e.preventDefault(); setError(null); generate.mutate(); }} className="space-y-4">
           {error && <Alert tone="bad">{error}</Alert>}
           <Field label="Topic"><Input value={v.topic} onChange={set('topic')} required minLength={3} maxLength={300} placeholder="e.g. Binary and hexadecimal number systems" /></Field>
@@ -154,6 +212,7 @@ function ModuleTool({ ready, onDone, onOpen }) {
             <Field label="Subtopics to cover" optional hint="One per line."><Textarea rows={3} value={v.subtopics} onChange={set('subtopics')} /></Field>
             <Field label="Learning objectives" optional hint="One per line. Leave empty to let the draft propose them."><Textarea rows={3} value={v.objectives} onChange={set('objectives')} /></Field>
           </div>
+          <Field label="Course outcomes supported" optional hint="One per line. Aligns chapters and assessments with your syllabus outcomes."><Textarea rows={2} value={v.outcomes} onChange={set('outcomes')} placeholder="e.g. CO1: Apply number system conversions in computing tasks" /></Field>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <Field label="Learners" optional><Input value={v.yearLevel} onChange={set('yearLevel')} placeholder="e.g. First-year BSIT" maxLength={60} /></Field>
             <Field label="Level"><Select value={v.difficulty} onChange={set('difficulty')}><option value="BEGINNER">Beginner</option><option value="INTERMEDIATE">Intermediate</option><option value="ADVANCED">Advanced</option></Select></Field>
@@ -164,68 +223,80 @@ function ModuleTool({ ready, onDone, onOpen }) {
             <Field label="Study time (minutes)" optional><Input type="number" min="10" max="1200" value={v.durationMinutes} onChange={set('durationMinutes')} placeholder="e.g. 120" /></Field>
             <Field label="Teaching approach" optional><Input value={v.teachingApproach} onChange={set('teachingApproach')} maxLength={200} placeholder="e.g. Problem-based, with local examples" /></Field>
           </div>
-          <Field label="Other instructions" optional><Textarea rows={2} value={v.instructions} onChange={set('instructions')} maxLength={2000} placeholder="Anything the draft should include or avoid." /></Field>
+          <Field label="Other instructions" optional><Textarea rows={2} value={v.instructions} onChange={set('instructions')} maxLength={2000} placeholder="Anything the draft should include or avoid (e.g. specific diagrams or Philippine examples)." /></Field>
           <div>
-            <p className="mb-1.5 text-sm font-medium text-ink">Reference material <span className="text-xs font-normal text-faint">optional — the draft is based on it</span></p>
+            <p className="mb-1.5 text-sm font-medium text-ink">Reference material <span className="text-xs font-normal text-faint">optional — shared fairly across all attached files</span></p>
             <FileUpload value={v.files} onChange={(files) => setV((s) => ({ ...s, files }))} max={5} accept=".pdf,.docx,.txt,.md" label="Attach a syllabus or handout" hint="PDF, Word or text, up to 5 files. Their text is sent to the AI service or included in the external AI prompt." compact />
           </div>
           <Switch checked={v.includeAssessment} onChange={(on) => setV((s) => ({ ...s, includeAssessment: on }))} label="Include assessment questions" description="6 to 10 questions of mixed types that you can save to a question bank." />
           <div className="flex flex-wrap items-center justify-end gap-3">
             {generate.isPending && <span className="text-sm text-soft" role="status">Writing the draft — this can take up to a minute…</span>}
-            <Button type="button" variant="secondary" icon={Copy} loading={buildPrompt.isPending} disabled={v.topic.trim().length < 3} onClick={() => { setExternalError(null); buildPrompt.mutate(); }}>Get prompt for external AI</Button>
+            <Button type="button" variant="secondary" icon={Copy} loading={buildPrompt.isPending} disabled={v.topic.trim().length < 3} onClick={requestPrompt}>Get prompt for external AI</Button>
             <Button type="submit" icon={Sparkles} loading={generate.isPending} disabled={!ready || v.topic.trim().length < 3}>Generate draft</Button>
           </div>
         </form>
 
-        <div className="mt-6 border-t border-line pt-5">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <p className="text-sm font-semibold text-ink">Use any external AI</p>
-              <p className="text-sm text-faint">Generate a prompt, paste it into ChatGPT, Claude, Gemini, or another AI, then paste the response back here to create a draft.</p>
-            </div>
-            {externalPrompt && <Button size="sm" variant="secondary" icon={Copy} onClick={copyPrompt}>Copy prompt</Button>}
-          </div>
-          {externalError && <Alert tone="bad" className="mt-3">{externalError}</Alert>}
-          {externalPrompt ? (
-            <div className="mt-4 space-y-4">
-              <Field label="Prompt for your AI" hint="Copy this prompt into an external AI platform. Review the content before sharing it.">
-                <Textarea rows={10} value={externalPrompt} readOnly className="font-mono text-xs" />
-              </Field>
-              <Field label="Paste the AI response" hint="Paste the full JSON response from the AI. The system will convert it into a module draft you can review.">
-                <Textarea rows={10} value={pastedResponse} onChange={(e) => setPastedResponse(e.target.value)} placeholder="Paste the AI's JSON response here..." />
-              </Field>
-              <div className="flex flex-wrap items-center justify-end gap-3">
-                {importDraft.isPending && <span className="text-sm text-soft" role="status">Creating draft from the pasted response…</span>}
-                <Button type="button" icon={Sparkles} loading={importDraft.isPending} disabled={pastedResponse.trim().length < 20 || v.topic.trim().length < 3} onClick={() => { setExternalError(null); importDraft.mutate(); }}>Create draft from response</Button>
-              </div>
-            </div>
-          ) : (
-            <p className="mt-3 text-sm text-faint">Fill in the module details above, then click <span className="font-medium text-ink">Get prompt for external AI</span>.</p>
-          )}
-        </div>
+        <ExternalAiBox
+          kind="module"
+          description="Generate a copy-ready prompt, run it in ChatGPT, Claude, Gemini, or Copilot, then paste the JSON reply back here. Code fences, surrounding notes, and minor JSON slips are cleaned up automatically — and invalid pastes never add failed drafts."
+          prompt={externalPrompt}
+          promptMeta={externalMeta}
+          stale={isPromptStale}
+          onRefreshPrompt={requestPrompt}
+          refreshing={buildPrompt.isPending}
+          canRefresh={v.topic.trim().length >= 3}
+          pasted={pastedResponse}
+          onPastedChange={(next) => { setPastedResponse(next); setExternalError(null); setExternalIssues([]); }}
+          showPaste={showPaste}
+          onTogglePaste={setShowPaste}
+          error={externalError}
+          issues={externalIssues}
+          maxLength={400_000}
+          promptRows={10}
+          pasteRows={10}
+          downloadFilename={`${(v.topic.trim() || 'module').replace(/[^\w-]+/g, '-').slice(0, 50)}-prompt.txt`}
+          promptHint="Copy or download this prompt into an external AI platform. Review any attached material before pasting it externally."
+          pasteHint="Paste the full JSON reply (even without re-filling the form above — the topic is read from the module title if blank). Markdown lessons and inline SVG graphics are converted automatically."
+          submitLabel="Create draft from response"
+          submitIcon={Sparkles}
+          submitDisabled={pastedResponse.trim().length < 20}
+          submitting={importDraft.isPending}
+          submittingLabel="Creating draft from the pasted response…"
+          onSubmit={() => { setExternalError(null); setExternalIssues([]); importDraft.mutate(); }}
+        />
       </Card>
 
       <Card className="min-w-0 xl:self-start">
-        <CardHeader title="Your drafts" description="Open one to review, edit and approve it." />
+        <CardHeader title="Your drafts" description="Open one to review, edit, add graphics, export, or approve." />
         <QueryState query={requests} loader={<p className="text-sm text-faint">Loading…</p>}>
           {(rows) => rows.length === 0 ? <EmptyState compact icon={Layers} title="No drafts yet" /> : (
             <ul className="divide-y divide-line">
               {rows.map((r) => {
                 const review = r.generated?.reviewStatus;
+                const canDelete = review !== 'APPROVED' && (r.status === 'FAILED' || r.status === 'COMPLETED');
                 return (
                   <li key={r.id} className="py-3 first:pt-0 last:pb-0">
-                    <p className="truncate text-sm font-medium text-ink">{r.generated?.title ?? r.title ?? r.topic}</p>
-                    <p className="truncate text-xs text-faint">{r.classLabel ? `${r.classLabel} · ` : ''}{relativeTime(r.createdAt)}</p>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium text-ink">{r.generated?.title ?? r.title ?? r.topic}</p>
+                        <p className="truncate text-xs text-faint">{r.classLabel ? `${r.classLabel} · ` : ''}{relativeTime(r.createdAt)}{r.source === 'external-paste' ? ' · imported' : ''}</p>
+                      </div>
+                      {canDelete && (
+                        <IconButton size="sm" variant="dangerGhost" icon={Trash2} label="Remove draft" onClick={() => setDeleteTarget(r)} />
+                      )}
+                    </div>
                     <div className="mt-1.5 flex flex-wrap items-center gap-2">
                       {r.status === 'FAILED' ? <Badge tone="bad">Failed</Badge> : r.status !== 'COMPLETED' ? <Badge tone="info">Generating…</Badge> : review === 'APPROVED' ? <Badge tone="ok">Approved</Badge> : review === 'REJECTED' ? <Badge>Discarded</Badge> : <Badge tone="warn">Needs review</Badge>}
+                      {r.status === 'FAILED' && <Button size="sm" variant="secondary" icon={RotateCcw} onClick={() => loadFailedSettings(r)}>Retry</Button>}
                       {r.generated && review !== 'APPROVED' && <Button size="sm" variant="secondary" onClick={() => onOpen(r.generated.id)}>{review === 'REJECTED' ? 'Open' : 'Review'}</Button>}
                       {review === 'APPROVED' && r.generated.moduleId && r.classId && <Button size="sm" variant="ghost" to={`/classes/${r.classId}/modules/${r.generated.moduleId}`}>Open module</Button>}
                       {r.status === 'COMPLETED' && r.generated && (
                         <ModuleExportMenu
                           variant="ghost"
                           size="sm"
-                          onExport={(format) => downloadModuleDocument({ path: `/ai/generated/${r.generated.id}/export`, format, title: r.generated.title ?? r.title ?? r.topic })}
-                          title="Download this draft as PDF or Word"
+                          allowStudentCopy
+                          onExport={(format, opts) => downloadModuleDocument({ path: `/ai/generated/${r.generated.id}/export`, format, includeAnswers: opts?.includeAnswers, title: r.generated.title ?? r.title ?? r.topic })}
+                          title="Download this draft as clean PDF or Word (no AI labels)"
                         />
                       )}
                     </div>
@@ -237,6 +308,16 @@ function ModuleTool({ ready, onDone, onOpen }) {
           )}
         </QueryState>
       </Card>
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => deleteTarget && deleteDraft.mutate(deleteTarget.id)}
+        loading={deleteDraft.isPending}
+        title="Remove this draft?"
+        confirmLabel="Remove"
+      >
+        “{deleteTarget?.generated?.title ?? deleteTarget?.title ?? deleteTarget?.topic}” will be removed from your drafts list. This cannot be undone.
+      </ConfirmDialog>
     </div>
   );
 }
@@ -372,8 +453,11 @@ function QuestionsTool({ ready, onDone }) {
   const [error, setError] = useState(null);
   const [externalPrompt, setExternalPrompt] = useState('');
   const [externalPayload, setExternalPayload] = useState(null);
+  const [externalSig, setExternalSig] = useState('');
+  const [showPaste, setShowPaste] = useState(false);
   const [pastedResponse, setPastedResponse] = useState('');
   const [externalError, setExternalError] = useState(null);
+  const [externalIssues, setExternalIssues] = useState([]);
   // One module with lessons ticked is "some lessons of it"; anything else is whole modules.
   const chosen = v.modules.length === 1 ? findModule(material.data, v.modules[0]) : null;
   const picking = v.modules.length > 0 || v.lessons.length > 0;
@@ -385,6 +469,7 @@ function QuestionsTool({ ready, onDone }) {
     // What is on the list already, so that another round brings new questions.
     avoid: drafts.slice(-60).map((d) => String(d.text ?? '').slice(0, 1500)).filter(Boolean),
   });
+  const isPromptStale = Boolean(externalPrompt && externalSig && externalSig !== JSON.stringify({ ...questionPayload(), avoid: undefined }));
   const addQuestions = (r, sourceLabel) => {
     setDrafts((list) => [...list, ...r.questions.map((q, i) => ({ ...q, key: `${sourceLabel}-${Date.now()}-${i}`, include: true }))]);
     const left = [
@@ -402,24 +487,24 @@ function QuestionsTool({ ready, onDone }) {
     onError: (err) => aiError(err, setError),
   });
   const buildPrompt = useAction((payload) => api.post('/ai/questions/prompt', payload), {
-    onSuccess: (r, payload) => { setExternalPrompt(r.prompt); setExternalPayload(payload); setPastedResponse(''); setExternalError(null); toast.success('Prompt ready. Copy it into any AI platform.'); },
-    onError: (err) => { setExternalError(err.message || 'Could not generate the prompt.'); return true; },
+    onSuccess: (r, payload) => {
+      setExternalPrompt(r.prompt);
+      setExternalPayload(payload);
+      setExternalSig(JSON.stringify({ ...payload, avoid: undefined }));
+      setExternalError(null);
+      setExternalIssues([]);
+      toast.success('Prompt ready. Copy it into any AI platform.');
+    },
+    onError: (err) => { setExternalError(err.message || 'Could not generate the prompt.'); setExternalIssues([]); return true; },
   });
   const importDraft = useAction(() => api.post('/ai/questions/import', { ...(externalPayload ?? questionPayload()), pastedResponse: pastedResponse.trim() }), {
     onSuccess: (r) => {
       if (externalPayload) setV((current) => ({ ...current, modules: externalPayload.moduleIds ?? (externalPayload.moduleId ? [externalPayload.moduleId] : []), lessons: externalPayload.lessonIds ?? [], purpose: externalPayload.purpose, topic: externalPayload.topic ?? '', sourceText: externalPayload.sourceText ?? '', count: externalPayload.count, types: externalPayload.types, difficulty: externalPayload.difficulty }));
-      addQuestions(r, 'external'); setPastedResponse(''); setExternalError(null);
+      addQuestions(r, 'external'); setPastedResponse(''); setExternalError(null); setExternalIssues([]);
     },
-    onError: (err) => { setExternalError(err.fields?.pastedResponse ?? err.message ?? 'Could not read the pasted questions.'); return true; },
+    onError: (err) => { setExternalError(err.fields?.pastedResponse ?? err.message ?? 'Could not read the pasted questions.'); setExternalIssues(extractErrorIssues(err)); return true; },
   });
-  const copyPrompt = async () => {
-    try {
-      await navigator.clipboard.writeText(externalPrompt);
-      toast.success('Prompt copied.');
-    } catch {
-      toast.error('Could not copy automatically. Select the prompt and copy it manually.');
-    }
-  };
+  const requestPrompt = () => { setExternalError(null); setExternalIssues([]); buildPrompt.mutate(questionPayload()); };
   const questionCount = Number(v.count);
   // "Only some lessons" with none ticked would quietly mean the whole module, so it waits for a tick.
   const needsLesson = v.lessonMode && v.modules.length === 1 && v.lessons.length === 0;
@@ -450,35 +535,38 @@ function QuestionsTool({ ready, onDone }) {
           <div className="flex flex-wrap items-end gap-4">
             <Field label="How many" className="w-28"><Input type="number" min="1" max="20" value={v.count} onChange={(e) => setV({ ...v, count: e.target.value })} /></Field>
             <Field label="Difficulty" className="w-44"><Select value={v.difficulty} onChange={(e) => setV({ ...v, difficulty: e.target.value })}><option value="MIXED">Mixed</option><option value="EASY">Easy</option><option value="MEDIUM">Medium</option><option value="HARD">Hard</option></Select></Field>
-            <Button type="button" variant="secondary" icon={Copy} loading={buildPrompt.isPending} disabled={!canBuild || v.types.length === 0} onClick={() => { setExternalError(null); setExternalPayload(null); setExternalPrompt(''); setPastedResponse(''); buildPrompt.mutate(questionPayload()); }}>Get prompt for external AI</Button>
+            <Button type="button" variant="secondary" icon={Copy} loading={buildPrompt.isPending} disabled={!canBuild || v.types.length === 0} onClick={requestPrompt}>Get prompt for external AI</Button>
             <Button type="submit" icon={Sparkles} className="ml-auto" loading={generate.isPending} disabled={!ready || !canBuild}>{drafts.length > 0 ? 'Draft more with built-in AI' : 'Draft with built-in AI'}</Button>
           </div>
           <p className="text-xs text-faint">Up to 20 questions at a time. For a longer examination, draft again: the new questions are added to the list below and do not repeat it.</p>
         </form>
-        <div className="mt-6 border-t border-line pt-5">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <p className="text-sm font-semibold text-ink">Use any external AI</p>
-              <p className="text-sm text-faint">Copy the prompt into ChatGPT, Gemini, Claude, Copilot, or another AI, then paste its JSON response here. Discenda does not send the prompt to that service.</p>
-            </div>
-            {externalPrompt && <Button size="sm" variant="secondary" icon={Copy} onClick={copyPrompt}>Copy prompt</Button>}
-          </div>
-          {externalError && <Alert tone="bad" className="mt-3">{externalError}</Alert>}
-          {externalPrompt ? (
-            <div className="mt-4 space-y-4">
-              <Field label="Prompt for your AI" hint="This includes the selected topic or lesson text. Review it before sharing it with an external service.">
-                <Textarea rows={9} value={externalPrompt} readOnly className="font-mono text-xs" />
-              </Field>
-              <Field label="Paste the AI response" hint="Paste the complete JSON object with a questions array. Questions are checked and shown for review before they can be used.">
-                <Textarea rows={7} value={pastedResponse} onChange={(e) => setPastedResponse(e.target.value)} maxLength={200000} placeholder="Paste the AI's JSON response here..." />
-              </Field>
-              <div className="flex flex-wrap items-center justify-end gap-3">
-                {importDraft.isPending && <span className="text-sm text-soft" role="status">Checking the external AI questions…</span>}
-                <Button type="button" icon={FileQuestion} loading={importDraft.isPending} disabled={pastedResponse.trim().length < 20 || !externalPayload} onClick={() => { setExternalError(null); importDraft.mutate(); }}>Review questions from response</Button>
-              </div>
-            </div>
-          ) : <p className="mt-3 text-sm text-faint">Fill in the details above, then click <span className="font-medium text-ink">Get prompt for external AI</span>.</p>}
-        </div>
+        <ExternalAiBox
+          kind="questions"
+          description="Copy the prompt into ChatGPT, Gemini, Claude, Copilot, or another AI, then paste its JSON response here. Discenda does not send the prompt to that service."
+          prompt={externalPrompt}
+          stale={isPromptStale}
+          onRefreshPrompt={requestPrompt}
+          refreshing={buildPrompt.isPending}
+          canRefresh={canBuild}
+          pasted={pastedResponse}
+          onPastedChange={(next) => { setPastedResponse(next); setExternalError(null); setExternalIssues([]); }}
+          showPaste={showPaste}
+          onTogglePaste={setShowPaste}
+          error={externalError}
+          issues={externalIssues}
+          maxLength={300_000}
+          promptRows={9}
+          pasteRows={7}
+          downloadFilename="questions-prompt.txt"
+          promptHint="This includes the selected topic or lesson text. Review it before sharing it with an external service."
+          pasteHint="Paste the complete JSON object with a questions array. Questions are checked and shown for review before they can be used."
+          submitLabel="Review questions from response"
+          submitIcon={FileQuestion}
+          submitDisabled={pastedResponse.trim().length < 10 || v.types.length === 0}
+          submitting={importDraft.isPending}
+          submittingLabel="Checking the external AI questions…"
+          onSubmit={() => { setExternalError(null); setExternalIssues([]); importDraft.mutate(); }}
+        />
       </Card>
       {note && <Alert tone="info">{note}</Alert>}
       {drafts.length > 0 && (
@@ -504,8 +592,11 @@ function AssignmentTool({ ready, onDone }) {
   const [error, setError] = useState(null);
   const [externalPrompt, setExternalPrompt] = useState('');
   const [externalPayload, setExternalPayload] = useState(null);
+  const [externalSig, setExternalSig] = useState('');
+  const [showPaste, setShowPaste] = useState(false);
   const [pastedResponse, setPastedResponse] = useState('');
   const [externalError, setExternalError] = useState(null);
+  const [externalIssues, setExternalIssues] = useState([]);
   const extraClassIds = targetClassIds.filter((id) => id && id !== classId);
   const assignmentPayload = () => ({
     ...(v.modules.length > 0 ? { moduleIds: v.modules } : {}),
@@ -515,6 +606,7 @@ function AssignmentTool({ ready, onDone }) {
     points: Number(v.points) || 100,
     withRubric: v.withRubric,
   });
+  const isPromptStale = Boolean(externalPrompt && externalSig && externalSig !== JSON.stringify(assignmentPayload()));
   const receiveDraft = (r) => { setDraft(r); if (r.source?.classId) setClassId(r.source.classId); };
   const generate = useAction(() => api.post('/ai/assignment', assignmentPayload()), {
     // A draft made from a module belongs to that module's class unless the teacher says otherwise.
@@ -522,24 +614,24 @@ function AssignmentTool({ ready, onDone }) {
     onError: (err) => aiError(err, setError),
   });
   const buildPrompt = useAction((payload) => api.post('/ai/assignment/prompt', payload), {
-    onSuccess: (r, payload) => { setExternalPrompt(r.prompt); setExternalPayload(payload); setPastedResponse(''); setExternalError(null); toast.success('Prompt ready. Copy it into any AI platform.'); },
-    onError: (err) => { setExternalError(err.message || 'Could not generate the prompt.'); return true; },
+    onSuccess: (r, payload) => {
+      setExternalPrompt(r.prompt);
+      setExternalPayload(payload);
+      setExternalSig(JSON.stringify(payload));
+      setExternalError(null);
+      setExternalIssues([]);
+      toast.success('Prompt ready. Copy it into any AI platform.');
+    },
+    onError: (err) => { setExternalError(err.message || 'Could not generate the prompt.'); setExternalIssues([]); return true; },
   });
   const importDraft = useAction(() => api.post('/ai/assignment/import', { ...(externalPayload ?? assignmentPayload()), pastedResponse: pastedResponse.trim() }), {
     onSuccess: (r) => {
       if (externalPayload) setV((current) => ({ ...current, modules: externalPayload.moduleIds ?? (externalPayload.moduleId ? [externalPayload.moduleId] : []), lessons: externalPayload.lessonIds ?? [], topic: externalPayload.topic ?? '', details: externalPayload.details ?? '', points: externalPayload.points, withRubric: externalPayload.withRubric }));
-      receiveDraft(r); setPastedResponse(''); setExternalError(null);
+      receiveDraft(r); setPastedResponse(''); setExternalError(null); setExternalIssues([]);
     },
-    onError: (err) => { setExternalError(err.fields?.pastedResponse ?? err.message ?? 'Could not read the pasted response.'); return true; },
+    onError: (err) => { setExternalError(err.fields?.pastedResponse ?? err.message ?? 'Could not read the pasted response.'); setExternalIssues(extractErrorIssues(err)); return true; },
   });
-  const copyPrompt = async () => {
-    try {
-      await navigator.clipboard.writeText(externalPrompt);
-      toast.success('Prompt copied.');
-    } catch {
-      toast.error('Could not copy automatically. Select the prompt and copy it manually.');
-    }
-  };
+  const requestPrompt = () => { setExternalError(null); setExternalIssues([]); buildPrompt.mutate(assignmentPayload()); };
   const pointValue = Number(v.points);
   const validPoints = Number.isInteger(pointValue) && pointValue >= 1 && pointValue <= 1000;
   // With material chosen the topic is optional; without it, the topic is what the draft is about.
@@ -577,34 +669,37 @@ function AssignmentTool({ ready, onDone }) {
           <div className="flex flex-wrap items-end gap-4">
             <Field label="Points" className="w-28"><Input type="number" min="1" max="1000" value={v.points} onChange={(e) => setV({ ...v, points: e.target.value })} /></Field>
             <Checkbox className="mb-2" label="Also draft a rubric" checked={v.withRubric} onChange={(e) => setV({ ...v, withRubric: e.target.checked })} />
-            <Button type="button" variant="secondary" icon={Copy} loading={buildPrompt.isPending} disabled={!canBuild} onClick={() => { setExternalError(null); setExternalPayload(null); setExternalPrompt(''); setPastedResponse(''); buildPrompt.mutate(assignmentPayload()); }}>Get prompt for external AI</Button>
+            <Button type="button" variant="secondary" icon={Copy} loading={buildPrompt.isPending} disabled={!canBuild} onClick={requestPrompt}>Get prompt for external AI</Button>
             <Button type="submit" icon={Sparkles} className="ml-auto" loading={generate.isPending} disabled={!ready || !canBuild}>Draft with built-in AI</Button>
           </div>
         </form>
-        <div className="mt-6 border-t border-line pt-5">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <p className="text-sm font-semibold text-ink">Use any external AI</p>
-              <p className="text-sm text-faint">Copy a prompt into ChatGPT, Gemini, Claude, Copilot, or another AI, then paste its JSON response here. Discenda does not send the prompt to that service.</p>
-            </div>
-            {externalPrompt && <Button size="sm" variant="secondary" icon={Copy} onClick={copyPrompt}>Copy prompt</Button>}
-          </div>
-          {externalError && <Alert tone="bad" className="mt-3">{externalError}</Alert>}
-          {externalPrompt ? (
-            <div className="mt-4 space-y-4">
-              <Field label="Prompt for your AI" hint="The prompt includes selected module text. Review it before sharing it with an external service.">
-                <Textarea rows={9} value={externalPrompt} readOnly className="font-mono text-xs" />
-              </Field>
-              <Field label="Paste the AI response" hint="Paste the complete JSON object. Discenda checks it and returns an editable draft; it does not publish the assignment.">
-                <Textarea rows={8} value={pastedResponse} onChange={(e) => setPastedResponse(e.target.value)} maxLength={200000} placeholder="Paste the AI's JSON response here..." />
-              </Field>
-              <div className="flex flex-wrap items-center justify-end gap-3">
-                {importDraft.isPending && <span className="text-sm text-soft" role="status">Creating the assignment draft from the response…</span>}
-                <Button type="button" icon={ClipboardList} loading={importDraft.isPending} disabled={pastedResponse.trim().length < 20 || !externalPayload} onClick={() => { setExternalError(null); importDraft.mutate(); }}>Review assignment draft</Button>
-              </div>
-            </div>
-          ) : <p className="mt-3 text-sm text-faint">Fill in the details above, then click <span className="font-medium text-ink">Get prompt for external AI</span>.</p>}
-        </div>
+        <ExternalAiBox
+          kind="assignment"
+          description="Copy a prompt into ChatGPT, Gemini, Claude, Copilot, or another AI, then paste its JSON response here. Discenda does not send the prompt to that service."
+          prompt={externalPrompt}
+          stale={isPromptStale}
+          onRefreshPrompt={requestPrompt}
+          refreshing={buildPrompt.isPending}
+          canRefresh={canBuild}
+          pasted={pastedResponse}
+          onPastedChange={(next) => { setPastedResponse(next); setExternalError(null); setExternalIssues([]); }}
+          showPaste={showPaste}
+          onTogglePaste={setShowPaste}
+          error={externalError}
+          issues={externalIssues}
+          maxLength={300_000}
+          promptRows={9}
+          pasteRows={8}
+          downloadFilename="assignment-prompt.txt"
+          promptHint="The prompt includes selected module text. Review it before sharing it with an external service."
+          pasteHint="Paste the complete JSON object. Discenda checks it and returns an editable draft; it does not publish the assignment."
+          submitLabel="Review assignment draft"
+          submitIcon={ClipboardList}
+          submitDisabled={pastedResponse.trim().length < 10 || !validPoints}
+          submitting={importDraft.isPending}
+          submittingLabel="Creating the assignment draft from the response…"
+          onSubmit={() => { setExternalError(null); setExternalIssues([]); importDraft.mutate(); }}
+        />
       </Card>
       <Card className="min-w-0">
         <CardHeader title="Draft" description={draft ? 'Review it. You can edit everything after saving it to a class.' : null} />
