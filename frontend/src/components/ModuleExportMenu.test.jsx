@@ -46,6 +46,10 @@ describe('ModuleExportMenu and download helper', () => {
     expect(await downloadModuleDocument({ path: '/modules/m1/export', format: 'docx', title: 'Draft', body: { title: 'Draft' } })).toBe(true);
     expect(api.downloadPost).toHaveBeenCalledWith('/modules/m1/export', { title: 'Draft', format: 'docx' }, undefined, 'Draft.docx');
 
+    api.download.mockResolvedValueOnce('Week-1-student.pdf');
+    expect(await downloadModuleDocument({ path: '/modules/m1/export', format: 'pdf', title: 'Week 1', includeAnswers: false })).toBe(true);
+    expect(api.download).toHaveBeenCalledWith('/modules/m1/export', { format: 'pdf', includeAnswers: false }, 'Week-1-student.pdf');
+
     api.download.mockRejectedValueOnce(new Error('Export failed'));
     expect(await downloadModuleDocument({ path: '/modules/m1/export', format: 'pdf', title: 'Week 1' })).toBe(false);
     expect(toast.error).toHaveBeenCalledWith('Export failed');
@@ -77,5 +81,15 @@ describe('ModuleExportMenu and download helper', () => {
     });
     expect(trigger.textContent).toContain('Download');
     expect(trigger.disabled).toBe(false);
+  });
+
+  it('offers student copies without answer keys when allowStudentCopy is enabled', async () => {
+    const onExport = vi.fn().mockResolvedValue(true);
+    await act(async () => { root.render(<ModuleExportMenu onExport={onExport} allowStudentCopy />); });
+    await act(async () => { container.querySelector('button').click(); });
+    const items = [...document.body.querySelectorAll('[role="menuitem"]')];
+    expect(items).toHaveLength(4);
+    await act(async () => { items[2].click(); });
+    expect(onExport).toHaveBeenCalledWith('pdf', { includeAnswers: false });
   });
 });

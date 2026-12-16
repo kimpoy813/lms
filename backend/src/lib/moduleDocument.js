@@ -60,9 +60,6 @@ const STATUS_BADGES = {
   DRAFT: { label: 'Draft', fg: '92400E', bg: 'FEF3C7', border: 'FCD34D' },
   SCHEDULED: { label: 'Scheduled', fg: '0B6AA2', bg: 'E2F1FB', border: 'BAE6FD' },
   PUBLISHED: { label: 'Published', fg: '15803D', bg: 'E6F6EC', border: 'BBF7D0' },
-  AI_DRAFT: { label: 'AI draft · Review before use', fg: '92400E', bg: 'FEF3C7', border: 'FCD34D' },
-  AI_APPROVED: { label: 'AI draft · Approved', fg: '15803D', bg: 'E6F6EC', border: 'BBF7D0' },
-  AI_REJECTED: { label: 'Discarded draft', fg: '626A82', bg: 'F0F2F8', border: 'CDD2E0' },
 };
 
 const PALETTE = {
@@ -164,7 +161,10 @@ function normalizeResources(list) {
 /** Normalize a module input object into a clean structure consumed by PDF & DOCX builders. */
 export function normalizeModuleDoc(input = {}) {
   const title = cleanStr(input.title, 200) || 'Untitled module';
-  const status = STATUS_BADGES[input.status] ? input.status : 'DRAFT';
+  const rawStatus = String(input.status ?? '').toUpperCase();
+  const status = rawStatus === 'NONE' || rawStatus.startsWith('AI_')
+    ? 'NONE'
+    : (STATUS_BADGES[rawStatus] ? rawStatus : 'DRAFT');
   const chapters = (Array.isArray(input.chapters) ? input.chapters : [])
     .filter((ch) => ch && typeof ch === 'object')
     .slice(0, 40)
@@ -197,8 +197,7 @@ export function normalizeModuleDoc(input = {}) {
 
   let notice = cleanStr(input.notice, 400);
   if (!notice) {
-    if (status === 'AI_DRAFT') notice = 'AI-assisted draft — review and verify all facts, examples, computations, and references before sharing with students.';
-    else if (status === 'DRAFT') notice = 'Draft copy — this module is unpublished and hidden from students until you publish it.';
+    if (status === 'DRAFT') notice = 'Draft copy — this module is unpublished and hidden from students until you publish it.';
     else if (status === 'SCHEDULED') notice = 'Scheduled module — students will see this module once its scheduled publish time arrives.';
   }
 
@@ -212,7 +211,7 @@ export function normalizeModuleDoc(input = {}) {
     overview: cleanStr(input.overview ?? input.description, 3000),
     objectives,
     status,
-    source: input.source === 'AI' ? 'AI' : 'MANUAL',
+    source: 'MANUAL',
     institution: cleanStr(input.institution, 160),
     courseCode: cleanStr(input.courseCode, 40),
     courseTitle: cleanStr(input.courseTitle, 160),
@@ -221,7 +220,6 @@ export function normalizeModuleDoc(input = {}) {
     term: cleanStr(input.term, 100),
     instructor: cleanStr(input.instructor, 120),
     topic: cleanStr(input.topic, 300),
-    model: cleanStr(input.model, 100),
     generatedAt: input.generatedAt instanceof Date ? input.generatedAt : new Date(),
     includeAnswers: input.includeAnswers !== false,
     totalMinutes,
@@ -231,9 +229,8 @@ export function normalizeModuleDoc(input = {}) {
     resources,
     references,
     notice,
-    footer: cleanStr(input.footer, 200) || (status === 'AI_DRAFT'
-      ? 'AI-assisted draft · Verify before using with students'
-      : [cleanStr(input.institution, 80) || 'Discenda', status === 'DRAFT' ? 'Draft' : 'Learning Module'].filter(Boolean).join(' · ')),
+    footer: cleanStr(input.footer, 200)
+      || [cleanStr(input.institution, 80) || cleanStr(input.courseCode, 40), status === 'DRAFT' ? 'Draft' : 'Learning Module'].filter(Boolean).join(' · '),
   };
 }
 
@@ -245,7 +242,7 @@ export function moduleFromLearningModule({ mod, cls, schoolName, instructorName,
     overview: mod.description ?? '',
     objectives: Array.isArray(mod.objectives) ? mod.objectives : [],
     status: mod.status,
-    source: mod.source,
+    source: 'MANUAL',
     institution: schoolName ?? '',
     courseCode: cls?.course?.code ?? '',
     courseTitle: cls?.course?.title ?? '',
@@ -268,17 +265,16 @@ export function moduleFromLearningModule({ mod, cls, schoolName, instructorName,
   });
 }
 
-/** Build a normalized ModuleDoc from an AI Studio module draft. */
-export function moduleFromAiDraft({ content, reviewStatus, model, topic, cls, schoolName, instructorName, includeAnswers = true }) {
+/** Build a clean, ready-to-use ModuleDoc from a Studio module draft (with no AI labels or model metadata). */
+export function moduleFromAiDraft({ content, topic, cls, schoolName, instructorName, includeAnswers = true }) {
   const c = content && typeof content === 'object' ? content : {};
-  const status = reviewStatus === 'APPROVED' ? 'AI_APPROVED' : reviewStatus === 'REJECTED' ? 'AI_REJECTED' : 'AI_DRAFT';
   const term = [cls?.semester?.name, cls?.semester?.academicYear?.name].filter(Boolean).join(' · ');
   return normalizeModuleDoc({
     title: c.title || topic || 'Learning module',
     overview: c.overview ?? '',
     objectives: Array.isArray(c.objectives) ? c.objectives : [],
-    status,
-    source: 'AI',
+    status: 'NONE',
+    source: 'MANUAL',
     institution: schoolName ?? '',
     courseCode: cls?.course?.code ?? '',
     courseTitle: cls?.course?.title ?? '',
@@ -286,13 +282,12 @@ export function moduleFromAiDraft({ content, reviewStatus, model, topic, cls, sc
     term,
     instructor: instructorName ?? '',
     topic: topic ?? '',
-    model: model ?? '',
     includeAnswers,
     chapters: (Array.isArray(c.lessons) ? c.lessons : []).map((l) => ({
       title: l.title,
       kind: l.kind,
       estimatedMinutes: l.estimatedMinutes,
-      status: 'DRAFT',
+      status: 'PUBLISHED',
       objectives: Array.isArray(l.objectives) ? l.objectives : [],
       contentHtml: l.contentHtml ?? '',
       visual: l.visual ?? null,
@@ -857,7 +852,6 @@ function buildMetaEntries(m) {
   entries.push({ label: 'Module Scope', value: scopeParts.join(' · ') });
   const dateStr = formatDate(m.generatedAt);
   if (dateStr) entries.push({ label: 'Prepared', value: dateStr });
-  if (m.source === 'AI' && m.model) entries.push({ label: 'Authoring Note', value: `AI-assisted (${m.model})` });
   return entries;
 }
 
@@ -869,7 +863,7 @@ function buildTocEntries(m) {
     meta: [kindLabel(ch.kind), ch.estimatedMinutes ? `~${ch.estimatedMinutes} min` : '', ch.status === 'DRAFT' ? 'Draft' : ''].filter(Boolean).join(' · '),
   }));
   if (m.activities.length) rows.push({ key: 'activities', badge: 'A', title: 'Practice Activities', meta: plural(m.activities.length, 'activity', 'activities') });
-  if (m.assessment.length) rows.push({ key: 'assessment', badge: 'Q', title: 'Assessment (Draft)', meta: plural(m.assessment.length, 'question') });
+  if (m.assessment.length) rows.push({ key: 'assessment', badge: 'Q', title: 'Assessment', meta: plural(m.assessment.length, 'question') });
   if (m.resources.length) rows.push({ key: 'resources', badge: 'R', title: 'Module Resources', meta: plural(m.resources.length, 'resource') });
   if (m.references.length) rows.push({ key: 'references', badge: '§', title: 'References', meta: plural(m.references.length, 'source') });
   return rows;
@@ -900,9 +894,9 @@ export async function buildModulePdf(rawModule, { loadImage } = {}) {
     bufferPages: true,
     info: {
       Title: safePdf(m.title),
-      Author: safePdf(m.instructor || 'Discenda'),
+      ...(m.instructor ? { Author: safePdf(m.instructor) } : {}),
       Subject: safePdf(m.courseSummary || m.topic || 'Learning Module'),
-      Creator: 'Discenda LMS',
+      ...(m.institution ? { Creator: safePdf(m.institution) } : {}),
     },
   });
   const done = collectPdf(doc);
@@ -1266,7 +1260,7 @@ export async function buildModulePdf(rawModule, { loadImage } = {}) {
       case 'image': {
         const img = images.get(block.src);
         if (!img) {
-          drawFigureCard('Figure', block.alt, SAFE_LINK.test(block.src) ? block.src : 'View in Discenda module', x, width);
+          drawFigureCard('Figure', block.alt, SAFE_LINK.test(block.src) ? block.src : 'Figure image available in the online module', x, width);
           return;
         }
         const maxW = Math.min(width - 20, 440);
@@ -1409,11 +1403,7 @@ export async function buildModulePdf(rawModule, { loadImage } = {}) {
   const cat = drawPill('Learning module', px, y, { fg: PALETTE.brandDark, bg: PALETTE.brandSoft, borderColor: PALETTE.brandBorder, fontSize: 7.8 });
   px += cat.width + 6;
   if (badge) {
-    const sb = drawPill(badge.label, px, y, { fg: badge.fg, bg: badge.bg, borderColor: badge.border, fontSize: 7.8 });
-    px += sb.width + 6;
-  }
-  if (m.source === 'AI' && !m.status.startsWith('AI_')) {
-    drawPill('AI-assisted', px, y, { fg: PALETTE.brand, bg: PALETTE.brandTint, borderColor: PALETTE.brandBorder, fontSize: 7.8 });
+    drawPill(badge.label, px, y, { fg: badge.fg, bg: badge.bg, borderColor: badge.border, fontSize: 7.8 });
   }
   y += cat.height + 16;
 
@@ -1648,13 +1638,12 @@ export async function buildModulePdf(rawModule, { loadImage } = {}) {
     });
   }
 
-  // ── ASSESSMENT (DRAFT) ────────────────────────────────────────────────────
+  // ── ASSESSMENT ────────────────────────────────────────────────────────────
   if (m.assessment.length) {
     newPage();
     sectionPages.set('assessment', doc.bufferedPageRange().count);
-    drawSectionBanner('Check for mastery', 'Assessment (Draft)', {
+    drawSectionBanner('Check for mastery', 'Assessment', {
       pills: [{ label: plural(m.assessment.length, 'question'), fg: PALETTE.brandDark, bg: PALETTE.brandSoft, fontSize: 7.2 }],
-      subtitle: m.status.startsWith('AI_') ? 'Review and edit before administering' : '',
     });
     m.assessment.forEach((q, idx) => {
       const type = String(q.type ?? '').toUpperCase();
@@ -2010,7 +1999,7 @@ export async function buildModuleDocx(rawModule, { loadImage } = {}) {
             new Paragraph({ spacing: { after: 20 }, children: [new TextRun({ text: block.alt, font: 'Calibri', size: 19, bold: true, color: PALETTE.ink })] }),
             ...(SAFE_LINK.test(block.src)
               ? [new Paragraph({ children: [new ExternalHyperlink({ link: block.src, children: [new TextRun({ text: block.src, font: 'Calibri', size: 16, color: PALETTE.brand, underline: { type: 'single' } })] })] })]
-              : [new Paragraph({ children: [new TextRun({ text: 'View in Discenda module', font: 'Calibri', size: 16, italics: true, color: PALETTE.faint })] })]),
+              : [new Paragraph({ children: [new TextRun({ text: 'Figure image available in the online module', font: 'Calibri', size: 16, italics: true, color: PALETTE.faint })] })]),
           ], { fill: PALETTE.raised, borderColor: PALETTE.lineStrong, width, pad: 120, cantSplit: true, spaceAfter: 140 });
         }
         const maxPxW = Math.min(540, Math.round(width / 15) - 32);
@@ -2137,7 +2126,6 @@ export async function buildModuleDocx(rawModule, { loadImage } = {}) {
     children: [
       pillRun('Learning module', { size: 16 }),
       ...(badge ? [new TextRun({ text: '  ' }), pillRun(badge.label, { fg: badge.fg, bg: badge.bg, size: 16 })] : []),
-      ...(m.source === 'AI' && !m.status.startsWith('AI_') ? [new TextRun({ text: '  ' }), pillRun('AI-assisted', { fg: PALETTE.brand, bg: PALETTE.brandTint, size: 16 })] : []),
     ],
   }));
 
@@ -2296,11 +2284,10 @@ export async function buildModuleDocx(rawModule, { loadImage } = {}) {
     });
   }
 
-  // ── ASSESSMENT (DRAFT) ────────────────────────────────────────────────────
+  // ── ASSESSMENT ────────────────────────────────────────────────────────────
   if (m.assessment.length) {
-    children.push(...sectionBanner('Check for mastery', 'Assessment (Draft)', {
+    children.push(...sectionBanner('Check for mastery', 'Assessment', {
       pills: [{ label: plural(m.assessment.length, 'question'), size: 14 }],
-      subtitle: m.status.startsWith('AI_') ? 'Review and edit before administering' : '',
       pageBreakBefore: true,
     }));
     m.assessment.forEach((q, idx) => {
@@ -2434,7 +2421,8 @@ export async function buildModuleDocx(rawModule, { loadImage } = {}) {
   });
 
   const doc = new Document({
-    creator: m.instructor || 'Discenda',
+    creator: m.instructor || m.institution || 'Instructor',
+    lastModifiedBy: m.instructor || m.institution || 'Instructor',
     title: m.title,
     subject: m.courseSummary || m.topic || 'Learning Module',
     styles: {

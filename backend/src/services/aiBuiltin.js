@@ -2188,14 +2188,16 @@ function generateModule(input = {}) {
 
   const refs = refSections
     .map((r) => r.title)
-    .filter((t) => t && !/^Lesson material$/i.test(t) && !/^Section \d+$/i.test(t))
-    .map((t) => `Teacher-supplied reference: ${t}`);
+    .filter((t) => t && !/^Lesson material$/i.test(t) && !/^Section \d+$/i.test(t));
 
+  const assessmentSummary = assessment.length > 0
+    ? (isFilipino ? `, at ${assessment.length} tanong sa pagtataya.` : `, and ${assessment.length} assessment items.`)
+    : '.';
   return {
     title,
     overview: isFilipino
-      ? `Isang komprehensibong modyul sa ${title} na binubuo ng ${lessons.length} malalalim na kabanata, mga pinatnubayang halimbawa, gawaing pagsasanay, at ${assessment.length} panimulang tanong sa pagtataya.`
-      : `A comprehensive, textbook-style learning module on ${title} comprising ${lessons.length} structured chapters${primaryPack ? ` (${primaryPack.domain})` : ''}, worked examples, guided practice activities, and ${assessment.length} draft assessment items ready for instructor review.`,
+      ? `Isang komprehensibong modyul sa ${title} na binubuo ng ${lessons.length} malalalim na kabanata, mga pinatnubayang halimbawa, at gawaing pagsasanay${assessmentSummary}`
+      : `A comprehensive learning module on ${title} comprising ${lessons.length} structured chapters${primaryPack ? ` (${primaryPack.domain})` : ''}, worked examples, and guided practice activities${assessmentSummary}`,
     objectives: defaultObjectives,
     lessons,
     activities,

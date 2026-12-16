@@ -14,7 +14,14 @@ import {
   WidthType,
 } from 'docx';
 import { Parser } from 'htmlparser2';
-import { extractSvgLabels, parseSvgViewBox } from './visuals.js';
+import { parseSvgViewBox } from './visuals.js';
+
+// Minimal 1x1 white PNG fallback required by WordprocessingML when embedding native SVG images
+// (Word 2019+/365, LibreOffice Writer 7+, and Google Docs render the crisp embedded SVG directly).
+const SVG_FALLBACK_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC',
+  'base64',
+);
 
 const SERIES = [
   { accent: '4F46E5', soft: 'EEF0FF', border: 'C7D2FE', dark: '3730A3' },
@@ -312,7 +319,7 @@ export function drawVisualGuidePdf(visual, ctx) {
     } else {
       const { cardY, bodyY, totalH } = openCard(34 + capH);
       doc.roundedRect(leftX, bodyY, innerW, 28, 4).fill(hex(PALETTE.white)).strokeColor(hex(PALETTE.lineStrong)).lineWidth(0.6).stroke();
-      doc.font('Helvetica').fontSize(8.5).fillColor(hex(PALETTE.soft)).text(safePdf(visual.alt || 'Uploaded image (view in Discenda web reader)'), leftX + 10, bodyY + 9, { width: innerW - 20, align: 'center' });
+      doc.font('Helvetica').fontSize(8.5).fillColor(hex(PALETTE.soft)).text(safePdf(visual.alt || 'Figure image available in the online module'), leftX + 10, bodyY + 9, { width: innerW - 20, align: 'center' });
       if (captionText) doc.font('Helvetica-Oblique').fontSize(8.2).fillColor(hex(PALETTE.faint)).text(safePdf(captionText), leftX, bodyY + 34, { width: innerW, align: 'center' });
       closeCard(cardY, totalH);
     }
@@ -728,7 +735,7 @@ export function renderVisualGuideDocx(visual, { PALETTE, CONTENT_W, images, rend
         children: [new ImageRun({ type: img.type, data: img.buffer, transformation: { width: Math.max(24, Math.round(img.width * scale)), height: Math.max(24, Math.round(img.height * scale)) }, altText: { title: visual.title, description: visual.alt || visual.title, name: visual.title } })],
       }));
     } else {
-      body.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 60 }, children: [new TextRun({ text: visual.alt || 'Uploaded image (view in Discenda web reader)', font: 'Calibri', size: 18, italics: true, color: PALETTE.soft })] }));
+      body.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 60 }, children: [new TextRun({ text: visual.alt || 'Figure image available in the online module', font: 'Calibri', size: 18, italics: true, color: PALETTE.soft })] }));
     }
     const caption = [visual.caption || (img ? visual.alt : ''), visual.credit ? `Source: ${visual.credit}` : ''].filter(Boolean).join(' · ');
     if (caption) body.push(new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: caption, font: 'Calibri', size: 17, italics: true, color: PALETTE.faint })] }));
@@ -736,14 +743,29 @@ export function renderVisualGuideDocx(visual, { PALETTE, CONTENT_W, images, rend
   }
 
   if (type === 'illustration') {
-    const labels = extractSvgLabels(visual.svg, 12);
-    const plate = [
-      new Paragraph({ spacing: { after: 50 }, children: [new TextRun({ text: 'CUSTOM VECTOR ILLUSTRATION', font: 'Calibri', size: 14, bold: true, color: PALETTE.brand })] }),
-      ...(visual.alt || visual.caption ? [new Paragraph({ spacing: { after: 60 }, children: [new TextRun({ text: visual.caption || visual.alt, font: 'Calibri', size: 18, color: PALETTE.ink })] })] : []),
-      ...(labels.length ? [new Paragraph({ spacing: { after: 40 }, children: [new TextRun({ text: 'Key labels: ', font: 'Calibri', size: 17, bold: true, color: PALETTE.soft }), new TextRun({ text: labels.join('  ·  '), font: 'Calibri', size: 17, color: PALETTE.soft })] })] : []),
-      new Paragraph({ children: [new TextRun({ text: 'Tip: Export to PDF or open in Discenda to view and print this full-resolution vector illustration.', font: 'Calibri', size: 16, italics: true, color: PALETTE.faint })] }),
-    ];
-    body.push(...renderCard(plate, { fill: PALETTE.white, borderColor: PALETTE.brandBorder, width: innerW, pad: 120, cantSplit: true, spaceAfter: 0 }));
+    const vb = parseSvgViewBox(visual.svg);
+    const scale = Math.min(460 / vb.width, 300 / vb.height, 1);
+    const width = Math.max(80, Math.round(vb.width * scale));
+    const height = Math.max(48, Math.round(vb.height * scale));
+    const svgBuf = Buffer.from(String(visual.svg ?? ''), 'utf8');
+    body.push(new Paragraph({
+      alignment: AlignmentType.CENTER,
+      spacing: { after: 70 },
+      children: [new ImageRun({
+        type: 'svg',
+        data: svgBuf,
+        fallback: { type: 'png', data: SVG_FALLBACK_PNG },
+        transformation: { width, height },
+        altText: { title: visual.title, description: visual.alt || visual.title, name: visual.title },
+      })],
+    }));
+    const caption = visual.caption || visual.alt;
+    if (caption) {
+      body.push(new Paragraph({
+        alignment: AlignmentType.CENTER,
+        children: [new TextRun({ text: caption, font: 'Calibri', size: 17, italics: true, color: PALETTE.faint })],
+      }));
+    }
     return renderCard(body, { fill: PALETTE.raised, borderColor: PALETTE.lineStrong, pad: 160, cantSplit: true, spaceAfter: 180 });
   }
 

@@ -154,15 +154,22 @@ describe('module PDF and Word export endpoints', () => {
     expect(getRes.body.subarray(0, 5).toString('latin1')).toBe('%PDF-');
     const savedText = (await extractText(new Uint8Array(getRes.body))).text.join('\n');
     expect(savedText).toContain('Saved AI Recursion');
+    expect(savedText).not.toMatch(/test-model|AI-assisted|AI draft|Review before use/i);
 
     const postRes = await postBin(teacher, `/api/ai/generated/${gen.id}/export`, {
       format: 'docx',
-      content: { title: 'Unsaved AI Revision', lessons: [{ title: 'Base Cases', contentHtml: '<p>Updated call stack note.</p>' }] },
+      includeAnswers: false,
+      content: {
+        title: 'Unsaved AI Revision',
+        lessons: [{ title: 'Base Cases', contentHtml: '<p>Updated call stack note.</p>' }],
+        assessment: [{ type: 'TRUE_FALSE', text: 'Recursion needs a base case.', points: 1, answer: true }],
+      },
     });
     expect(postRes.status).toBe(200);
     const xml = docxText(postRes.body);
     expect(xml).toContain('Unsaved AI Revision');
     expect(xml).toContain('Updated call stack note.');
+    expect(xml).not.toMatch(/test-model|AI-assisted|AI draft|INSTRUCTOR ANSWER KEY/i);
 
     const stillSaved = await prisma.aIGeneratedModule.findUnique({ where: { id: gen.id } });
     expect(stillSaved.generatedContent.title).toBe('Saved AI Recursion');

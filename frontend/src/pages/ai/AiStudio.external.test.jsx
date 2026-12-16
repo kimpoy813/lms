@@ -7,8 +7,8 @@ import AiStudio from '../AiStudio.jsx';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-const { apiGet, apiPost } = vi.hoisted(() => ({ apiGet: vi.fn(), apiPost: vi.fn() }));
-vi.mock('../../lib/api.js', () => ({ api: { get: apiGet, post: apiPost } }));
+const { apiGet, apiPost, apiDelete } = vi.hoisted(() => ({ apiGet: vi.fn(), apiPost: vi.fn(), apiDelete: vi.fn() }));
+vi.mock('../../lib/api.js', () => ({ api: { get: apiGet, post: apiPost, delete: apiDelete } }));
 vi.mock('../../auth/AuthContext.jsx', () => ({ useAuth: () => ({ isAdmin: false }) }));
 
 let root;
@@ -50,10 +50,11 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
   apiGet.mockReset().mockImplementation(async (path) => {
     if (path === '/ai/status') return { configured: false, provider: 'none', quota: null };
-    if (path === '/ai/material' || path === '/classes' || path === '/question-banks') return [];
+    if (path === '/ai/material' || path === '/ai/requests' || path === '/classes' || path === '/question-banks') return [];
     throw new Error(`Unexpected request: ${path}`);
   });
   apiPost.mockReset();
+  apiDelete.mockReset();
 });
 
 describe('choosing what a quiz is made from', () => {
@@ -194,5 +195,41 @@ describe('AI Studio external authoring', () => {
     expect(apiPost).toHaveBeenCalledWith('/ai/assignment/import', expect.objectContaining({ topic: 'Compare two examples', pastedResponse: '{"title":"External assignment","instructionsHtml":"<p>Compare two examples.</p>"}' }));
     expect(container.textContent).toContain('External assignment');
     expect(container.textContent).toContain('Compare two examples.');
+  });
+
+  it('lets a teacher paste a module response directly without filling topic, preserves pasted text on prompt refresh, and shows stale notice', async () => {
+    apiPost.mockImplementation(async (path, body) => {
+      if (path === '/ai/modules/prompt') return { prompt: `Prompt for ${body.topic}`, estimatedTokens: 120, referenceShortened: false, references: [] };
+      if (path === '/ai/modules/import') return { id: 'req1', status: 'COMPLETED', generated: { id: 'gen1', title: 'Direct Paste Module', reviewStatus: 'DRAFT' } };
+      throw new Error(`Unexpected request: ${path}`);
+    });
+
+    await renderPage('/ai?tool=module');
+    // Paste directly without generating a prompt or entering a topic.
+    await act(async () => { button('I already have a response').click(); });
+    await flush();
+    const response = container.querySelector('textarea[placeholder="Paste the AI\'s JSON response here..."]');
+    const sampleJson = '{"title":"Direct Paste Module","lessons":[{"title":"Ch 1","contentHtml":"<p>Hi</p>"}]}';
+    await act(async () => { setValue(response, sampleJson); });
+    expect(container.textContent).toContain('Ready: “Direct Paste Module”');
+    expect(container.textContent).toContain('1 chapter');
+    expect(button('Create draft from response').disabled).toBe(false);
+
+    // Generating a prompt must NOT wipe the pasted reply, and changing topic shows stale prompt banner.
+    const topic = container.querySelector('input[placeholder="e.g. Binary and hexadecimal number systems"]');
+    await act(async () => { setValue(topic, 'First Topic'); });
+    await act(async () => { button('Get prompt for external AI').click(); });
+    await flush();
+    expect(container.textContent).toContain('Prompt for First Topic');
+    expect(container.querySelector('textarea[placeholder="Paste the AI\'s JSON response here..."]').value).toBe(sampleJson);
+
+    await act(async () => { setValue(topic, 'Updated Topic'); });
+    expect(container.textContent).toContain('settings above changed');
+    expect(button('Refresh prompt')).toBeTruthy();
+
+    // Importing sends the snapshotted prompt payload ("First Topic"), not the edited unsynced topic.
+    await act(async () => { button('Create draft from response').click(); });
+    await flush();
+    expect(apiPost).toHaveBeenCalledWith('/ai/modules/import', expect.objectContaining({ topic: 'First Topic', pastedResponse: sampleJson }));
   });
 });

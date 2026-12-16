@@ -480,21 +480,114 @@ export const visualSchema = z.any().transform((raw, ctx) => {
   return stripUndefined(parsed.data);
 }).nullable().optional();
 
-/**
- * Tolerant validator for AI-generated visuals: drops a single malformed visual as `null` instead
- * of failing an entire multi-lesson module generation, while still validating & sanitising cleanly.
- */
-export const aiVisualSchema = z.any().optional().transform((raw) => {
+export const VISUAL_TYPE_ALIASES = {
+  flow: 'process',
+  flowchart: 'process',
+  steps: 'process',
+  sequence: 'process',
+  pipeline: 'process',
+  workflow: 'process',
+  pathway: 'process',
+  loop: 'cycle',
+  circular: 'cycle',
+  compare: 'comparison',
+  contrast: 'comparison',
+  table: 'comparison',
+  matrix: 'comparison',
+  tree: 'hierarchy',
+  taxonomy: 'hierarchy',
+  org_chart: 'hierarchy',
+  'org-chart': 'hierarchy',
+  stack: 'layers',
+  pyramid: 'layers',
+  tiers: 'layers',
+  architecture: 'layers',
+  'concept-map': 'concept_map',
+  conceptmap: 'concept_map',
+  mind_map: 'concept_map',
+  'mind-map': 'concept_map',
+  mindmap: 'concept_map',
+  network: 'concept_map',
+  chronology: 'timeline',
+  milestones: 'timeline',
+  history: 'timeline',
+  bar_chart: 'chart',
+  'bar-chart': 'chart',
+  barchart: 'chart',
+  bar: 'chart',
+  graph: 'chart',
+  svg: 'illustration',
+  diagram: 'illustration',
+  figure: 'illustration',
+  drawing: 'illustration',
+  sketch: 'illustration',
+  custom: 'illustration',
+};
+
+function coerceAiVisual(raw) {
   if (raw === null || raw === undefined || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const declared = typeof raw.type === 'string' ? raw.type.trim().toLowerCase() : 'process';
+  const rawType = typeof raw.type === 'string' ? raw.type.trim().toLowerCase().replace(/\s+/g, '_') : '';
+  let declared = rawType ? (VISUAL_TYPE_ALIASES[rawType] ?? rawType) : '';
+  if (!declared) {
+    // Infer type when an external AI omits `type` on an otherwise valid visual object.
+    if (typeof raw.svg === 'string') declared = 'illustration';
+    else if (Array.isArray(raw.columns)) declared = 'comparison';
+    else if (Array.isArray(raw.bars)) declared = 'chart';
+    else if (Array.isArray(raw.events)) declared = 'timeline';
+    else if (Array.isArray(raw.layers)) declared = 'layers';
+    else if (raw.root && Array.isArray(raw.branches)) declared = 'hierarchy';
+    else if (raw.center && Array.isArray(raw.nodes)) declared = 'concept_map';
+    else if (Array.isArray(raw.items) && !Array.isArray(raw.steps)) declared = 'cycle';
+    else declared = 'process';
+  }
   const schema = SCHEMA_BY_TYPE[declared];
   if (!schema) return null;
   // Never let an external AI invent arbitrary fileId references on image visuals.
   if (declared === 'image') return null;
-  const candidate = typeof raw.type === 'string' ? { ...raw, type: declared } : raw;
+
+  const candidate = { ...raw, type: declared };
+  if (declared === 'process' && Array.isArray(raw.steps) && raw.steps.some((s) => s && typeof s === 'object')) {
+    const steps = [];
+    const details = [];
+    for (const s of raw.steps) {
+      if (typeof s === 'string') {
+        steps.push(s);
+        details.push('');
+      } else if (s && typeof s === 'object') {
+        steps.push(String(s.label ?? s.title ?? s.step ?? s.name ?? ''));
+        details.push(String(s.detail ?? s.description ?? s.note ?? ''));
+      }
+    }
+    candidate.steps = steps;
+    if (!Array.isArray(raw.details) && details.some(Boolean)) candidate.details = details;
+  }
+  if (declared === 'layers' && rawType === 'pyramid' && !raw.style) candidate.style = 'pyramid';
+  if (declared === 'layers' && !candidate.style) candidate.style = 'stack';
+  if (declared === 'concept_map' && typeof raw.center === 'string') candidate.center = { label: raw.center };
+  if (declared === 'hierarchy' && typeof raw.root === 'string') candidate.root = { label: raw.root };
+  if (declared === 'illustration' && !candidate.alt && typeof candidate.title === 'string') candidate.alt = candidate.title;
+  if (declared === 'comparison' && Array.isArray(raw.columns)) {
+    candidate.columns = raw.columns.map((c) => (c && typeof c === 'object' ? { ...c, heading: c.heading ?? c.title ?? c.label } : c));
+  }
+  if (declared === 'cycle' && Array.isArray(raw.items)) {
+    candidate.items = raw.items.map((it) => (typeof it === 'string' ? { label: it } : (it && typeof it === 'object' ? { ...it, label: it.label ?? it.title ?? it.name, note: it.note ?? it.detail ?? it.description } : it)));
+  }
+  if (declared === 'timeline' && Array.isArray(raw.events)) {
+    candidate.events = raw.events.map((ev) => (ev && typeof ev === 'object' ? { ...ev, label: ev.label ?? ev.date ?? ev.year ?? '', title: ev.title ?? ev.event ?? ev.label ?? '' } : ev));
+  }
+  if (declared === 'chart' && Array.isArray(raw.bars)) {
+    candidate.bars = raw.bars.map((b) => (b && typeof b === 'object' ? { ...b, label: b.label ?? b.name ?? '', value: Number(b.value) } : b));
+  }
+  if (!rawType && declared === 'process') delete candidate.type;
   const parsed = schema.safeParse(candidate);
   return parsed.success ? stripUndefined(parsed.data) : null;
-}).default(null);
+}
+
+/**
+ * Tolerant validator for AI-generated visuals: drops a single malformed visual as `null` instead
+ * of failing an entire multi-lesson module generation, while still validating & sanitising cleanly.
+ */
+export const aiVisualSchema = z.any().optional().transform(coerceAiVisual).default(null);
 
 /** Normalise any stored visual for export (PDF/DOCX) without throwing. */
 export function normalizeVisual(raw) {
@@ -523,5 +616,5 @@ export const VISUAL_PROMPT_GUIDE = [
   '- "timeline" (chronology, eras, project milestones): { "type": "timeline", "title": string, "description": string, "events": [{ "label": string, "title": string, "detail"?: string }] (2–6) }',
   '- "chart" (quantitative comparison with real numbers): { "type": "chart", "title": string, "description": string, "unit"?: string, "bars": [{ "label": string, "value": number, "note"?: string }] (2–6) }',
   '- "process" (strictly sequential pipeline or execution trace): { "type": "process", "title": string, "description": string, "steps": [string] (2–5), "details"?: [string] }',
-  '- "illustration" (bespoke textbook figure when shapes matter—geometry, circuit, coordinate graph, Venn diagram, CSS box model, anatomy, memory pointers, network topology): { "type": "illustration", "title": string, "description": string, "svg": "<svg xmlns=\\"http://www.w3.org/2000/svg\\" viewBox=\\"0 0 640 360\\">...</svg>", "alt": string }. Keep SVG crisp, static, self-contained, and <= 8 KB using only basic shapes (<rect>, <circle>, <ellipse>, <line>, <polyline>, <polygon>, <path>, <text>, <tspan>, <g>, <defs>/<marker>/<linearGradient>) with NO <script>, <style>, <image>, <use>, <foreignObject>, external URLs, or inline style= attributes; use a light background (#ffffff/#f8fafc), dark readable labels (#1e293b, font-size 12–15, font-family="sans-serif"), indigo (#4f46e5), emerald (#059669), and amber (#d97706) accents, and make sure labels never overlap.',
+  '- "illustration" (bespoke textbook figure when shapes matter—geometry, circuit, coordinate graph, Venn diagram, CSS box model, anatomy, memory pointers, network topology): { "type": "illustration", "title": string, "description": string, "svg": "<svg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 640 360\'>...</svg>", "alt": string }. Use single quotes for SVG attributes inside the JSON string so escaping never breaks JSON. Keep SVG crisp, static, self-contained, and <= 8 KB using only basic shapes (<rect>, <circle>, <ellipse>, <line>, <polyline>, <polygon>, <path>, <text>, <tspan>, <g>, <defs>/<marker>/<linearGradient>) with NO <script>, <style>, <image>, <use>, <foreignObject>, external URLs, or inline style= attributes; use a light background (#ffffff/#f8fafc), dark readable labels (#1e293b, font-size 12–15, font-family=\'sans-serif\'), indigo (#4f46e5), emerald (#059669), and amber (#d97706) accents, and make sure labels never overlap.',
 ].join('\n');
