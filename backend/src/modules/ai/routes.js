@@ -7,12 +7,12 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { lockKey, prisma } from '../../db/prisma.js';
 import { AppError, conflict, fieldErrors, notFound } from '../../lib/errors.js';
-import { buildDocumentDocx, htmlToBlocks } from '../../lib/docblocks.js';
 import { safeFilename, sendBuffer } from '../../lib/exporter.js';
-import { created, idParams, ok, zId } from '../../lib/http.js';
-import { buildDocumentPdf } from '../../lib/pdf.js';
+import { created, fullName, idParams, ok, zId } from '../../lib/http.js';
+import { buildModuleExport, moduleFromAiDraft } from '../../lib/moduleDocument.js';
 import { extractImportText } from '../../lib/questionImport.js';
-import { TYPE_LABELS, normalizeQuestion } from '../../lib/quizScoring.js';
+import { normalizeQuestion } from '../../lib/quizScoring.js';
+import { VISUAL_PROMPT_GUIDE, VISUAL_TYPES, aiVisualSchema, visualSchema } from '../../lib/visuals.js';
 import { cleanText, plainText, sanitizeRichText } from '../../lib/sanitize.js';
 import { dateKey, startOfDay } from '../../lib/time.js';
 import { assertPermission, requireAuth, requireRole } from '../../middleware/auth.js';
@@ -24,7 +24,7 @@ import { getSetting, getTimeZone } from '../../services/settings.js';
 import { readStoredFile } from '../../services/storage.js';
 import { classLabel, requireWritableClassManager } from '../classes/access.js';
 import { resolveTargetClasses } from '../classes/distribute.js';
-import { LESSON_KINDS } from '../content/routes.js';
+import { LESSON_KINDS, assertVisualImageAccess, makeModuleImageLoader } from '../content/routes.js';
 import { LANGUAGES } from '../../services/codeRunner.js';
 
 export const aiRouter = Router();
@@ -67,11 +67,7 @@ aiRouter.get('/status', async (req, res) => {
 // ── Shapes of AI output (validated and sanitised before anything is stored) ───
 const list = (max, len) => z.array(z.string().max(len * 4)).max(max * 3).default([]).transform((items) => items.map((i) => plainText(i, len)).filter(Boolean).slice(0, max));
 const plainAiText = (max) => z.string().max(max * 4).transform((value) => plainText(value, max)).pipe(z.string().min(1).max(max));
-const visualShape = z.object({
-  title: plainAiText(120),
-  description: plainAiText(300),
-  steps: z.array(plainAiText(180)).min(2).max(5),
-}).nullable().optional().transform((value) => value ?? null);
+const visualShape = aiVisualSchema;
 const selfCheckShape = z.object({
   prompt: plainAiText(500),
   options: z.array(plainAiText(240)).min(2).max(5),
@@ -197,13 +193,14 @@ function modulePrompt(b, cls, references) {
     'Answer with one JSON object and nothing else:',
     `{ "title": string, "overview": string (3-5 engaging sentences introducing the module as a cohesive course reader), "objectives": [string] (4-6 measurable objectives),
   "lessons": [{ "title": string, "kind": "LESSON" | "ACTIVITY" | "SUMMARY", "estimatedMinutes": number (realistic study time, typically 20-45), "contentHtml": string,
-    "visual": { "title": string, "description": string, "steps": [string] (2-5 short, topic-specific stages or connected concepts) },
+    "visual": visualObject | null (include ONLY when a graphic clarifies the concept; vary types across lessons),
     "selfCheck": { "prompt": string, "options": [string] (2-5 choices), "correctIndex": number (zero-based), "explanation": string } }],
   "activities": [{ "title": string, "instructions": string }] (2-3 substantial practice activities),
   "assessment": ${b.includeAssessment ? '[question] (6-10 questions of mixed types)' : '[]'},
   "references": [string] }`,
     'Write each lesson so a student can read it smoothly like a chapter in a textbook—with connected narrative paragraphs, clear explanations of "why" and "how", intuitive analogies, and explicit transitions between ideas rather than sparse bullet fragments.',
-    'For every lesson, create a topic-specific visual pathway: use 2–5 short steps that show an actual process, causal chain, or relationship from that lesson—not generic study advice. Also create one ungraded multiple-choice self-check with 2–5 plausible choices, exactly one correct answer at correctIndex, and feedback that explains the reasoning. The answer is revealed only after a learner checks their choice.',
+    VISUAL_PROMPT_GUIDE,
+    'For each lesson, also create one ungraded multiple-choice self-check with 2–5 plausible choices, exactly one correct answer at correctIndex, and feedback that explains the reasoning. The answer is revealed only after a learner checks their choice.',
     'Inside every standard LESSON contentHtml, include structured sections with headings: (1) <h3>Introduction & Why It Matters</h3>, (2) <h3>Core Concepts & Explanation</h3> with <h4> subsections and a comparison <table> where contrasting ideas exist, (3) <h3>Worked Examples</h3> with step-by-step walkthroughs (<ol> and <pre><code> where code/math applies), (4) a <blockquote><p><strong>Key Concept:</strong> ...</p></blockquote> highlight box, (5) <h3>Common Pitfalls & Misconceptions</h3>, and (6) <h3>Check Your Understanding</h3> with 2-3 self-reflection prompts.',
     'contentHtml uses only these tags: <h3> <h4> <p> <ul> <ol> <li> <strong> <em> <blockquote> <pre> <code> <table> <tr> <th> <td>. End the module with a thorough SUMMARY lesson containing a synthesis narrative, vocabulary review table, and mastery checklist.',
     b.includeAssessment ? QUESTION_GUIDE : null,
@@ -420,12 +417,22 @@ aiRouter.get('/generated/:generatedId', validate({ params: idParams('generatedId
   });
 });
 
+const teacherModuleShape = moduleShape.extend({
+  lessons: z.array(lessonShape.extend({ visual: visualSchema.transform((v) => v ?? null) })).min(1).max(20),
+});
+
 /** Save the teacher's edits to the draft. */
 aiRouter.put('/generated/:generatedId', validate({ params: idParams('generatedId'), body: z.object({ content: z.any() }) }), async (req, res) => {
   const g = await loadGenerated(req);
   if (g.reviewStatus === 'APPROVED') throw conflict('This draft was already approved and turned into a module. Edit the module instead.', 'ALREADY_REVIEWED');
-  const parsed = moduleShape.safeParse(req.valid.body.content);
-  if (!parsed.success) throw new AppError(422, 'VALIDATION_ERROR', 'The module needs a title and at least one lesson.', { fields: { content: 'The module needs a title and at least one lesson.' } });
+  const parsed = teacherModuleShape.safeParse(req.valid.body.content);
+  if (!parsed.success) {
+    const first = parsed.error.issues[0];
+    const isVisual = first?.path?.includes('visual');
+    const msg = isVisual ? `Check the lesson visual guide: ${first.message}` : 'The module needs a title and at least one lesson.';
+    throw new AppError(422, 'VALIDATION_ERROR', msg, { fields: { [isVisual ? 'visual' : 'content']: msg } });
+  }
+  for (const lesson of parsed.data.lessons) await assertVisualImageAccess(req.user, lesson.visual);
   const { kept } = cleanQuestions(parsed.data.assessment);
   const updated = await prisma.aIGeneratedModule.update({ where: { id: g.id }, data: { generatedContent: { ...parsed.data, assessment: kept, notes: [] }, version: { increment: 1 }, reviewStatus: 'DRAFT' } });
   ok(res, generatedView(updated));
@@ -449,7 +456,8 @@ aiRouter.post(
         `This lesson is part of the module "${content.title}".`,
         `Rewrite it following this instruction from the teacher: ${req.valid.body.instruction}`,
         'Write it so a student can read it smoothly like a textbook chapter (with clear section headings, explanatory paragraphs, examples, and a quick self-check), unless the teacher explicitly asks for a shorter summary or bullet points.',
-        'Answer with one JSON object containing title, kind, estimatedMinutes, contentHtml, visual, and selfCheck. Use only these contentHtml tags: <h3> <h4> <p> <ul> <ol> <li> <strong> <em> <blockquote> <pre> <code> <table> <tr> <th> <td>. The visual must be { title, description, steps } with 2–5 accurate short steps; selfCheck must be { prompt, options, correctIndex, explanation } with one correct multiple-choice answer. Preserve or improve the existing visual and self-check unless the teacher specifically asks to change them.',
+        'Answer with one JSON object containing title, kind, estimatedMinutes, contentHtml, visual, and selfCheck. Use only these contentHtml tags: <h3> <h4> <p> <ul> <ol> <li> <strong> <em> <blockquote> <pre> <code> <table> <tr> <th> <td>. selfCheck must be { prompt, options, correctIndex, explanation } with one correct multiple-choice answer. Preserve or improve the existing visual and self-check unless the teacher specifically asks to change or remove them; omit visual if it is an uploaded image.',
+        VISUAL_PROMPT_GUIDE,
         `<reference name="current lesson">\n${JSON.stringify({ title: lesson.title, contentHtml: lesson.contentHtml, visual: lesson.visual, selfCheck: lesson.selfCheck })}\n</reference>`,
       ].join('\n'),
       task: {
@@ -462,9 +470,12 @@ aiRouter.post(
     if (!parsed.success) throw new AppError(502, 'AI_FAILED', 'The AI service returned a lesson in an unexpected shape. Please try again.');
     // Older and custom providers may still return only lesson prose. Keep the reviewed learning
     // aids intact unless the provider explicitly returns replacements.
+    const keepUploadedImage = lesson.visual?.type === 'image' && (!Object.hasOwn(out.data ?? {}, 'visual') || out.data?.visual?.type === 'image');
     const suggestion = {
       ...parsed.data,
-      visual: Object.hasOwn(out.data ?? {}, 'visual') ? parsed.data.visual : lesson.visual ?? null,
+      visual: keepUploadedImage
+        ? lesson.visual
+        : Object.hasOwn(out.data ?? {}, 'visual') ? parsed.data.visual : lesson.visual ?? null,
       selfCheck: Object.hasOwn(out.data ?? {}, 'selfCheck') ? parsed.data.selfCheck : lesson.selfCheck ?? null,
     };
     // Returned as a suggestion: the teacher decides whether to keep it (PUT saves the draft).
@@ -558,53 +569,80 @@ aiRouter.post('/generated/:generatedId/reject', validate({ params: idParams('gen
   ok(res, generatedView(updated));
 });
 
-/** Download the draft as PDF or Word for offline review or printing. */
-aiRouter.get('/generated/:generatedId/export', validate({ params: idParams('generatedId'), query: z.object({ format: z.enum(['pdf', 'docx']).default('pdf') }) }), async (req, res) => {
+const aiExportFormat = z.enum(['pdf', 'docx']).default('pdf');
+const aiExportPreviewContent = z.object({
+  title: z.string().max(400).optional(),
+  overview: z.string().max(8000).optional(),
+  objectives: z.array(z.string().max(400)).max(20).optional(),
+  lessons: z.array(z.object({
+    title: z.string().max(400).optional(),
+    kind: z.string().max(40).optional(),
+    estimatedMinutes: z.coerce.number().min(1).max(600).nullable().optional().catch(null),
+    objectives: z.array(z.string().max(400)).max(20).optional(),
+    contentHtml: z.string().max(200_000).optional(),
+    visual: z.any().nullable().optional(),
+    selfCheck: z.any().nullable().optional(),
+  })).max(25).optional(),
+  activities: z.array(z.object({
+    title: z.string().max(400).optional(),
+    instructions: z.string().max(8000).optional(),
+  })).max(15).optional(),
+  assessment: z.array(z.any()).max(40).optional(),
+  references: z.array(z.string().max(500)).max(30).optional(),
+});
+
+async function sendAiDraftExport(req, res, format, overrideContent = null) {
   const g = await loadGenerated(req);
-  const c = g.generatedContent;
-  const blocks = [];
-  if (c.overview) blocks.push({ type: 'p', text: c.overview });
-  if ((c.objectives ?? []).length) {
-    blocks.push({ type: 'h1', text: 'Learning objectives' });
-    for (const o of c.objectives) blocks.push({ type: 'li', text: o });
-  }
-  for (const [i, lesson] of (c.lessons ?? []).entries()) {
-    blocks.push({ type: 'h1', text: `${i + 1}. ${lesson.title}` });
-    blocks.push(...htmlToBlocks(lesson.contentHtml));
-    if (lesson.visual) {
-      blocks.push({ type: 'h2', text: lesson.visual.title }, { type: 'p', text: lesson.visual.description });
-      for (const [stepIndex, step] of (lesson.visual.steps ?? []).entries()) blocks.push({ type: 'li', text: `${stepIndex + 1}. ${step}` });
-    }
-    if (lesson.selfCheck) {
-      blocks.push({ type: 'h2', text: 'Ungraded quick check' }, { type: 'p', text: lesson.selfCheck.prompt });
-      for (const [choiceIndex, choice] of (lesson.selfCheck.options ?? []).entries()) blocks.push({ type: 'li', text: `${String.fromCharCode(65 + choiceIndex)}. ${choice}` });
-      blocks.push({ type: 'p', text: `Answer: ${lesson.selfCheck.options?.[lesson.selfCheck.correctIndex] ?? ''}. ${lesson.selfCheck.explanation}` });
-    }
-  }
-  if ((c.activities ?? []).length) {
-    blocks.push({ type: 'h1', text: 'Practice activities' });
-    for (const a of c.activities) blocks.push({ type: 'h3', text: a.title }, { type: 'p', text: a.instructions });
-  }
-  if ((c.assessment ?? []).length) {
-    blocks.push({ type: 'h1', text: 'Assessment (draft)' });
-    for (const [i, q] of c.assessment.entries()) {
-      blocks.push({ type: 'p', text: `${i + 1}. [${TYPE_LABELS[q.type] ?? q.type}] ${plainText(q.text, 2000)}` });
-      for (const [j, choice] of (q.choices ?? []).entries()) blocks.push({ type: 'li', text: `${String.fromCharCode(65 + j)}. ${plainText(choice.text, 500)}` });
-    }
-  }
-  if ((c.references ?? []).length) {
-    blocks.push({ type: 'h1', text: 'References' });
-    for (const r of c.references) blocks.push({ type: 'li', text: r });
-  }
-  const doc = {
-    title: c.title ?? 'Learning module',
-    subtitle: `Draft generated with AI assistance (${g.modelIdentifier}) · ${g.reviewStatus === 'APPROVED' ? 'reviewed and approved by the teacher' : 'NOT YET REVIEWED'}`,
-    blocks,
-    footer: 'AI-assisted draft. Verify the content before using it with students.',
+  const raw = overrideContent && typeof overrideContent === 'object' ? { ...g.generatedContent, ...overrideContent } : g.generatedContent;
+  const content = {
+    ...raw,
+    lessons: (Array.isArray(raw?.lessons) ? raw.lessons : []).map((l) => ({
+      ...l,
+      contentHtml: sanitizeRichText(l?.contentHtml ?? ''),
+    })),
   };
-  const { format } = req.valid.query;
-  const buffer = format === 'pdf' ? await buildDocumentPdf(doc) : await buildDocumentDocx(doc);
-  sendBuffer(res, buffer, `${safeFilename(doc.title)}.${format}`, format === 'pdf' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+  let cls = g.generationRequest.class;
+  let schoolName = '';
+  const classId = g.module?.classId ?? g.generationRequest.classId;
+  if (classId) {
+    const details = await prisma.class.findUnique({
+      where: { id: classId },
+      include: {
+        course: { select: { code: true, title: true } },
+        section: { select: { name: true } },
+        semester: { select: { name: true, academicYear: { select: { name: true } } } },
+        school: { select: { name: true } },
+      },
+    });
+    if (details) {
+      cls = details;
+      schoolName = details.school?.name ?? '';
+    }
+  } else if (req.user.schoolId) {
+    const school = await prisma.school.findUnique({ where: { id: req.user.schoolId }, select: { name: true } });
+    schoolName = school?.name ?? '';
+  }
+  const doc = moduleFromAiDraft({
+    content,
+    reviewStatus: g.reviewStatus,
+    model: g.modelIdentifier,
+    topic: g.generationRequest.topic,
+    cls,
+    schoolName,
+    instructorName: fullName(req.user),
+  });
+  const { buffer, mime, ext, title } = await buildModuleExport(doc, format, { loadImage: makeModuleImageLoader(req.user) });
+  sendBuffer(res, buffer, `${safeFilename(title)}.${ext}`, mime);
+}
+
+/** Download the draft as a styled PDF or Word document for offline review or printing. */
+aiRouter.get('/generated/:generatedId/export', validate({ params: idParams('generatedId'), query: z.object({ format: aiExportFormat }) }), async (req, res) => {
+  await sendAiDraftExport(req, res, req.valid.query.format);
+});
+
+/** Download the draft including unsaved edits from the review screen as PDF or Word. */
+aiRouter.post('/generated/:generatedId/export', validate({ params: idParams('generatedId'), body: z.object({ format: aiExportFormat, content: aiExportPreviewContent.optional() }) }), async (req, res) => {
+  await sendAiDraftExport(req, res, req.valid.body.format, req.valid.body.content ?? null);
 });
 
 // ── A teacher's own module as the material for a quiz, an exam or an assignment ──
@@ -1046,6 +1084,54 @@ aiRouter.post('/rubric', aiLimiter, validate({ body: z.object({ task: z.string()
 });
 
 /** Free-form writing help for the teacher (improve a paragraph, suggest activities, simplify…). */
+const visualRequestBody = z.object({
+  lessonTitle: z.string().trim().min(1).max(200),
+  contentHtml: z.string().max(60_000).default(''),
+  moduleTitle: z.string().trim().max(200).optional(),
+  preferredType: z.enum(['auto', ...VISUAL_TYPES.filter((t) => t !== 'image')]).default('auto'),
+  instruction: z.string().trim().max(600).optional(),
+  excludeTypes: z.array(z.enum(VISUAL_TYPES)).max(6).default([]),
+});
+
+/** Suggest a tailored diagram or static SVG graphic for a lesson while drafting. */
+aiRouter.post('/visual', aiLimiter, validate({ body: visualRequestBody }), async (req, res) => {
+  const b = req.valid.body;
+  await guard(req);
+  const plainContent = plainText(b.contentHtml, 12_000);
+  const out = await chatJson({
+    system: SYSTEM,
+    user: [
+      `Design a single, clear, topic-specific textbook graphic for the lesson "${b.lessonTitle}"${b.moduleTitle ? ` (from the module "${b.moduleTitle}")` : ''}.`,
+      b.preferredType !== 'auto' ? `Required visual type: "${b.preferredType}".` : 'Choose the single best visual type for this lesson’s content.',
+      b.excludeTypes.length ? `Avoid reusing these visual types so the module stays varied: ${b.excludeTypes.join(', ')}.` : null,
+      b.instruction ? `Teacher instruction: ${b.instruction}` : null,
+      plainContent ? `<reference name="lesson content">\n${plainContent}\n</reference>` : null,
+      '',
+      'Answer with one JSON object: { "visual": visualObject | null, "reason": string (one short sentence explaining why this graphic fits, or why no graphic is needed) }.',
+      b.preferredType !== 'auto' || b.instruction ? 'Because the teacher asked for a specific graphic, do NOT return null—build the clearest accurate graphic matching their request.' : 'Return "visual": null only if the lesson has too little content or is purely prose/reflection that would not benefit from a graphic.',
+      VISUAL_PROMPT_GUIDE,
+    ].filter(Boolean).join('\n'),
+    maxTokens: 2500,
+    task: {
+      kind: 'visual',
+      input: {
+        lessonTitle: b.lessonTitle,
+        contentHtml: b.contentHtml,
+        moduleTitle: b.moduleTitle,
+        preferredType: b.preferredType,
+        instruction: b.instruction,
+        excludeTypes: b.excludeTypes,
+      },
+    },
+  });
+  await recordUsage(req.user.id, 'SECTION', out);
+  const rawVisual = out.data && typeof out.data === 'object' && Object.hasOwn(out.data, 'visual') ? out.data.visual : out.data;
+  const visual = aiVisualSchema.parse(rawVisual);
+  const reason = plainText(out.data?.reason ?? '', 240)
+    || (visual ? `Suggested a ${visual.type ?? 'process'} graphic tailored to this lesson.` : 'No graphic is needed for this lesson yet—add a bit more detail, pick a layout, or upload an image.');
+  ok(res, { visual, reason, model: out.model, needsReview: true });
+});
+
 aiRouter.post('/assistant', aiLimiter, validate({ body: z.object({ prompt: z.string().trim().min(3).max(4000), context: z.string().max(20_000).optional() }) }), async (req, res) => {
   const b = req.valid.body;
   await guard(req);

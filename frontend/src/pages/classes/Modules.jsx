@@ -1,10 +1,11 @@
 // Lessons tab: the class's modules, each with its lessons and resources.
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, BookOpen, CheckCircle2, ChevronDown, Circle, Copy, Download, FilePlus2, FolderPlus, Lock, MoreHorizontal, Pencil, Plus, Share2, Sparkles, Trash2, Users, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, BookOpen, CheckCircle2, ChevronDown, Circle, Copy, Download, FilePlus2, FileText, FolderPlus, Lock, MoreHorizontal, Pencil, Plus, Share2, Sparkles, Trash2, Users, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useAuth } from '../../auth/AuthContext.jsx';
 import { AlsoPostToClasses, PostToClassesModal } from '../../components/ClassTargets.jsx';
+import ModuleExportMenu, { downloadModuleDocument } from '../../components/ModuleExportMenu.jsx';
 import { PublishFields, StatusBadge } from '../../components/Publish.jsx';
 import { Alert, Badge, Button, Card, cn, ConfirmDialog, EmptyState, Field, IconButton, Input, Menu, MenuItem, Modal, ProgressBar, QueryState, Select, Table, Td, Textarea, Th, Tr } from '../../components/ui.jsx';
 import { api } from '../../lib/api.js';
@@ -149,6 +150,8 @@ function ModuleCard({ module: m, modules, index, onMove, onEdit, onAddResource, 
               <MenuItem icon={Pencil} onClick={onEdit}>Edit module</MenuItem>
               <MenuItem icon={FilePlus2} onClick={() => navigate(`${base}/modules/${m.id}?new=1`)}>Add a lesson</MenuItem>
               <MenuItem icon={Plus} onClick={onAddResource}>Add a resource</MenuItem>
+              <MenuItem icon={FileText} onClick={() => downloadModuleDocument({ path: `/modules/${m.id}/export`, format: 'pdf', title: m.title })}>Download as PDF (.pdf)</MenuItem>
+              <MenuItem icon={FileText} onClick={() => downloadModuleDocument({ path: `/modules/${m.id}/export`, format: 'docx', title: m.title })}>Download as Word (.docx)</MenuItem>
               {m.status === 'DRAFT' && <MenuItem icon={CheckCircle2} onClick={() => publish.mutate()}>Publish</MenuItem>}
               {index > 0 && <MenuItem icon={ArrowUp} onClick={() => onMove(-1)}>Move up</MenuItem>}
               {index < modules.length - 1 && <MenuItem icon={ArrowDown} onClick={() => onMove(1)}>Move down</MenuItem>}
@@ -263,9 +266,25 @@ function ModuleDialog({ module: m, modules, onClose }) {
     onError: (err) => { if (err.fields) { setErrors(err.fields); return true; } return false; },
   });
 
+  const exportDraft = (format) => downloadModuleDocument({
+    path: m ? `/modules/${m.id}/export` : `${base}/modules/export`,
+    format,
+    title: values.title.trim() || m?.title || 'module',
+    body: {
+      title: values.title.trim(),
+      description: values.description.trim() || null,
+      objectives: values.objectives.map((o) => o.trim()).filter(Boolean),
+      status: values.status,
+    },
+  });
+
   return (
     <Modal open onClose={onClose} title={m ? 'Edit module' : 'New module'} size="lg"
-      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={!values.title.trim()} onClick={() => save.mutate()}>{m ? 'Save' : 'Create and add a lesson'}</Button></>}>
+      footer={<>
+        <ModuleExportMenu align="left" className="mr-auto" disabled={!values.title.trim() || save.isPending} onExport={exportDraft} title="Download a styled copy of this module" />
+        <Button variant="secondary" onClick={onClose}>Cancel</Button>
+        <Button loading={save.isPending} disabled={!values.title.trim()} onClick={() => save.mutate()}>{m ? 'Save' : 'Create and add a lesson'}</Button>
+      </>}>
       <div className="space-y-4">
         <Field label="Title" required error={errors.title}><Input value={values.title} onChange={(e) => set('title', e.target.value)} placeholder="Module 3 — Algorithms and Flowcharts" maxLength={200} /></Field>
         <Field label="Description" optional error={errors.description}><Textarea rows={2} value={values.description} onChange={(e) => set('description', e.target.value)} maxLength={2000} /></Field>

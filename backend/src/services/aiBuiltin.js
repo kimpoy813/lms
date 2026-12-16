@@ -1263,20 +1263,516 @@ function buildGenericChapterProse({
   return out;
 }
 
-function learningVisualForLesson(title, contentHtml, { isFilipino = false } = {}) {
-  const headings = [...String(contentHtml ?? '').matchAll(/<h[34]\b[^>]*>([\s\S]*?)<\/h[34]>/gi)]
-    .map((match) => cleanLine(stripHtmlKeepBreaks(match[1]), 100))
-    .filter((heading) => heading && !/check your understanding|self-check|sariling pag-unawa/i.test(heading));
-  const steps = uniqueStrings(headings).slice(0, 5);
-  const pathway = steps.length >= 2 ? steps : [
-    isFilipino ? `Unawain ang pangunahing ideya ng ${title}` : `Understand the key idea in ${title}`,
-    isFilipino ? 'Ilapat ito sa isang halimbawa' : 'Apply it to a worked example',
-    isFilipino ? 'Suriin ang sagot at pangangatwiran' : 'Check the result and reasoning',
-  ];
+function uniqueBy(list, keyFn) {
+  const seen = new Set();
+  const out = [];
+  for (const item of list ?? []) {
+    const key = keyFn(item);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+  }
+  return out;
+}
+
+const BOILERPLATE_HEADING = /^(?:\d+\.\s*)?(?:introduction|panimula|core concepts|pangunahing konsepto|worked examples?|pinatnubayang halimbawa|common pitfalls|karaniwang pagkakamali|check your understanding|self-check|sariling pag-unawa|summary|buod|synthesis|review|from theory to applied|mula sa teorya|guiding principles|mga gabay na prinsipyo|vocabulary|mastery checklist|looking ahead|connecting forward|frame the problem|select & justify|trace intermediate states|verify against edge cases|overlooking boundary conditions|treating steps as isolated|skipping verification)/i;
+const BOILERPLATE_STEP = /^(?:identify inputs & governing rules|tukuyin ang inputs at tuntunin|execute step by step|isagawa nang sunod-sunod|stress-test boundary & edge cases|suriin ang mga espesyal na kaso|verify against module criteria|patunayan ang katumpakan)/i;
+const CYCLE_HINT = /\b(cycle|cyclical|loop|water cycle|carbon cycle|nitrogen cycle|krebs|citric acid|calvin|cell cycle|sdlc|pdca|feedback loop|fetch.?decode.?execute|iterative|life ?cycle|siklo|paulit-ulit)\b/i;
+const LAYER_HINT = /\b(layer|layers|stack|call stack|osi|tcp\/ip|memory hierarchy|cache|pyramid|maslow|trophic|tier|tiers|architecture|atmosphere|earth|crust|mantle|core|protocol stack|ant[aá]s)\b/i;
+const PYRAMID_HINT = /\b(pyramid|maslow|trophic|bloom|food web|priority|hierarchy of needs)\b/i;
+const TIMELINE_HINT = /\b(history|evolution|timeline|era|century|period|milestone|chronolog|kasaysayan|panahon|yugto)\b/i;
+
+function splitContrastPoints(contrast, left, right) {
+  const text = String(contrast ?? '').trim();
+  const clauseMatch = text.match(/^(.+?)(?:,\s*(?:whereas|while|but|in contrast,?|unlike)\s+|;\s*(?:however,?|whereas|while)\s+)(.+)$/i);
+  const splitSentencesLocal = (s) =>
+    String(s ?? '')
+      .split(/(?<=[.!?])\s+|\s*;\s*|\s+and\s+(?=[a-z]{4,})/i)
+      .map((p) => cleanLine(p.replace(/\.+$/, ''), 140))
+      .filter((p) => p.length >= 10)
+      .slice(0, 3);
+  if (clauseMatch) {
+    const lPts = splitSentencesLocal(clauseMatch[1]);
+    const rPts = splitSentencesLocal(clauseMatch[2]);
+    if (lPts.length && rPts.length) return { left: lPts, right: rPts };
+  }
+  const clean = cleanLine(text, 170);
   return {
-    title: isFilipino ? `Gabay Biswal: ${cleanLine(title, 90)}` : `${cleanLine(title, 90)}: concept pathway`,
-    description: isFilipino ? 'Sundan ang mga pangunahing hakbang at ideya ng kabanata.' : 'Follow the chapter’s main ideas in the order they build on one another.',
-    steps: pathway,
+    left: clean ? [clean] : [`Core characteristics of ${left}`],
+    right: clean ? [`Contrasts directly with ${left} in scope or behavior`] : [`Core characteristics of ${right}`],
+  };
+}
+
+function extractHtmlTables(contentHtml) {
+  const tables = [];
+  for (const tbl of String(contentHtml ?? '').matchAll(/<table\b[^>]*>([\s\S]*?)<\/table>/gi)) {
+    const rows = [];
+    for (const tr of tbl[1].matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
+      const cells = [...tr[1].matchAll(/<(t[hd])\b[^>]*>([\s\S]*?)<\/\1>/gi)]
+        .map((c) => cleanLine(stripHtmlKeepBreaks(c[2]), 140))
+        .filter(Boolean);
+      if (cells.length >= 2) rows.push(cells);
+    }
+    if (rows.length >= 2) tables.push(rows);
+  }
+  return tables;
+}
+
+function extractHtmlOrderedSteps(contentHtml) {
+  const lists = [];
+  for (const ol of String(contentHtml ?? '').matchAll(/<ol\b[^>]*>([\s\S]*?)<\/ol>/gi)) {
+    const items = [...ol[1].matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)]
+      .map((li) => cleanLine(stripHtmlKeepBreaks(li[1]), 160))
+      .filter((s) => s.length >= 6 && !BOILERPLATE_STEP.test(s));
+    if (items.length >= 2) lists.push(items.slice(0, 6));
+  }
+  return lists;
+}
+
+function extractHtmlDefPairs(contentHtml) {
+  const pairs = [];
+  const seen = new Set();
+  for (const li of String(contentHtml ?? '').matchAll(/<li\b[^>]*>\s*<strong>([^<]{2,60})<\/strong>\s*:?\s*([\s\S]*?)<\/li>/gi)) {
+    const term = cleanLine(li[1].replace(/[:—–-]+$/, ''), 60);
+    const def = cleanLine(stripHtmlKeepBreaks(li[2]), 140);
+    if (!term || !def || def.length < 10 || /^(pitfall|panganib|note|tip|key concept|example)$/i.test(term)) continue;
+    const key = term.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    pairs.push({ term, definition: def });
+  }
+  return pairs;
+}
+
+function extractNumericBars(text) {
+  const bars = [];
+  const seen = new Set();
+  const unitCounts = new Map();
+  const patterns = [
+    /\b([A-Z][A-Za-z0-9\s/-]{2,28}?)(?:\s*[:(—–-]\s*|\s+(?:produces?|yields?|contains?|is|makes up|accounts for|takes?|about|~|≈)\s+)(\d+(?:\.\d+)?)\s*(%|ATP|ms|MB|GB|KB|km|m|kg|g|°C|K|bits?|bytes?|layers?|pts?|hours?|min(?:utes?)?)\b/g,
+  ];
+  for (const re of patterns) {
+    for (const m of String(text ?? '').matchAll(re)) {
+      const label = cleanLine(m[1], 48);
+      const value = Number(m[2]);
+      const unit = m[3];
+      if (!label || !Number.isFinite(value) || value <= 0) continue;
+      const key = label.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      unitCounts.set(unit, (unitCounts.get(unit) ?? 0) + 1);
+      bars.push({ label, value, unit });
+    }
+  }
+  if (bars.length < 2) return null;
+  const [topUnit, count] = [...unitCounts.entries()].sort((a, b) => b[1] - a[1])[0];
+  if (count < 2) return null;
+  return {
+    unit: topUnit,
+    bars: bars.filter((b) => b.unit === topUnit).slice(0, 6).map(({ label, value }) => ({ label, value })),
+  };
+}
+
+function extractTimelineEvents(text) {
+  const events = [];
+  const seen = new Set();
+  for (const m of String(text ?? '').matchAll(/\b((?:1[5-9]|20)\d{2}s?)\b[^.!?\n]{0,8}[:—–,\-\s]+([^.!?\n]{10,120})/g)) {
+    const label = m[1];
+    const body = cleanLine(m[2], 110);
+    if (seen.has(label) || body.length < 10) continue;
+    seen.add(label);
+    const [head, ...rest] = body.split(/\s*[—–;]\s*/);
+    events.push({ label, title: cleanLine(head, 70), ...(rest.length ? { detail: cleanLine(rest.join(' — '), 120) } : {}) });
+    if (events.length >= 6) break;
+  }
+  return events.length >= 2 ? events : null;
+}
+
+function splitStepAndDetail(raw) {
+  const text = cleanLine(raw, 170);
+  const colon = text.match(/^([^:]{3,50}):\s+(.{6,})$/);
+  if (colon) return { label: cleanLine(colon[1], 70), note: cleanLine(colon[2], 130) };
+  const dash = text.match(/^([^—–]{3,50})\s+[—–]\s+(.{6,})$/);
+  if (dash) return { label: cleanLine(dash[1], 70), note: cleanLine(dash[2], 130) };
+  return { label: cleanLine(text, 85), note: undefined };
+}
+
+function trimVisualText(raw, max) {
+  const s = cleanLine(raw, max + 20);
+  if (s.length <= max) return s;
+  const cut = s.slice(0, max - 1);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > max * 0.55 ? cut.slice(0, space) : cut).replace(/[,;:\s]+$/, '')}…`;
+}
+
+function buildVisualCandidate(type, ctx) {
+  const { title, topic, moduleTopic = topic, defs, comps, seqs, tables, orderedLists, barsData, timelineData, subtopics, isFilipino, usedKeys = new Set(), explicit = false } = ctx;
+  const shortTitle = trimVisualText(title, 70);
+  const shortTopic = trimVisualText(topic || title, 60);
+  const stemsOf = (text) => new Set(String(text ?? '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 4).map((w) => w.slice(0, 5)));
+  const titleStems = stemsOf(title);
+  const scopeStems = stemsOf(`${title} ${moduleTopic}`);
+  const overlapScore = (text, stems = titleStems) => {
+    let score = 0;
+    for (const s of stemsOf(text)) if (stems.has(s)) score += 1;
+    return score;
+  };
+  const pickUnused = (items, keyFn, textFn, requireScope = false) => {
+    const avail = items.filter((item) => !usedKeys.has(keyFn(item)) && (!requireScope || explicit || overlapScore(textFn(item), scopeStems) > 0));
+    if (avail.length === 0) return null;
+    return [...avail].sort((a, b) => overlapScore(textFn(b)) - overlapScore(textFn(a)))[0];
+  };
+
+  if (type === 'comparison') {
+    const comp = pickUnused(comps, (c) => `comp:${c.left}:${c.right}`.toLowerCase(), (c) => `${c.left} ${c.right} ${c.contrast ?? ''}`, true);
+    if (comp) {
+      const split = splitContrastPoints(comp.contrast, comp.left, comp.right);
+      const leftDef = defs.find((d) => comp.left.toLowerCase().includes(d.term.toLowerCase()));
+      const rightDef = defs.find((d) => comp.right.toLowerCase().includes(d.term.toLowerCase()));
+      const leftPts = uniqueStrings([...split.left, ...(leftDef ? [trimVisualText(leftDef.definition, 140)] : [])]).slice(0, 4);
+      const rightPts = uniqueStrings([...split.right, ...(rightDef ? [trimVisualText(rightDef.definition, 140)] : [])]).slice(0, 4);
+      return {
+        key: `comp:${comp.left}:${comp.right}`.toLowerCase(),
+        visual: {
+          type: 'comparison',
+          title: `${trimVisualText(comp.left, 45)} vs. ${trimVisualText(comp.right, 45)}`,
+          description: isFilipino ? 'Paghahambing ng dalawang pangunahing ideya sa araling ito.' : `Key differences between ${comp.left} and ${comp.right}.`,
+          columns: [
+            { heading: trimVisualText(comp.left, 60), points: leftPts },
+            { heading: trimVisualText(comp.right, 60), points: rightPts },
+          ],
+        },
+      };
+    }
+    const cmpTable = tables.find((rows) => {
+      if (rows[0].length < 2 || rows[0].length > 3 || rows.length < 3) return false;
+      const key = `tbl:${rows[0].join('|')}`.toLowerCase();
+      return !usedKeys.has(key);
+    });
+    if (cmpTable) {
+      const cols = cmpTable[0].map((heading, colIdx) => ({
+        heading: trimVisualText(heading, 60),
+        points: cmpTable.slice(1, 5).map((r) => trimVisualText(r[colIdx] ?? '', 140)).filter(Boolean),
+      })).filter((c) => c.points.length > 0);
+      if (cols.length >= 2) {
+        return {
+          key: `tbl:${cols.map((c) => c.heading).join('|')}`.toLowerCase(),
+          visual: {
+            type: 'comparison',
+            title: isFilipino ? `Paghahambing: ${shortTitle}` : `${shortTitle}: at a glance`,
+            description: isFilipino ? 'Mga pangunahing katangiang inihahambing.' : 'Side-by-side comparison of the main ideas.',
+            columns: cols,
+          },
+        };
+      }
+    }
+    return null;
+  }
+
+  if (type === 'chart' && barsData) {
+    return {
+      key: `chart:${barsData.bars.map((b) => b.label).join('|')}`.toLowerCase(),
+      visual: {
+        type: 'chart',
+        title: isFilipino ? `Mga Halaga: ${shortTitle}` : `${shortTitle} (${barsData.unit})`,
+        description: isFilipino ? 'Biswal na paghahambing ng mga numerong binanggit sa aralin.' : 'Visual comparison of the key quantities in this lesson.',
+        unit: barsData.unit,
+        bars: barsData.bars,
+      },
+    };
+  }
+
+  if (type === 'timeline' && timelineData) {
+    return {
+      key: `timeline:${timelineData.map((e) => e.label).join('|')}`,
+      visual: {
+        type: 'timeline',
+        title: isFilipino ? `Timeline: ${shortTitle}` : `${shortTitle} — timeline`,
+        description: isFilipino ? 'Mga mahahalagang yugto ayon sa pagkakasunod-sunod.' : 'Key milestones in chronological order.',
+        events: timelineData,
+      },
+    };
+  }
+
+  const allSeqs = [...seqs, ...orderedLists.map((steps) => ({ title: shortTitle, steps }))];
+  const seqKeyOf = (s) => `seq:${s.title || s.steps?.[0] || ''}`.toLowerCase();
+  const bestSeq = pickUnused(allSeqs, seqKeyOf, (s) => `${s.title ?? ''} ${(s.steps ?? []).join(' ')}`);
+  const defsKey = `defs:${defs.slice(0, 4).map((d) => d.term).join('|')}`.toLowerCase();
+  const subsKey = `subs:${subtopics.join('|')}`.toLowerCase();
+  const seqOwnText = bestSeq ? `${bestSeq.title ?? ''} ${(bestSeq.steps ?? []).slice(0, 3).join(' ')}` : `${title} ${topic}`;
+
+  if (type === 'cycle' && bestSeq && bestSeq.steps.length >= 3 && (explicit || CYCLE_HINT.test(seqOwnText))) {
+    return {
+      key: seqKeyOf(bestSeq),
+      visual: {
+        type: 'cycle',
+        title: trimVisualText(bestSeq.title || shortTitle, 95),
+        description: isFilipino ? 'Ang paulit-ulit na siklo ng mga yugto.' : 'How each stage feeds continuously into the next.',
+        center: trimVisualText(shortTopic, 40),
+        items: bestSeq.steps.slice(0, 6).map((s) => {
+          const { label, note } = splitStepAndDetail(s);
+          return { label: trimVisualText(label, 70), ...(note ? { note: trimVisualText(note, 115) } : {}) };
+        }),
+      },
+    };
+  }
+
+  if (type === 'layers' && (explicit || LAYER_HINT.test(seqOwnText))) {
+    if (bestSeq && bestSeq.steps.length >= 3) {
+      const pyramid = PYRAMID_HINT.test(seqOwnText);
+      return {
+        key: seqKeyOf(bestSeq),
+        visual: {
+          type: 'layers',
+          title: trimVisualText(bestSeq.title || (isFilipino ? `Mga Antas ng ${shortTitle}` : `Layers of ${shortTitle}`), 95),
+          description: isFilipino ? 'Paano nagpapatong-patong ang bawat antas.' : 'How each layer builds on and supports the others.',
+          style: pyramid ? 'pyramid' : 'stack',
+          layers: bestSeq.steps.slice(0, 6).map((s) => {
+            const { label, note } = splitStepAndDetail(s);
+            return { label: trimVisualText(label, 70), ...(note ? { detail: trimVisualText(note, 120) } : {}) };
+          }),
+        },
+      };
+    }
+    if (defs.length >= 3 && !usedKeys.has(defsKey)) {
+      const pyramid = PYRAMID_HINT.test(seqOwnText);
+      return {
+        key: defsKey,
+        visual: {
+          type: 'layers',
+          title: isFilipino ? `Mga Antas ng ${shortTitle}` : `Layers of ${shortTitle}`,
+          description: isFilipino ? 'Paano nagpapatong-patong ang bawat antas.' : 'How each layer builds on and supports the others.',
+          style: pyramid ? 'pyramid' : 'stack',
+          layers: defs.slice(0, 6).map((d) => ({ label: trimVisualText(d.term, 65), detail: trimVisualText(d.definition, 120) })),
+        },
+      };
+    }
+    return null;
+  }
+
+  if (type === 'concept_map') {
+    if (defs.length >= 3 && !usedKeys.has(defsKey)) {
+      return {
+        key: defsKey,
+        visual: {
+          type: 'concept_map',
+          title: isFilipino ? `Mapa ng Konsepto: ${shortTopic}` : `Key concepts in ${shortTopic}`,
+          description: isFilipino ? 'Mga pangunahing terminong nakaugnay sa sentrong ideya.' : 'How the core terms connect around the central idea.',
+          center: { label: shortTopic },
+          nodes: defs.slice(0, 6).map((d) => ({ label: trimVisualText(d.term, 60), note: trimVisualText(d.definition, 115) })),
+        },
+      };
+    }
+    if (subtopics.length >= 3 && !usedKeys.has(subsKey)) {
+      return {
+        key: subsKey,
+        visual: {
+          type: 'concept_map',
+          title: isFilipino ? `Saklaw ng Modyul: ${shortTopic}` : `Module roadmap: ${shortTopic}`,
+          description: isFilipino ? 'Mga pangunahing paksang tatalakayin sa modyul.' : 'How the main subtopics connect to the module theme.',
+          center: { label: shortTopic },
+          nodes: subtopics.slice(0, 6).map((s) => ({ label: trimVisualText(s, 65) })),
+        },
+      };
+    }
+    return null;
+  }
+
+  if (type === 'hierarchy') {
+    if (subtopics.length >= 2 && !usedKeys.has(subsKey)) {
+      return {
+        key: subsKey,
+        visual: {
+          type: 'hierarchy',
+          title: isFilipino ? `Istruktura ng ${shortTopic}` : `Structure of ${shortTopic}`,
+          description: isFilipino ? 'Mga pangunahing sangay ng paksa.' : 'Major areas that make up this topic.',
+          root: { label: shortTopic },
+          branches: subtopics.slice(0, 5).map((s) => ({ label: trimVisualText(s, 65), children: [] })),
+        },
+      };
+    }
+    if (defs.length >= 2 && !usedKeys.has(defsKey)) {
+      return {
+        key: defsKey,
+        visual: {
+          type: 'hierarchy',
+          title: isFilipino ? `Mga Bahagi ng ${shortTitle}` : `Breakdown of ${shortTitle}`,
+          description: isFilipino ? 'Pagkakahati-hati ng mga pangunahing elemento.' : 'Core elements and how they branch from the topic.',
+          root: { label: shortTitle },
+          branches: defs.slice(0, 5).map((d) => ({ label: trimVisualText(d.term, 65), note: trimVisualText(d.definition, 105), children: [] })),
+        },
+      };
+    }
+    return null;
+  }
+
+  if (type === 'process' && bestSeq && bestSeq.steps.length >= 2) {
+    const parsed = bestSeq.steps.slice(0, 5).map(splitStepAndDetail);
+    const hasNotes = parsed.some((p) => p.note);
+    return {
+      key: seqKeyOf(bestSeq),
+      visual: {
+        type: 'process',
+        title: trimVisualText(bestSeq.title || shortTitle, 95),
+        description: isFilipino ? 'Sunod-sunod na daloy ng mga hakbang.' : 'Step-by-step progression from start to finish.',
+        steps: parsed.map((p) => trimVisualText(p.label, 80)),
+        ...(hasNotes ? { details: parsed.map((p) => (p.note ? trimVisualText(p.note, 115) : '')) } : {}),
+      },
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Selects a varied, domain-specific visual guide ONLY when the lesson has genuine structured
+ * material that benefits from a graphic—never scraping boilerplate section headings or forcing
+ * the same `[1] -> [2] -> [3]` diagram onto every lesson.
+ */
+function learningVisualForLesson(title, contentHtml, opts = {}) {
+  const {
+    kind = 'LESSON',
+    topic = title,
+    moduleTopic = topic,
+    isFirst = false,
+    isFilipino = false,
+    defs: packDefs = [],
+    comps: packComps = [],
+    seqs: packSeqs = [],
+    subtopics = [],
+    tracker = null,
+    preferredType = 'auto',
+    instruction = '',
+    excludeTypes = [],
+    parseHtml = true,
+    sourceText = '',
+  } = opts;
+
+  if (preferredType === 'auto' && kind === 'SUMMARY') return null;
+
+  const plain = parseHtml ? stripHtmlKeepBreaks(contentHtml ?? '') : String(sourceText ?? '');
+  const analysis = plain.length >= 40 ? analyzeMaterial([{ title, body: plain }]) : { definitions: [], comparisons: [], sequences: [] };
+  const htmlDefs = parseHtml ? extractHtmlDefPairs(contentHtml) : [];
+  const defs = uniqueBy([...packDefs, ...htmlDefs, ...analysis.definitions], (d) => String(d.term ?? '').toLowerCase());
+  const comps = uniqueBy([...packComps, ...analysis.comparisons], (c) => `${c.left}|${c.right}`.toLowerCase());
+  const analysisSeqs = (analysis.sequences ?? []).map((s) => ({ title: s.title || title, steps: Array.isArray(s.steps) ? s.steps : (Array.isArray(s.items) ? s.items : []) }));
+  const seqs = uniqueBy([...packSeqs, ...analysisSeqs].filter((s) => Array.isArray(s?.steps) && s.steps.length >= 2), (s) => `${s.title}|${s.steps[0]}`.toLowerCase());
+  const tables = parseHtml ? extractHtmlTables(contentHtml) : [];
+  const orderedLists = parseHtml ? extractHtmlOrderedSteps(contentHtml) : [];
+  const barsData = extractNumericBars(plain);
+  const timelineData = TIMELINE_HINT.test(`${title} ${instruction} ${plain.slice(0, 600)}`) ? extractTimelineEvents(plain) : null;
+  const cleanSubtopics = isFirst || preferredType !== 'auto' ? subtopics.filter((s) => !BOILERPLATE_HEADING.test(s)) : [];
+
+  const ctx = {
+    title,
+    topic,
+    moduleTopic,
+    defs,
+    comps,
+    seqs,
+    tables,
+    orderedLists,
+    barsData,
+    timelineData,
+    subtopics: cleanSubtopics,
+    isFilipino,
+    usedKeys: tracker?.usedKeys ?? new Set(),
+    explicit: Boolean(preferredType && preferredType !== 'auto'),
+  };
+  const signalText = `${title} ${topic} ${instruction} ${seqs[0]?.title ?? ''}`;
+
+  if (preferredType && preferredType !== 'auto') {
+    const direct = buildVisualCandidate(preferredType, ctx);
+    if (direct) return direct.visual;
+    return null;
+  }
+
+  const excluded = new Set([...excludeTypes]);
+  if (tracker?.lastType) excluded.add(tracker.lastType);
+
+  // Rank candidate types by how genuinely well they match this lesson's content & avoid repetition.
+  const order = [];
+  if (CYCLE_HINT.test(signalText)) order.push('cycle');
+  if (LAYER_HINT.test(signalText)) order.push('layers');
+  if (timelineData) order.push('timeline');
+  if (barsData) order.push('chart');
+  if (isFirst) order.push('concept_map', 'hierarchy', 'comparison', 'process', 'layers');
+  else if (kind === 'ACTIVITY') order.push('process', 'cycle', 'layers', 'comparison', 'timeline', 'concept_map');
+  else order.push('comparison', 'layers', 'cycle', 'process', 'hierarchy', 'concept_map', 'timeline', 'chart');
+
+  const uniqueOrder = [...new Set(order)].sort((a, b) => {
+    const aUsed = tracker?.usedTypes.has(a) ? 1 : 0;
+    const bUsed = tracker?.usedTypes.has(b) ? 1 : 0;
+    return aUsed - bUsed;
+  });
+
+  for (const type of uniqueOrder) {
+    if (excluded.has(type)) continue;
+    if (tracker?.usedTypes.has(type)) continue;
+    const candidate = buildVisualCandidate(type, ctx);
+    if (!candidate) continue;
+    if (tracker?.usedKeys.has(candidate.key)) continue;
+    if (tracker) {
+      tracker.usedTypes.add(type);
+      tracker.usedKeys.add(candidate.key);
+      tracker.lastType = type;
+    }
+    return candidate.visual;
+  }
+
+  // Allow reusing a non-consecutive type only when we have brand-new, unseen structured content.
+  for (const type of uniqueOrder) {
+    if (excluded.has(type)) continue;
+    const candidate = buildVisualCandidate(type, ctx);
+    if (!candidate || tracker?.usedKeys.has(candidate.key)) continue;
+    if (tracker) {
+      tracker.usedTypes.add(type);
+      tracker.usedKeys.add(candidate.key);
+      tracker.lastType = type;
+    }
+    return candidate.visual;
+  }
+
+  if (tracker) tracker.lastType = null;
+  return null;
+}
+
+function generateVisualSuggestion(input = {}) {
+  const lessonTitle = cleanLine(input.lessonTitle, 160) || 'Lesson';
+  const contentHtml = String(input.contentHtml ?? '');
+  const moduleTitle = cleanLine(input.moduleTitle, 160) || lessonTitle;
+  const preferredType = input.preferredType || 'auto';
+  const instruction = cleanLine(input.instruction, 400);
+  const excludeTypes = Array.isArray(input.excludeTypes) ? input.excludeTypes : [];
+  const packs = matchKnowledge(`${lessonTitle} ${moduleTitle} ${instruction} ${stripHtmlKeepBreaks(contentHtml).slice(0, 600)}`);
+  const pack = packs[0] ?? null;
+
+  if (preferredType === 'illustration') {
+    return {
+      visual: null,
+      reason: 'Custom SVG drawings require an external AI provider (e.g. Gemini, Groq, OpenRouter, or Vercel AI Gateway). Pick a structured diagram layout below, paste an SVG, or upload an image.',
+    };
+  }
+
+  const visual = learningVisualForLesson(lessonTitle, contentHtml, {
+    topic: moduleTitle,
+    defs: pack?.definitions ?? [],
+    comps: pack?.comparisons ?? [],
+    seqs: pack?.sequences ?? [],
+    preferredType,
+    instruction,
+    excludeTypes,
+  });
+
+  if (visual) {
+    const label = String(visual.type ?? 'process').replace('_', ' ');
+    return { visual, reason: `Built a ${label} graphic from the lesson’s key concepts.` };
+  }
+  return {
+    visual: null,
+    reason: preferredType === 'auto'
+      ? 'This lesson does not yet have enough distinct structured terms, steps, or comparisons for an automatic graphic. Add a bit more detail, pick a diagram style manually, or upload an image.'
+      : `Could not extract enough structured content for a ${preferredType.replace('_', ' ')} graphic. Try another layout or choose it directly to fill in your own labels.`,
   };
 }
 
@@ -1333,6 +1829,7 @@ function generateModule(input = {}) {
   );
   const perMinutes = Math.max(15, Math.round(totalMinutes / lessonCount));
   const lessons = [];
+  const visualTracker = { usedTypes: new Set(), usedKeys: new Set(), lastType: null };
   const allDefs = primaryPack?.definitions ?? [];
   const allFacts = primaryPack?.facts ?? [];
   const allComps = primaryPack?.comparisons ?? [];
@@ -1626,12 +2123,29 @@ function generateModule(input = {}) {
     }
 
     const contentHtml = html.join('\n');
+    const lessonPack = matchKnowledge(`${subtopic || lessonTitle} ${topic}`)[0] ?? primaryPack;
+    const lessonSeqs = lessonPack?.sequences ?? [];
+    const lessonComps = lessonPack?.comparisons ?? allComps;
+    const lessonDefs = lessonPack?.definitions ?? allDefs;
     lessons.push({
       title: lessonTitle,
       kind,
       estimatedMinutes: perMinutes,
       contentHtml,
-      visual: learningVisualForLesson(lessonTitle, contentHtml, { isFilipino }),
+      visual: learningVisualForLesson(lessonTitle, contentHtml, {
+        kind,
+        topic: isFirst ? topic : (subtopic || lessonTitle),
+        moduleTopic: topic,
+        isFirst,
+        isFilipino,
+        defs: lessonDefs,
+        comps: lessonComps,
+        seqs: lessonSeqs,
+        subtopics,
+        tracker: visualTracker,
+        parseHtml: false,
+        sourceText: refSec?.body || '',
+      }),
       selfCheck: selfCheckForLesson(lessonTitle, contentHtml),
     });
   }
@@ -2311,6 +2825,8 @@ export async function builtinCompletion({ messages = [], json = false, task = nu
     content = JSON.stringify(generateModule(task.input));
   } else if (task?.kind === 'lesson-rewrite') {
     content = JSON.stringify(generateLessonRewrite(task.input));
+  } else if (task?.kind === 'visual') {
+    content = JSON.stringify(generateVisualSuggestion(task.input));
   } else if (task?.kind === 'questions') {
     content = JSON.stringify(generateQuestions(task.input));
   } else if (task?.kind === 'assignment') {

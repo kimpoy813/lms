@@ -1,8 +1,20 @@
-import { useId, useState } from 'react';
-import { CheckCircle2, Image, Plus, RotateCcw, Trash2 } from 'lucide-react';
-import { Badge, Button, Card, CardHeader, Field, Input, Select, Textarea } from './ui.jsx';
+import { CheckCircle2, ImagePlus, Plus, RotateCcw, Sparkles, Trash2, Upload } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { useOptionalAuth } from '../auth/AuthContext.jsx';
+import { api, errorMessage } from '../lib/api.js';
+import {
+  RenderModuleVisual,
+  VISUAL_CATALOG,
+  createDefaultVisual,
+  getVisualValidationError,
+} from './ModuleVisuals.jsx';
+import { toast } from './toast.jsx';
+import { Badge, Button, Card, CardHeader, Field, IconButton, Input, Select, Textarea } from './ui.jsx';
+
+export { VISUAL_CATALOG };
 
 export const DEFAULT_LEARNING_VISUAL = {
+  type: 'process',
   title: 'Concept pathway',
   description: 'Follow how the key ideas connect from start to finish.',
   steps: ['Key idea', 'Apply the idea', 'Check your reasoning'],
@@ -16,94 +28,34 @@ export const DEFAULT_SELF_CHECK = {
 };
 
 const cleanLines = (text, limit) => String(text ?? '').split('\n').map((line) => line.trim()).filter(Boolean).slice(0, limit);
-const words = (text) => String(text ?? '').trim().split(/\s+/).filter(Boolean);
 
-function wrapLabel(text, max = 20, maxLines = 3) {
-  const lines = [];
-  let line = '';
-  for (const word of words(text)) {
-    if (!line) line = word;
-    else if (`${line} ${word}`.length <= max) line += ` ${word}`;
-    else {
-      lines.push(line);
-      line = word;
+/** Textarea wrapper that lets authors press Enter freely without losing trailing blank lines while typing. */
+function LinesTextarea({ value, onCommit, ...props }) {
+  const [draft, setDraft] = useState(value);
+  const lastCommitted = useRef(value);
+  useEffect(() => {
+    if (value !== lastCommitted.current) {
+      setDraft(value);
+      lastCommitted.current = value;
     }
-    if (lines.length === maxLines) break;
-  }
-  if (line && lines.length < maxLines) lines.push(line);
-  if (lines.length === maxLines && words(text).join(' ').length > lines.join(' ').length) {
-    lines[maxLines - 1] = `${lines[maxLines - 1].replace(/[.…]+$/, '')}…`;
-  }
-  return lines.length ? lines : ['Step'];
+  }, [value]);
+  return (
+    <Textarea
+      {...props}
+      value={draft}
+      onChange={(event) => {
+        const next = event.target.value;
+        setDraft(next);
+        const committed = onCommit(next);
+        lastCommitted.current = committed;
+      }}
+    />
+  );
 }
 
-/** A small, accessible vector concept map. Labels are plain text; no generated SVG is executed. */
+/** Accessible, multi-format visual guide renderer (diagrams, charts, SVG illustrations, uploaded images). */
 export function LearningVisual({ visual }) {
-  const reactId = useId();
-  const markerId = `learning-arrow-${reactId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
-  const steps = Array.isArray(visual?.steps) ? visual.steps.filter((step) => typeof step === 'string' && step.trim()).slice(0, 5) : [];
-  if (steps.length < 2) return null;
-
-  const boxWidth = 174;
-  const boxHeight = 94;
-  const gap = 38;
-  const margin = 28;
-  const width = margin * 2 + steps.length * boxWidth + (steps.length - 1) * gap;
-  const y = 42;
-
-  return (
-    <figure className="my-6 overflow-hidden rounded-2xl border border-line bg-raised/35">
-      <figcaption className="border-b border-line px-4 py-3">
-        <div className="flex items-start gap-2.5">
-          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-brand-soft text-brand"><Image className="size-4" aria-hidden="true" /></span>
-          <div className="min-w-0">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-brand">Visual guide</p>
-            <h3 className="mt-0.5 font-semibold text-ink">{visual.title || 'Concept pathway'}</h3>
-            {visual.description && <p className="mt-1 text-sm leading-relaxed text-soft">{visual.description}</p>}
-          </div>
-        </div>
-      </figcaption>
-      <div className="overflow-x-auto px-3 py-4" role="region" aria-label={`Scrollable concept diagram: ${visual.title || 'Concept pathway'}`} tabIndex={0}>
-        <svg
-          role="img"
-          aria-label={`${visual.title || 'Concept pathway'}: ${steps.join(', then ')}`}
-          viewBox={`0 0 ${width} 176`}
-          width={width}
-          height="176"
-          className="max-w-none"
-        >
-          <defs>
-            <marker id={markerId} markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto" markerUnits="strokeWidth">
-              <path d="M0,0 L9,4.5 L0,9 z" fill="var(--brand)" />
-            </marker>
-          </defs>
-          {steps.slice(0, -1).map((_, index) => {
-            const x1 = margin + index * (boxWidth + gap) + boxWidth + 5;
-            const x2 = margin + (index + 1) * (boxWidth + gap) - 7;
-            return <line key={`link-${index}`} x1={x1} y1={y + boxHeight / 2} x2={x2} y2={y + boxHeight / 2} stroke="var(--brand)" strokeWidth="2.5" markerEnd={`url(#${markerId})`} />;
-          })}
-          {steps.map((step, index) => {
-            const x = margin + index * (boxWidth + gap);
-            const lines = wrapLabel(step);
-            const firstY = y + (boxHeight - lines.length * 19) / 2 + 17;
-            return (
-              <g key={`${index}-${step}`}>
-                <rect x={x} y={y} width={boxWidth} height={boxHeight} rx="14" fill="var(--surface)" stroke="var(--line-strong)" strokeWidth="1.5" />
-                <circle cx={x + 19} cy={y + 19} r="11" fill="var(--brand-soft)" />
-                <text x={x + 19} y={y + 23} textAnchor="middle" fontSize="11" fontWeight="700" fill="var(--brand)">{index + 1}</text>
-                <text x={x + boxWidth / 2} y={firstY} textAnchor="middle" fontSize="13" fontWeight="600" fill="var(--ink)">
-                  {lines.map((line, lineIndex) => <tspan key={lineIndex} x={x + boxWidth / 2} dy={lineIndex === 0 ? 0 : 18}>{line}</tspan>)}
-                </text>
-              </g>
-            );
-          })}
-        </svg>
-      </div>
-      <ol className="sr-only">
-        {steps.map((step, index) => <li key={`${index}-${step}`}>{step}</li>)}
-      </ol>
-    </figure>
-  );
+  return <RenderModuleVisual visual={visual} />;
 }
 
 /** One ungraded multiple-choice check; answers are revealed only after the learner checks. */
@@ -165,37 +117,497 @@ export function QuickCheck({ check }) {
   );
 }
 
-/** Teacher authoring controls for generated visual guides and ungraded practice checks. */
-export function LearningFeaturesEditor({ visual, selfCheck, onChange, disabled = false }) {
-  const currentVisual = visual && typeof visual === 'object' ? { ...DEFAULT_LEARNING_VISUAL, ...visual } : null;
+function VisualTypeFields({ visual, setVisual, disabled, onPickImage, uploading }) {
+  const type = visual.type || 'process';
+
+  if (type === 'image') {
+    return (
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-dashed border-line-strong bg-raised/30 p-3">
+          <Button type="button" size="sm" variant="secondary" icon={Upload} loading={uploading} disabled={disabled} onClick={onPickImage}>
+            {visual.fileId ? 'Replace image' : 'Upload image'}
+          </Button>
+          <p className="text-xs text-soft">
+            {visual.fileId ? 'Image attached and embedded in PDF & Word exports (PNG/JPEG).' : 'Choose a PNG, JPEG, WebP, or GIF diagram, chart, or photo.'}
+          </p>
+        </div>
+        <Field label="Alt text" hint="Describes the graphic for screen readers and when offline.">
+          <Input disabled={disabled} maxLength={300} value={visual.alt ?? ''} onChange={(e) => setVisual({ alt: e.target.value })} placeholder="e.g. Labeled diagram of a plant cell" />
+        </Field>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Caption (optional)">
+            <Input disabled={disabled} maxLength={240} value={visual.caption ?? ''} onChange={(e) => setVisual({ caption: e.target.value })} placeholder="Figure caption shown underneath" />
+          </Field>
+          <Field label="Source / credit (optional)">
+            <Input disabled={disabled} maxLength={160} value={visual.credit ?? ''} onChange={(e) => setVisual({ credit: e.target.value })} placeholder="e.g. Adapted from OpenStax" />
+          </Field>
+        </div>
+      </div>
+    );
+  }
+
+  if (type === 'illustration') {
+    return (
+      <div className="space-y-3">
+        <Field label="SVG markup" hint="Static shapes only (<rect>, <circle>, <path>, <line>, <polygon>, <text>). Scripts, inline styles, and external URLs are stripped automatically and rendered as an isolated image.">
+          <Textarea rows={6} className="font-mono text-xs" disabled={disabled} maxLength={24_000} value={visual.svg ?? ''} onChange={(e) => setVisual({ svg: e.target.value })} placeholder='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360">…</svg>' />
+        </Field>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Alt text">
+            <Input disabled={disabled} maxLength={300} value={visual.alt ?? ''} onChange={(e) => setVisual({ alt: e.target.value })} placeholder="Briefly describe what the illustration shows" />
+          </Field>
+          <Field label="Caption (optional)">
+            <Input disabled={disabled} maxLength={240} value={visual.caption ?? ''} onChange={(e) => setVisual({ caption: e.target.value })} placeholder="Optional caption under the figure" />
+          </Field>
+        </div>
+      </div>
+    );
+  }
+
+  if (type === 'comparison') {
+    const columns = Array.isArray(visual.columns) ? visual.columns : [];
+    const updateCol = (idx, patch) => setVisual({ columns: columns.map((c, i) => (i === idx ? { ...c, ...patch } : c)) });
+    return (
+      <div className="space-y-3">
+        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+          {columns.map((col, idx) => {
+            const serialized = (col.points ?? []).join('\n');
+            return (
+              <div key={idx} className="space-y-2 rounded-xl border border-line bg-surface p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-soft">Column {idx + 1}</span>
+                  {!disabled && columns.length > 2 && (
+                    <Button type="button" size="sm" variant="ghost" onClick={() => setVisual({ columns: columns.filter((_, i) => i !== idx) })}>Remove</Button>
+                  )}
+                </div>
+                <Input disabled={disabled} maxLength={80} value={col.heading ?? ''} onChange={(e) => updateCol(idx, { heading: e.target.value })} placeholder="Heading" aria-label={`Column ${idx + 1} heading`} />
+                <Input disabled={disabled} maxLength={40} value={col.badge ?? ''} onChange={(e) => updateCol(idx, { badge: e.target.value })} placeholder="Short tag (optional)" aria-label={`Column ${idx + 1} tag`} />
+                <LinesTextarea
+                  rows={3}
+                  disabled={disabled}
+                  maxLength={900}
+                  value={serialized}
+                  placeholder="One point per line (1–5)"
+                  aria-label={`Column ${idx + 1} points`}
+                  onCommit={(raw) => {
+                    const pts = cleanLines(raw, 5);
+                    updateCol(idx, { points: pts });
+                    return pts.join('\n');
+                  }}
+                />
+              </div>
+            );
+          })}
+        </div>
+        {!disabled && columns.length < 3 && (
+          <Button type="button" size="sm" variant="ghost" icon={Plus} onClick={() => setVisual({ columns: [...columns, { heading: `Option ${columns.length + 1}`, badge: '', points: ['Key characteristic'] }] })}>
+            Add third column
+          </Button>
+        )}
+      </div>
+    );
+  }
+
+  if (type === 'hierarchy') {
+    const root = visual.root ?? { label: '', note: '' };
+    const branches = Array.isArray(visual.branches) ? visual.branches : [];
+    const updateBranch = (idx, patch) => setVisual({ branches: branches.map((b, i) => (i === idx ? { ...b, ...patch } : b)) });
+    return (
+      <div className="space-y-3">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Root topic"><Input disabled={disabled} maxLength={100} value={root.label ?? ''} onChange={(e) => setVisual({ root: { ...root, label: e.target.value } })} /></Field>
+          <Field label="Root subtitle (optional)"><Input disabled={disabled} maxLength={140} value={root.note ?? ''} onChange={(e) => setVisual({ root: { ...root, note: e.target.value } })} /></Field>
+        </div>
+        <div className="space-y-2">
+          {branches.map((b, idx) => (
+            <div key={idx} className="grid gap-2 rounded-xl border border-line bg-surface p-2.5 sm:grid-cols-[1fr_1fr_1.2fr_auto] sm:items-start">
+              <Input disabled={disabled} maxLength={90} value={b.label ?? ''} onChange={(e) => updateBranch(idx, { label: e.target.value })} placeholder={`Branch ${idx + 1}`} aria-label={`Branch ${idx + 1} label`} />
+              <Input disabled={disabled} maxLength={140} value={b.note ?? ''} onChange={(e) => updateBranch(idx, { note: e.target.value })} placeholder="Short note (optional)" aria-label={`Branch ${idx + 1} note`} />
+              <Input disabled={disabled} maxLength={320} value={(b.children ?? []).join(', ')} onChange={(e) => updateBranch(idx, { children: e.target.value.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 4) })} placeholder="Sub-items, comma-separated" aria-label={`Branch ${idx + 1} sub-items`} />
+              {!disabled && branches.length > 2 && (
+                <IconButton size="sm" icon={Trash2} label={`Remove branch ${idx + 1}`} onClick={() => setVisual({ branches: branches.filter((_, i) => i !== idx) })} />
+              )}
+            </div>
+          ))}
+        </div>
+        {!disabled && branches.length < 5 && (
+          <Button type="button" size="sm" variant="ghost" icon={Plus} onClick={() => setVisual({ branches: [...branches, { label: `Branch ${branches.length + 1}`, note: '', children: [] }] })}>
+            Add branch
+          </Button>
+        )}
+      </div>
+    );
+  }
+
+  if (type === 'cycle') {
+    const items = Array.isArray(visual.items) ? visual.items : [];
+    const serialized = items.map((i) => (i.note ? `${i.label} :: ${i.note}` : i.label)).join('\n');
+    return (
+      <div className="space-y-3">
+        <Field label="Center label (optional)" hint="Shown in the middle of the loop.">
+          <Input disabled={disabled} maxLength={80} value={visual.center ?? ''} onChange={(e) => setVisual({ center: e.target.value })} placeholder="e.g. Water cycle" />
+        </Field>
+        <Field label="Cycle stages" hint="One stage per line (3–6). Add “ :: short note ” after a stage to include a detail.">
+          <LinesTextarea
+            rows={4}
+            disabled={disabled}
+            maxLength={1400}
+            value={serialized}
+            onCommit={(raw) => {
+              const next = cleanLines(raw, 6).map((line) => {
+                const [label, ...rest] = line.split('::');
+                return { label: label.trim(), note: rest.join('::').trim() || undefined };
+              }).filter((i) => i.label);
+              setVisual({ items: next });
+              return next.map((i) => (i.note ? `${i.label} :: ${i.note}` : i.label)).join('\n');
+            }}
+          />
+        </Field>
+      </div>
+    );
+  }
+
+  if (type === 'layers') {
+    const layers = Array.isArray(visual.layers) ? visual.layers : [];
+    const serialized = layers.map((l) => (l.detail ? `${l.label} :: ${l.detail}` : l.label)).join('\n');
+    return (
+      <div className="space-y-3">
+        <Field label="Layout">
+          <Select disabled={disabled} value={visual.style === 'pyramid' ? 'pyramid' : 'stack'} onChange={(e) => setVisual({ style: e.target.value })}>
+            <option value="stack">Stacked bands (equal width)</option>
+            <option value="pyramid">Pyramid (narrow top to wide base)</option>
+          </Select>
+        </Field>
+        <Field label="Layers (top to bottom)" hint="One layer per line (3–6). Add “ :: detail ” for a short description.">
+          <LinesTextarea
+            rows={4}
+            disabled={disabled}
+            maxLength={1400}
+            value={serialized}
+            onCommit={(raw) => {
+              const next = cleanLines(raw, 6).map((line) => {
+                const [label, ...rest] = line.split('::');
+                return { label: label.trim(), detail: rest.join('::').trim() || undefined };
+              }).filter((l) => l.label);
+              setVisual({ layers: next });
+              return next.map((l) => (l.detail ? `${l.label} :: ${l.detail}` : l.label)).join('\n');
+            }}
+          />
+        </Field>
+      </div>
+    );
+  }
+
+  if (type === 'concept_map') {
+    const center = visual.center ?? { label: '', note: '' };
+    const nodes = Array.isArray(visual.nodes) ? visual.nodes : [];
+    const serialized = nodes.map((n) => [n.label, n.relation || '', n.note || ''].filter((p, idx) => idx === 0 || p || (idx === 1 && n.note)).join(' :: ')).join('\n');
+    return (
+      <div className="space-y-3">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Central concept"><Input disabled={disabled} maxLength={90} value={center.label ?? ''} onChange={(e) => setVisual({ center: { ...center, label: e.target.value } })} /></Field>
+          <Field label="Central note (optional)"><Input disabled={disabled} maxLength={140} value={center.note ?? ''} onChange={(e) => setVisual({ center: { ...center, note: e.target.value } })} /></Field>
+        </div>
+        <Field label="Connected concepts" hint="One per line (3–6). Optional format: “Concept :: link label :: short note”.">
+          <LinesTextarea
+            rows={4}
+            disabled={disabled}
+            maxLength={1500}
+            value={serialized}
+            onCommit={(raw) => {
+              const next = cleanLines(raw, 6).map((line) => {
+                const parts = line.split('::').map((p) => p.trim());
+                if (parts.length === 2) return { label: parts[0], note: parts[1] || undefined };
+                return { label: parts[0], relation: parts[1] || undefined, note: parts.slice(2).join(' ').trim() || undefined };
+              }).filter((n) => n.label);
+              setVisual({ nodes: next });
+              return next.map((n) => [n.label, n.relation || '', n.note || ''].filter((p, idx) => idx === 0 || p || (idx === 1 && n.note)).join(' :: ')).join('\n');
+            }}
+          />
+        </Field>
+      </div>
+    );
+  }
+
+  if (type === 'timeline') {
+    const events = Array.isArray(visual.events) ? visual.events : [];
+    const serialized = events.map((ev) => [ev.label, ev.title, ev.detail].filter(Boolean).join(' | ')).join('\n');
+    return (
+      <Field label="Milestones" hint="One per line (2–6): “Date or phase | Title | optional detail”.">
+        <LinesTextarea
+          rows={4}
+          disabled={disabled}
+          maxLength={1500}
+          value={serialized}
+          onCommit={(raw) => {
+            const next = cleanLines(raw, 6).map((line) => {
+              const parts = line.split('|').map((p) => p.trim());
+              return { label: parts[0] || '', title: parts[1] || parts[0] || '', detail: parts.slice(2).join(' | ').trim() || undefined };
+            }).filter((e) => e.label && e.title);
+            setVisual({ events: next });
+            return next.map((ev) => [ev.label, ev.title, ev.detail].filter(Boolean).join(' | ')).join('\n');
+          }}
+        />
+      </Field>
+    );
+  }
+
+  if (type === 'chart') {
+    const bars = Array.isArray(visual.bars) ? visual.bars : [];
+    const serialized = bars.map((b) => [b.label, String(b.value ?? 0), b.note].filter(Boolean).join(' | ')).join('\n');
+    return (
+      <div className="space-y-3">
+        <Field label="Unit (optional)" hint="e.g. %, ATP, ms, GB, kg">
+          <Input disabled={disabled} maxLength={24} value={visual.unit ?? ''} onChange={(e) => setVisual({ unit: e.target.value })} placeholder="%" />
+        </Field>
+        <Field label="Bars" hint="One per line (2–6): “Label | number | optional note”.">
+          <LinesTextarea
+            rows={4}
+            disabled={disabled}
+            maxLength={1200}
+            value={serialized}
+            onCommit={(raw) => {
+              const next = cleanLines(raw, 6).map((line) => {
+                const parts = line.split('|').map((p) => p.trim());
+                const num = Number(parts[1]);
+                return { label: parts[0] || '', value: Number.isFinite(num) && num >= 0 ? num : 0, note: parts.slice(2).join(' ').trim() || undefined };
+              }).filter((b) => b.label);
+              setVisual({ bars: next });
+              return next.map((b) => [b.label, String(b.value ?? 0), b.note].filter(Boolean).join(' | ')).join('\n');
+            }}
+          />
+        </Field>
+      </div>
+    );
+  }
+
+  // Default: `process`
+  const steps = Array.isArray(visual.steps) ? visual.steps : [];
+  const details = Array.isArray(visual.details) ? visual.details : [];
+  const serialized = steps.map((s, i) => (details[i] ? `${s} :: ${details[i]}` : s)).join('\n');
+  return (
+    <Field label="Steps" hint="One step per line (2–6). Add “ :: short note ” after a step to include an annotation.">
+      <LinesTextarea
+        rows={4}
+        disabled={disabled}
+        maxLength={1400}
+        value={serialized}
+        onCommit={(raw) => {
+          const parsed = cleanLines(raw, 6).map((line) => {
+            const [step, ...rest] = line.split('::');
+            return { step: step.trim(), detail: rest.join('::').trim() };
+          }).filter((p) => p.step);
+          const nextSteps = parsed.map((p) => p.step);
+          const nextDetails = parsed.some((p) => p.detail) ? parsed.map((p) => p.detail) : undefined;
+          setVisual({ steps: nextSteps, details: nextDetails });
+          return parsed.map((p) => (p.detail ? `${p.step} :: ${p.detail}` : p.step)).join('\n');
+        }}
+      />
+    </Field>
+  );
+}
+
+/** Teacher authoring controls for module graphics (visual guides) and ungraded practice checks. */
+export function LearningFeaturesEditor({ visual, selfCheck, onChange, disabled = false, lessonContext = null }) {
+  const auth = useOptionalAuth();
+  const canUseAi = Boolean(lessonContext) && !disabled && Boolean(auth?.user) && !auth.isStudent && Boolean(auth.can?.('ai.use'));
+  const fileInput = useRef(null);
+  const [uploading, setUploading] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiType, setAiType] = useState('auto');
+  const [aiInstruction, setAiInstruction] = useState('');
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiNote, setAiNote] = useState(null);
+
+  const currentVisual = visual && typeof visual === 'object' ? { type: 'process', ...visual } : null;
   const currentCheck = selfCheck && typeof selfCheck === 'object' ? { ...DEFAULT_SELF_CHECK, ...selfCheck } : null;
-  const setVisual = (patch) => onChange({ visual: { ...DEFAULT_LEARNING_VISUAL, ...currentVisual, ...patch } });
+  const setVisual = (patch) => onChange({ visual: { ...(currentVisual ?? DEFAULT_LEARNING_VISUAL), ...patch } });
   const setCheck = (patch) => onChange({ selfCheck: { ...DEFAULT_SELF_CHECK, ...currentCheck, ...patch } });
+
+  const handleImageFile = async (file) => {
+    if (!file) return;
+    setUploading(true);
+    try {
+      const [saved] = await api.upload([file], '/files?kind=image');
+      const fallbackTitle = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || 'Figure';
+      onChange({
+        visual: {
+          type: 'image',
+          title: currentVisual?.title?.trim() || fallbackTitle.slice(0, 120),
+          ...(currentVisual?.description ? { description: currentVisual.description } : {}),
+          fileId: saved.id,
+          alt: currentVisual?.alt?.trim() || fallbackTitle.slice(0, 300),
+          caption: currentVisual?.caption ?? '',
+          credit: currentVisual?.credit ?? '',
+        },
+      });
+      setAiNote(null);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const suggestWithAi = async () => {
+    if (!lessonContext || aiBusy) return;
+    const lessonTitle = String(lessonContext.title ?? '').trim() || 'Untitled lesson';
+    setAiBusy(true);
+    setAiNote(null);
+    try {
+      const res = await api.post('/ai/visual', {
+        lessonTitle,
+        contentHtml: String(lessonContext.contentHtml ?? ''),
+        moduleTitle: lessonContext.moduleTitle ? String(lessonContext.moduleTitle).trim() : undefined,
+        preferredType: aiType,
+        instruction: aiInstruction.trim() || undefined,
+        excludeTypes: Array.isArray(lessonContext.otherVisualTypes) ? lessonContext.otherVisualTypes.slice(0, 6) : [],
+      });
+      if (res?.visual) {
+        onChange({ visual: res.visual });
+        setAiOpen(false);
+        setAiInstruction('');
+        if (res.reason) toast.success(res.reason);
+      } else {
+        setAiNote(res?.reason || 'No graphic was suggested for this lesson yet.');
+      }
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const validationError = currentVisual ? getVisualValidationError(currentVisual) : null;
+  const diagramChoices = VISUAL_CATALOG.filter((item) => item.type !== 'image');
 
   return (
     <div className="space-y-4">
       <Card className="border-dashed">
-        <CardHeader title="Visual guide" description="A compact, responsive concept pathway built from safe text labels—not external images or generated scripts." action={currentVisual && !disabled && <Button size="sm" variant="ghost" icon={Trash2} onClick={() => onChange({ visual: null })}>Remove</Button>} />
+        <input
+          ref={fileInput}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          className="hidden"
+          onChange={(e) => {
+            handleImageFile(e.target.files?.[0]);
+            e.target.value = '';
+          }}
+        />
+        <CardHeader
+          title="Visual guide / graphic"
+          description="Optional. Add a graphic when it makes the lesson clearer — upload an image, choose a textbook layout, or ask AI to suggest one."
+          action={!disabled && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {canUseAi && (
+                <Button type="button" size="sm" variant="secondary" icon={Sparkles} onClick={() => setAiOpen((v) => !v)}>
+                  {currentVisual ? 'Suggest another' : 'Suggest with AI'}
+                </Button>
+              )}
+              {currentVisual && (
+                <Button type="button" size="sm" variant="ghost" icon={Trash2} onClick={() => { onChange({ visual: null }); setAiNote(null); }}>
+                  Remove
+                </Button>
+              )}
+            </div>
+          )}
+        />
+
+        {aiOpen && canUseAi && (
+          <div className="mb-4 space-y-3 rounded-xl border border-brand/25 bg-brand-soft/20 p-3">
+            <div className="grid gap-3 sm:grid-cols-[14rem_1fr]">
+              <Field label="Graphic style">
+                <Select value={aiType} onChange={(e) => setAiType(e.target.value)} disabled={aiBusy}>
+                  <option value="auto">Let AI choose the best fit</option>
+                  {diagramChoices.map((item) => <option key={item.type} value={item.type}>{item.label}</option>)}
+                </Select>
+              </Field>
+              <Field label="What should it illustrate? (optional)">
+                <Input
+                  value={aiInstruction}
+                  maxLength={600}
+                  disabled={aiBusy}
+                  onChange={(e) => setAiInstruction(e.target.value)}
+                  placeholder="e.g. Compare TCP vs UDP, or draw a labeled right triangle"
+                />
+              </Field>
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <Button type="button" size="sm" variant="ghost" onClick={() => setAiOpen(false)} disabled={aiBusy}>Cancel</Button>
+              <Button type="button" size="sm" icon={Sparkles} loading={aiBusy} onClick={suggestWithAi}>Generate graphic</Button>
+            </div>
+          </div>
+        )}
+
+        {aiNote && <p className="mb-3 rounded-lg border border-line bg-raised/60 px-3 py-2 text-xs text-soft">{aiNote}</p>}
+
         {currentVisual ? (
           <div className="space-y-3">
-            <Field label="Diagram title"><Input disabled={disabled} value={currentVisual.title ?? ''} maxLength={120} onChange={(event) => setVisual({ title: event.target.value })} /></Field>
-            <Field label="Short description"><Input disabled={disabled} value={currentVisual.description ?? ''} maxLength={240} onChange={(event) => setVisual({ description: event.target.value })} /></Field>
-            <Field label="Pathway steps" hint="One step per line; use 2–5 concise steps.">
-              <Textarea rows={4} disabled={disabled} maxLength={900} value={(currentVisual.steps ?? []).join('\n')} onChange={(event) => setVisual({ steps: cleanLines(event.target.value, 5) })} />
+            <div className="grid gap-3 sm:grid-cols-[14rem_1fr]">
+              <Field label="Graphic style">
+                <Select
+                  disabled={disabled}
+                  value={currentVisual.type || 'process'}
+                  onChange={(e) => onChange({ visual: createDefaultVisual(e.target.value, currentVisual) })}
+                >
+                  {VISUAL_CATALOG.map((item) => <option key={item.type} value={item.type}>{item.label}</option>)}
+                </Select>
+              </Field>
+              <Field label="Title">
+                <Input disabled={disabled} value={currentVisual.title ?? ''} maxLength={120} onChange={(e) => setVisual({ title: e.target.value })} />
+              </Field>
+            </div>
+            <Field label="Short description (optional)">
+              <Input disabled={disabled} value={currentVisual.description ?? ''} maxLength={320} onChange={(e) => setVisual({ description: e.target.value })} placeholder="One sentence explaining what to notice" />
             </Field>
-            {currentVisual.steps?.length < 2 && <p className="text-xs text-warn">Add at least two steps before saving.</p>}
+            <VisualTypeFields
+              key={currentVisual.type || 'process'}
+              visual={currentVisual}
+              setVisual={setVisual}
+              disabled={disabled}
+              uploading={uploading}
+              onPickImage={() => fileInput.current?.click()}
+            />
+            {validationError && <p className="text-xs text-warn">{validationError}</p>}
             <LearningVisual visual={currentVisual} />
           </div>
-        ) : (
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-sm text-soft">Add a diagram to help learners see how the lesson’s ideas fit together.</p>
-            {!disabled && <Button size="sm" variant="secondary" icon={Plus} onClick={() => onChange({ visual: DEFAULT_LEARNING_VISUAL })}>Add a visual guide</Button>}
+        ) : !disabled ? (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" size="sm" variant="secondary" icon={ImagePlus} loading={uploading} onClick={() => fileInput.current?.click()}>
+                Upload image or diagram
+              </Button>
+              <span className="text-xs text-faint">or pick a built-in textbook graphic below:</span>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {diagramChoices.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.type}
+                    type="button"
+                    onClick={() => { onChange({ visual: createDefaultVisual(item.type) }); setAiNote(null); }}
+                    className="flex items-start gap-2.5 rounded-xl border border-line bg-surface p-2.5 text-left transition-colors hover:border-brand/50 hover:bg-brand-soft/15"
+                  >
+                    <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-brand-soft text-brand">
+                      <Icon className="size-4" aria-hidden="true" />
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block text-sm font-semibold text-ink">{item.label}</span>
+                      <span className="block text-xs leading-snug text-faint">{item.short}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
+        ) : (
+          <p className="text-sm text-faint">No visual guide added to this lesson.</p>
         )}
       </Card>
 
       <Card className="border-dashed">
-        <CardHeader title="Interactive quick check" description="Learners choose an answer, check it, and get immediate ungraded feedback." action={currentCheck && !disabled && <Button size="sm" variant="ghost" icon={Trash2} onClick={() => onChange({ selfCheck: null })}>Remove</Button>} />
+        <CardHeader title="Interactive quick check" description="Learners choose an answer, check it, and get immediate ungraded feedback." action={currentCheck && !disabled && <Button type="button" size="sm" variant="ghost" icon={Trash2} onClick={() => onChange({ selfCheck: null })}>Remove</Button>} />
         {currentCheck ? (
           <div className="space-y-3">
             <Field label="Question"><Textarea rows={2} disabled={disabled} value={currentCheck.prompt ?? ''} maxLength={500} onChange={(event) => setCheck({ prompt: event.target.value })} /></Field>
@@ -217,7 +629,7 @@ export function LearningFeaturesEditor({ visual, selfCheck, onChange, disabled =
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-sm text-soft">Add a short self-check with an answer and explanation.</p>
-            {!disabled && <Button size="sm" variant="secondary" icon={Plus} onClick={() => onChange({ selfCheck: DEFAULT_SELF_CHECK })}>Add a quick check</Button>}
+            {!disabled && <Button type="button" size="sm" variant="secondary" icon={Plus} onClick={() => onChange({ selfCheck: DEFAULT_SELF_CHECK })}>Add a quick check</Button>}
           </div>
         )}
       </Card>

@@ -9,6 +9,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { AlsoPostToClasses } from '../components/ClassTargets.jsx';
 import { FileUpload } from '../components/Files.jsx';
+import ModuleExportMenu, { downloadModuleDocument } from '../components/ModuleExportMenu.jsx';
 import RichText from '../components/RichText.jsx';
 import { toast } from '../components/toast.jsx';
 import { Alert, Badge, Button, Card, CardHeader, Checkbox, EmptyState, Field, Input, PageHeader, QueryState, Segmented, Select, Switch, Tabs, Textarea } from '../components/ui.jsx';
@@ -219,6 +220,14 @@ function ModuleTool({ ready, onDone, onOpen }) {
                       {r.status === 'FAILED' ? <Badge tone="bad">Failed</Badge> : r.status !== 'COMPLETED' ? <Badge tone="info">Generating…</Badge> : review === 'APPROVED' ? <Badge tone="ok">Approved</Badge> : review === 'REJECTED' ? <Badge>Discarded</Badge> : <Badge tone="warn">Needs review</Badge>}
                       {r.generated && review !== 'APPROVED' && <Button size="sm" variant="secondary" onClick={() => onOpen(r.generated.id)}>{review === 'REJECTED' ? 'Open' : 'Review'}</Button>}
                       {review === 'APPROVED' && r.generated.moduleId && r.classId && <Button size="sm" variant="ghost" to={`/classes/${r.classId}/modules/${r.generated.moduleId}`}>Open module</Button>}
+                      {r.status === 'COMPLETED' && r.generated && (
+                        <ModuleExportMenu
+                          variant="ghost"
+                          size="sm"
+                          onExport={(format) => downloadModuleDocument({ path: `/ai/generated/${r.generated.id}/export`, format, title: r.generated.title ?? r.title ?? r.topic })}
+                          title="Download this draft as PDF or Word"
+                        />
+                      )}
                     </div>
                     {r.status === 'FAILED' && r.error && <p className="mt-1 text-xs text-bad">{r.error}</p>}
                   </li>

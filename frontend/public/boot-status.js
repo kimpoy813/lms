@@ -17,7 +17,10 @@
   window.discendaAppStarted = function () {
     started = true;
     if (timer) window.clearTimeout(timer);
-    if (status) status.hidden = true;
+    if (status) {
+      status.hidden = true;
+      if (status.style) status.style.display = 'none';
+    }
   };
 
   window.addEventListener('error', function (event) {

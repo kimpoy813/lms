@@ -42,6 +42,9 @@ function collectEmbeddedImageUrls(html = '') {
 
 function lessonAssetUrls(lesson) {
   const urls = new Set(collectEmbeddedImageUrls(lesson?.contentHtml));
+  if (lesson?.visual?.type === 'image' && lesson.visual.fileId) {
+    urls.add(fileUrl(lesson.visual.fileId, { inline: true }));
+  }
   for (const r of lesson?.resources ?? []) {
     if (r.type === 'FILE' && r.file?.id && (r.file.sizeBytes ?? 0) <= MAX_CACHE_FILE_BYTES) {
       urls.add(fileUrl(r.file.id, { inline: true }));

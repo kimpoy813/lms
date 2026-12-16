@@ -7,8 +7,8 @@ import { useNavigate } from 'react-router';
 import { AlsoPostToClasses } from '../../components/ClassTargets.jsx';
 import LazyEditor from '../../components/LazyEditor.jsx';
 import { LearningFeaturesEditor, LearningVisual, QuickCheck } from '../../components/LearningFeatures.jsx';
+import { downloadModuleDocument } from '../../components/ModuleExportMenu.jsx';
 import RichText from '../../components/RichText.jsx';
-import { toast } from '../../components/toast.jsx';
 import { Alert, Badge, Button, Card, CardHeader, Checkbox, cn, ConfirmDialog, Field, IconButton, Input, Modal, PageHeader, PageLoader, Select, Textarea } from '../../components/ui.jsx';
 import { api } from '../../lib/api.js';
 import { plural, relativeTime } from '../../lib/format.js';
@@ -37,6 +37,7 @@ function Review({ draft, onBack, configured }) {
   const [dialog, setDialog] = useState(null);
   const [assignmentActivityIndex, setAssignmentActivityIndex] = useState(null);
   const [assignmentNotice, setAssignmentNotice] = useState(null);
+  const [exporting, setExporting] = useState(null);
   const [questions, setQuestions] = useState(() => (draft.content.assessment ?? []).map((q, i) => ({ ...q, key: `q${i}`, include: true })));
   const locked = draft.reviewStatus === 'APPROVED';
   const assignmentClassId = [draft.moduleClassId, draft.request.classId].find((id) => classes.data?.some((cls) => cls.id === id)) ?? '';
@@ -59,14 +60,28 @@ function Review({ draft, onBack, configured }) {
   });
   const discard = useAction(() => api.post(`/ai/generated/${draft.id}/reject`), { invalidate: [['ai']], success: 'Draft discarded.', onSuccess: onBack });
   const requestBack = () => { if (dirty) setDialog('leave'); else onBack(); };
+  const exportDraft = async (format) => {
+    if (exporting) return;
+    setExporting(format);
+    try {
+      await downloadModuleDocument({
+        path: `/ai/generated/${draft.id}/export`,
+        format,
+        title: c.title || draft.request.topic || 'module',
+        body: dirty && !locked ? { content: content() } : undefined,
+      });
+    } finally {
+      setExporting(null);
+    }
+  };
 
   return (
     <>
       <PageHeader eyebrow="AI draft — review before use" title={c.title || 'Untitled module'} description={`${draft.request.topic}${draft.request.classLabel ? ` · ${draft.request.classLabel}` : ''} · updated ${relativeTime(draft.updatedAt)}${draft.model ? ` · ${draft.model}` : ''}`}
         actions={<>
           <Button variant="ghost" icon={ChevronLeft} onClick={requestBack}>AI studio</Button>
-          <Button variant="ghost" icon={Download} onClick={() => api.download(`/ai/generated/${draft.id}/export`, { format: 'docx' }, 'module.docx').catch((e) => toast.error(e.message))}>Word</Button>
-          <Button variant="ghost" icon={Download} onClick={() => api.download(`/ai/generated/${draft.id}/export`, { format: 'pdf' }, 'module.pdf').catch((e) => toast.error(e.message))}>PDF</Button>
+          <Button variant="ghost" icon={Download} loading={exporting === 'docx'} disabled={Boolean(exporting)} onClick={() => exportDraft('docx')}>Word</Button>
+          <Button variant="ghost" icon={Download} loading={exporting === 'pdf'} disabled={Boolean(exporting)} onClick={() => exportDraft('pdf')}>PDF</Button>
           {!locked && <Button variant="secondary" icon={Save} loading={save.isPending} disabled={!dirty} onClick={() => save.mutate()}>{dirty ? 'Save changes' : 'Saved'}</Button>}
           {!locked && <Button icon={Check} onClick={() => setDialog('approve')}>Approve…</Button>}
         </>} />
@@ -141,7 +156,17 @@ function Review({ draft, onBack, configured }) {
                           <Field label="Minutes"><Input type="number" min="1" max="600" value={l.estimatedMinutes ?? ''} onChange={(e) => setLesson(i, { estimatedMinutes: e.target.value ? Number(e.target.value) : null })} /></Field>
                         </div>
                         <LazyEditor key={`${i}-${l.rewriteKey ?? 0}`} value={l.contentHtml} onChange={(html) => setLesson(i, { contentHtml: html })} minHeight={260} ariaLabel={`Content of lesson ${i + 1}`} />
-                        <LearningFeaturesEditor visual={l.visual} selfCheck={l.selfCheck} onChange={(patch) => setLesson(i, patch)} />
+                        <LearningFeaturesEditor
+                          visual={l.visual}
+                          selfCheck={l.selfCheck}
+                          onChange={(patch) => setLesson(i, patch)}
+                          lessonContext={{
+                            title: l.title,
+                            contentHtml: l.contentHtml,
+                            moduleTitle: c.title || draft.request.topic,
+                            otherVisualTypes: c.lessons.filter((_, n) => n !== i).map((other) => (other.visual ? (other.visual.type || 'process') : null)).filter(Boolean),
+                          }}
+                        />
                         <div className="flex justify-end"><Button size="sm" variant="secondary" icon={Wand2} disabled={!configured} title={configured ? undefined : 'AI is not set up on this server'} onClick={() => setDialog({ rewrite: i })}>Rewrite with AI…</Button></div>
                       </>
                     )}

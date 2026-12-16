@@ -68,7 +68,10 @@ async function isEmbeddedInVisibleContent(user, fileId) {
   const [lesson, assignment, quiz, syllabus] = await Promise.all([
     prisma.lesson.findFirst({
       where: {
-        contentHtml: { contains },
+        OR: [
+          { contentHtml: { contains } },
+          { visual: { path: ['fileId'], equals: fileId } },
+        ],
         deletedAt: null,
         ...(student ? { status: 'PUBLISHED' } : {}),
         module: { classId: { in: classIds }, deletedAt: null, AND: live },

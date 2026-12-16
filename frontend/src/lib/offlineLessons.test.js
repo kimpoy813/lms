@@ -58,4 +58,19 @@ describe('offlineLessons storage & cache helpers', () => {
     expect(cacheMap.has('/api/files/f1')).toBe(false);
     expect(cacheMap.has('/api/files/f-shared/view')).toBe(true);
   });
+
+  it('caches and cleans up uploaded visual guide images alongside lessons', async () => {
+    const mod = { id: 'm2', classId: 'c1', title: 'Week 2', objectives: [], lessons: [{ id: 'l3', title: 'Figures', kind: 'LESSON' }] };
+    const lesson = {
+      id: 'l3',
+      title: 'Figures',
+      contentHtml: '<p>Look closely.</p>',
+      visual: { type: 'image', title: 'Plant cell', fileId: 'cfile_vis_777', alt: 'Cell' },
+      resources: [],
+    };
+    await saveLessonOffline('u1', { mod, lesson });
+    expect(cacheMap.has('/api/files/cfile_vis_777/view')).toBe(true);
+    await removeOfflineLesson('u1', 'l3');
+    expect(cacheMap.has('/api/files/cfile_vis_777/view')).toBe(false);
+  });
 });

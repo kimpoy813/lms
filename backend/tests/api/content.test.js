@@ -74,6 +74,36 @@ describe('learning modules', () => {
     expect(copied.status).toBe(201);
     const copiedLesson = await prisma.lesson.findFirst({ where: { moduleId: copied.body.data.id, title: 'Guided practice' } });
     expect(copiedLesson).toMatchObject({ visual: updatedVisual, selfCheck });
+
+    // Rich graphic types, clearing visual to null, uploaded visual image access & IDOR guard
+    const comparison = {
+      type: 'comparison',
+      title: 'TCP vs UDP',
+      columns: [
+        { heading: 'TCP', points: ['Reliable', 'Ordered'] },
+        { heading: 'UDP', points: ['Fast', 'Connectionless'] },
+      ],
+    };
+    const cmpRes = await teacher.patch(`/api/lessons/${created.body.data.id}`, { visual: comparison });
+    expect(cmpRes.status).toBe(200);
+    expect(cmpRes.body.data.visual).toEqual(comparison);
+
+    const cleared = await teacher.patch(`/api/lessons/${created.body.data.id}`, { visual: null });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.data.visual).toBeNull();
+
+    const tinyPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+    const uploaded = await teacher.upload([{ name: 'diagram.png', content: tinyPng }], '/api/files?kind=image');
+    expect(uploaded.status).toBe(201);
+    const imgId = uploaded.body.data[0].id;
+    const attachImg = await teacher.patch(`/api/lessons/${created.body.data.id}`, {
+      visual: { type: 'image', title: 'Figure 1', fileId: imgId, alt: 'Pixel' },
+    });
+    expect(attachImg.status).toBe(200);
+    expect((await students[0].get(`/api/files/${imgId}/view`)).status).toBe(200);
+    expect((await teacher.patch(`/api/lessons/${created.body.data.id}`, {
+      visual: { type: 'image', title: 'Missing', fileId: 'cfile_missing_999' },
+    })).status).toBe(422);
   });
 
   it('publishes scheduled modules when their time comes', async () => {

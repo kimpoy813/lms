@@ -11,11 +11,11 @@
 // while a name that stays put has to be checked with the server. The icon files carry a hash of
 // their artwork in their file name, so a new logo is a new file name — the manifest, the pages
 // and the notifications all point at the new one, and the old icon can never be shown again.
-const VERSION = 'discenda-v8';
+const VERSION = 'discenda-v9';
 const ICON_192 = '/icons/icon-192-de601604.png';
 const ICON_512 = '/icons/icon-512-b7d5dbc8.png';
 const BADGE = '/icons/badge-96-3d0b4bc5.png';
-const SHELL = ['/', '/offline.html', '/theme-init.js', '/manifest.webmanifest', ICON_192, ICON_512, BADGE, '/branding/discenda-logo-light.png', '/branding/discenda-logo-dark.png'];
+const SHELL = ['/', '/offline.html', '/compat.js', '/theme-init.js', '/boot-status.js', '/manifest.webmanifest', ICON_192, ICON_512, BADGE, '/branding/discenda-logo-light.png', '/branding/discenda-logo-dark.png'];
 const SHELL_SET = new Set(SHELL);
 const GENERIC_PUSH_TITLES = new Set(['discenda', 'notification', 'new notification', 'new message']);
 

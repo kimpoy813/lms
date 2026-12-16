@@ -253,6 +253,12 @@ export const api = {
     return saveDownload(res, fallbackName);
   },
 
+  /** POST a JSON payload and download the generated file returned by the server. */
+  async downloadPost(path, body = {}, query, fallbackName = 'download') {
+    const res = await send('POST', path, { body, query });
+    return saveDownload(res, fallbackName);
+  },
+
   /** POST an uploaded template and download the populated file returned by the server. */
   async downloadForm(path, fields, query, fallbackName = 'download') {
     const form = new FormData();
